@@ -14,7 +14,7 @@ import { drawRuleGraph } from './ui/graphview.js';
 import { PathTracer } from './engine/pathtracer.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.5.1';
+const VERSION = '1.6.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -453,7 +453,7 @@ function body(id) { const b = $(id).querySelector('.body'); b.innerHTML = ''; re
 const primOpts = (inherit) => [...(inherit ? [['inherit', 'Inherit']] : []), ...PRIMS.map(p => [p.id, p.label])];
 const randColor = () => '#' + Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0');
 
-function loadState(s, fit = true) { st = sanitize(s); sel = 0; selRule = 0; scriptDirty = false; buildAll(); regen(fit); }
+function loadState(s, fit = true) { st = sanitize(s); sel = 0; selRule = 0; scriptDirty = false; scriptHold = false; buildAll(); regen(fit); }
 
 // Everything back to factory settings: structure, render, scene planes, materials, camera. UI choices
 // (theme, panel visibility, confirm mode, open tab) are kept. The structure change is an undo step.
@@ -707,10 +707,12 @@ function buildMaps() {
     select(b, cur, 'material', 'Material', MATERIALS, 'map', null, { title: 'Material from this branch on (until another map or rule sets one)' });
   } else {
     slider(b, cur, 'w', 'Weight', 0, 1, 0.005, 'map', { title: 'How often the chaos game picks this map' });
-    if (!inv) {
-      select(b, cur, 'vari', 'Variation', VARIATIONS.map(v => [v, v]), 'map');
-      slider(b, cur, 'vamt', 'Var. amount', 0, 1, 0.01, 'map');
-    }
+  }
+  if (!inv) {
+    b.append(el('div', 'sub2', 'Variation (bend)'));
+    select(b, cur, 'vari', 'Variation', VARIATIONS.map(v => [v, v]), 'map', null, { title: 'Flame-style nonlinear warp applied after this map’s transform. twist / bend / taper suit structures.' });
+    slider(b, cur, 'vamt', 'Var. amount', 0, 1, 0.01, 'map', { title: '0 = plain affine map, 1 = full variation' });
+    if (st.mode !== 'chaos') b.append(el('div', 'note', 'The warp acts in this map’s parent frame and compounds down the levels; each copy is bent as a whole, so curves show across many small pieces. Not exported to EisenScript.'));
   }
   b.append(el('div', 'sub2', 'Colour'));
   color(b, cur, 'color', 'Map colour', 'map');

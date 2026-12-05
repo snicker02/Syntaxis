@@ -22,7 +22,9 @@ import { PRIMS, PRIM_INDEX, PLATE_T } from './meshes.js';
 export const MATERIALS = [['inherit', 'Default'], ['matte', 'Matte'], ['glossy', 'Glossy'], ['metal', 'Metal'], ['mirror', 'Mirror'], ['glass', 'Glass']];
 export const MAT_CODE = { inherit: 0, matte: 1, glossy: 2, metal: 3, mirror: 4, glass: 5 };
 
-export const VARIATIONS = ['linear', 'sinusoidal', 'spherical', 'swirl', 'bubble', 'horseshoe', 'polar', 'waves'];
+export const VARIATIONS = ['linear', 'sinusoidal', 'spherical', 'swirl', 'bubble', 'horseshoe', 'polar', 'waves', 'twist', 'bend', 'taper'];
+const VARI_ID = Object.fromEntries(VARIATIONS.map((v, i) => [v, i]));
+export const usesVariations = st => (st.mode === 'chaos' ? st.maps : rulesFor(st).flatMap(r => r.maps)).some(m => m.on && m.kind !== 'invert' && m.vamt > 0 && VARI_ID[m.vari] > 0);
 
 class Bucket {
   constructor() { this.a = new Float32Array(16 * 1024); this.n = 0; }
@@ -98,6 +100,40 @@ export function invertFrame(M, cx, cy, cz, R, out) {
   return true;
 }
 
+// ---------------------------------------------------------------- variations on frames
+// g(q) = q + a·(V(q) − q). A frame (origin pt, axes J as 3 columns) is pushed through g:
+// the origin moves exactly and the axes take g's Jacobian (central differences), so each shape is
+// the local linearisation of the bend — many small pieces add up to a curved structure.
+const _v0 = [0, 0, 0], _vp = [0, 0, 0], _vm = [0, 0, 0], _Jg = new Float64Array(9), _Jt = new Float64Array(9);
+function varStep(name, a, pt, J) {
+  const x = pt[0], y = pt[1], z = pt[2];
+  const h = 1e-4 * (1 + Math.abs(x) + Math.abs(y) + Math.abs(z));
+  for (let k = 0; k < 3; k++) {
+    const px = x + (k === 0 ? h : 0), py = y + (k === 1 ? h : 0), pz = z + (k === 2 ? h : 0);
+    const mx = x - (k === 0 ? h : 0), my = y - (k === 1 ? h : 0), mz = z - (k === 2 ? h : 0);
+    variation(name, px, py, pz, _vp); variation(name, mx, my, mz, _vm);
+    for (let r = 0; r < 3; r++) _Jg[3 * k + r] = (r === k ? 1 - a : 0) + a * (_vp[r] - _vm[r]) / (2 * h);
+  }
+  variation(name, x, y, z, _v0);
+  for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++)
+    _Jt[3 * c + r] = _Jg[r] * J[3 * c] + _Jg[3 + r] * J[3 * c + 1] + _Jg[6 + r] * J[3 * c + 2];
+  J.set(_Jt);
+  pt[0] = x + (_v0[0] - x) * a; pt[1] = y + (_v0[1] - y) * a; pt[2] = z + (_v0[2] - z) * a;
+}
+// pt ← A·pt (with translation), J ← A_lin·J
+function affApply(A, o, pt, J) {
+  const x = pt[0], y = pt[1], z = pt[2];
+  pt[0] = A[o] * x + A[o + 3] * y + A[o + 6] * z + A[o + 9];
+  pt[1] = A[o + 1] * x + A[o + 4] * y + A[o + 7] * z + A[o + 10];
+  pt[2] = A[o + 2] * x + A[o + 5] * y + A[o + 8] * z + A[o + 11];
+  for (let c = 0; c < 3; c++) {
+    const a = J[3 * c], b = J[3 * c + 1], d = J[3 * c + 2];
+    J[3 * c] = A[o] * a + A[o + 3] * b + A[o + 6] * d;
+    J[3 * c + 1] = A[o + 1] * a + A[o + 4] * b + A[o + 7] * d;
+    J[3 * c + 2] = A[o + 2] * a + A[o + 5] * b + A[o + 8] * d;
+  }
+}
+
 // ---------------------------------------------------------------- tree / graph
 function tree(st, buckets, res) {
   const rnd = mulberry32(st.seed * 2654435761 + 1);
@@ -107,6 +143,11 @@ function tree(st, buckets, res) {
   const baseHsv = hsvOf(st.base), endHsv = hsvOf(st.end);
   const graph = st.mode === 'graph';
   const world = usesInversion(st);
+  // Variations in local order: a node is F = F_parent ∘ V ∘ A, so its frame is found by walking the
+  // chain of maps up to the nearest ancestor whose whole chain is affine (exact composition).
+  const chain = !world && usesVariations(st);
+  const hist = [];
+  const cpt = [0, 0, 0], cJ = new Float64Array(9);
   const jitR = +st.jitR || 0, jitS = +st.jitS || 0, minSize = +st.minSize || 0;
   const ps = +st.primScale || 1, pa = +st.primAspect || 1;
   const rootPrim = PRIM_INDEX[st.prim] ?? 0;
@@ -128,6 +169,7 @@ function tree(st, buckets, res) {
       maps, mats: maps.map(m => affFromMap(m)), hsv: maps.map(m => hsvOf(m.color)), rgb: maps.map(m => hexToRgb(m.color || '#ffffff')),
       mprim: maps.map(m => m.prim && m.prim !== 'inherit' ? PRIM_INDEX[m.prim] : -1),
       gids: maps.map(() => gid++),
+      vid: maps.map(m => (m.kind !== 'invert' && m.vamt > 0 ? VARI_ID[m.vari] || 0 : 0)), vamt: maps.map(m => Math.min(1, Math.max(0, +m.vamt || 0))),
       tgt: maps.map(m => (graph ? Math.min(src.length - 1, Math.max(0, m.target | 0)) : 0)),
       one: r.pick === 'one' && maps.length > 0, cum, tw,
       mat: MAT_CODE[r.material] || 0, mmat: maps.map(m => MAT_CODE[m.material] || 0),
@@ -143,7 +185,24 @@ function tree(st, buckets, res) {
 
   const rgb = [0, 0, 0], ca = [0, 0, 0], cb = [0, 0, 0];
   const tmp = new Float64Array(12), jm = new Float64Array(12), em = new Float64Array(12);
-  const alloc = n => ({ M: new Float64Array(n * 12), C: new Float32Array(n * 3), P: new Uint8Array(n), MT: new Uint8Array(n), R: new Uint16Array(n), CN: new Uint16Array(n * KK), LM: new Int32Array(n), n: 0 });
+  const alloc = n => {
+    const o = { M: new Float64Array(n * 12), C: new Float32Array(n * 3), P: new Uint8Array(n), MT: new Uint8Array(n), R: new Uint16Array(n), CN: new Uint16Array(n * KK), LM: new Int32Array(n), n: 0 };
+    if (chain) { o.A = new Float64Array(n * 12); o.VI = new Uint8Array(n); o.VA = new Float32Array(n); o.PI = new Int32Array(n); o.LIN = new Uint8Array(n); }
+    return o;
+  };
+  // Frame of node n on level lv (chain mode): its own map, then its ancestors' maps, then an affine ancestor's frame.
+  const chainFrame = (lv, n, out) => {
+    let L = hist[lv];
+    cpt[0] = 0; cpt[1] = 0; cpt[2] = 0; cJ.fill(0); cJ[0] = cJ[4] = cJ[8] = 1;
+    for (;;) {
+      if (L.LIN[n]) { affApply(L.M, n * 12, cpt, cJ); break; }
+      affApply(L.A, n * 12, cpt, cJ);
+      if (L.VI[n]) varStep(VARIATIONS[L.VI[n]], L.VA[n], cpt, cJ);
+      n = L.PI[n]; L = hist[--lv];
+    }
+    for (let k = 0; k < 9; k++) out[k] = cJ[k];
+    out[9] = cpt[0]; out[10] = cpt[1]; out[11] = cpt[2];
+  };
 
   const starts = startFrames(st);
   let cur = alloc(starts.length);
@@ -153,6 +212,7 @@ function tree(st, buckets, res) {
     if (rules[0].slot >= 0) cur.CN[i * KK + rules[0].slot] = 1;
   });
   cur.n = starts.length;
+  if (chain) { cur.LIN.fill(1); hist.push(cur); }
   let emitted = 0;
 
   const emit = (i, rule, lvl) => {
@@ -240,7 +300,20 @@ function tree(st, buckets, res) {
               m.sx * js, m.sy * js, m.sz * js, jm);
             MM = jm;
           }
-          if (world) affMul(MM, tmp, out); else affMul(tmp, MM, out);
+          const vi = R.vid[j];
+          if (chain) {
+            const n = nxt.n;
+            nxt.A.set(MM, n * 12); nxt.VI[n] = vi; nxt.VA[n] = R.vamt[j]; nxt.PI[n] = i;
+            if (!vi && cur.LIN[i]) { affMul(tmp, MM, out); nxt.LIN[n] = 1; }
+            else { nxt.LIN[n] = 0; hist[lvl + 1] = nxt; chainFrame(lvl + 1, n, out); }
+          } else if (world) {
+            affMul(MM, tmp, out);
+            if (vi) { // world order: bend the finished frame in world space
+              cpt[0] = out[9]; cpt[1] = out[10]; cpt[2] = out[11]; for (let k = 0; k < 9; k++) cJ[k] = out[k];
+              varStep(VARIATIONS[vi], R.vamt[j], cpt, cJ);
+              for (let k = 0; k < 9; k++) out[k] = cJ[k]; out[9] = cpt[0]; out[10] = cpt[1]; out[11] = cpt[2];
+            }
+          } else affMul(tmp, MM, out);
         }
         const sz = affSize(out);
         if (!(sz < sizeLimit) || !isFinite(out[9] + out[10] + out[11])) continue;
@@ -285,6 +358,7 @@ function tree(st, buckets, res) {
     }
     if (nxt.n === 0) { res.levels = lvl; return; }
     cur = nxt;
+    if (chain) hist[lvl + 1] = cur;
   }
 }
 
@@ -299,6 +373,10 @@ function variation(name, x, y, z, out) {
     case 'horseshoe': { const r = Math.sqrt(x * x + y * y) + 1e-12; out[0] = (x - y) * (x + y) / r; out[1] = 2 * x * y / r; out[2] = z; break; }
     case 'polar': { const r = Math.sqrt(x * x + z * z); out[0] = Math.atan2(z, x) / Math.PI; out[1] = y; out[2] = r - 1; break; }
     case 'waves': out[0] = x + 0.3 * Math.sin(y * 3); out[1] = y + 0.3 * Math.sin(z * 3); out[2] = z + 0.3 * Math.sin(x * 3); break;
+    // structure-friendly bends: twist about Y, bend X upward around a centre at (0, 1), taper X/Z along Y
+    case 'twist': { const a = y * 1.5, c = Math.cos(a), s = Math.sin(a); out[0] = x * c - z * s; out[1] = y; out[2] = x * s + z * c; break; }
+    case 'bend': { const s = Math.sin(x), c = Math.cos(x), r = 1 - y; out[0] = s * r; out[1] = 1 - c * r; out[2] = z; break; }
+    case 'taper': { const k = Math.max(0.05, 1 - 0.5 * y); out[0] = x * k; out[1] = y; out[2] = z * k; break; }
     default: out[0] = x; out[1] = y; out[2] = z;
   }
   return out;
