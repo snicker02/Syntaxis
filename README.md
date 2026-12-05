@@ -80,7 +80,7 @@ Renderer → **Path traced** gives a progressive WebGL1 path tracer:
 - **Lighting:** sky light from the sky/ground colours, plus a soft sun with next-event estimation (sun softness sets the
   shadow edge). The sun disc shows in mirrors.
 - **Structure finish:** matte, glossy, metal, mirror or glass (with roughness and IOR). Planes have their own finishes.
-- **Settings:** samples, bounces, exposure, depth of field (aperture + focus), firefly clamp, and resolution scale.
+- **Settings:** samples, bounces, exposure, depth of field (blur amount; set the focus by clicking **◎ Pick focus point** then the spot that should be sharp, or with the Focus distance slider), firefly clamp, and resolution scale.
 - **GPU load:** the image is traced in bands, one per frame, so no single frame is heavy enough to trigger a driver timeout.
 - Orbiting shows the fast preview, and tracing restarts when you stop.
 - **Save PNG** renders a fresh hi-res image at the PNG size and *Render samples* (Esc cancels).
@@ -142,6 +142,7 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.3.2**: depth-of-field focus: **◎ Pick focus point** (click or tap the spot that should be sharp; it stays locked while you orbit), a Focus distance slider that is always visible, and an on-screen focus marker. Fixes the Focus slider only appearing after a panel rebuild.
 - **1.3.1**: added the “Created with help from Claude AI” credit.
 - **1.3.0**:
   - Two-panel desktop layout.

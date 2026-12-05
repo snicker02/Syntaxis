@@ -438,6 +438,7 @@ export class Renderer {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.activeTexture(gl.TEXTURE0);
     if (o.showMaps && !o.hideOverlay) this.drawLines(cam);
+    if (o.focusMarker && !o.hideOverlay) this.drawMarker(cam, o.focusMarker, this.bounds.radius * 0.035);
   }
 
   bindQuad() {
@@ -475,6 +476,7 @@ export class Renderer {
     ctx.fogCol = bg; ctx.fog = ctx.o.fog || 0;
     this.drawWorld(ctx);
     if (ctx.o.showMaps && !ctx.o.hideOverlay) this.drawLines(ctx.cam);
+    if (ctx.o.focusMarker && !ctx.o.hideOverlay) this.drawMarker(ctx.cam, ctx.o.focusMarker, this.bounds.radius * 0.035);
   }
 
   // Planes (+ their reflections) and the structure.
@@ -576,6 +578,29 @@ export class Renderer {
       I.drawElementsInstancedANGLE(gl.TRIANGLES, M.n, gl.UNSIGNED_SHORT, 0, G.n);
     }
     for (let k = 0; k < 4; k++) { I.vertexAttribDivisorANGLE(2 + k, 0); gl.disableVertexAttribArray(2 + k); }
+  }
+
+  // Focus marker for depth of field: a small 3D cross plus a ring facing the camera.
+  drawMarker(cam, p, size) {
+    if (!p) return;
+    const gl = this.gl, Lp = this.line, s = size, P = [];
+    const col = [1, .8, .25];
+    for (let a = 0; a < 3; a++) { const d = [0, 0, 0]; d[a] = s; P.push(p[0] - d[0], p[1] - d[1], p[2] - d[2], ...col, p[0] + d[0], p[1] + d[1], p[2] + d[2], ...col); }
+    for (let i = 0; i < 32; i++) {
+      const a0 = 2 * Math.PI * i / 32, a1 = 2 * Math.PI * (i + 1) / 32;
+      const pt = a => [0, 1, 2].map(k => p[k] + (cam.right[k] * Math.cos(a) + cam.up[k] * Math.sin(a)) * s * 1.6);
+      P.push(...pt(a0), ...col, ...pt(a1), ...col);
+    }
+    if (!this.markBuf) this.markBuf = gl.createBuffer();
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+    gl.useProgram(Lp.p);
+    gl.uniformMatrix4fv(Lp.u.uVP, false, cam.VP);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.markBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(P), gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+    for (let i = 2; i < 6; i++) gl.disableVertexAttribArray(i);
+    gl.drawArrays(gl.LINES, 0, P.length / 6);
   }
 
   drawLines(cam) {
