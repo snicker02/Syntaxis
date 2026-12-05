@@ -3,7 +3,7 @@
 // WebGL1 shader can traverse it without a stack (GLSL ES 1.0 has no dynamic array indexing).
 //
 // Node = 8 floats: [min.xyz, missLink,  max.xyz, item]   item = −1 for inner nodes; hit link = next node.
-// Item = 16 floats (4 texels):
+// Item = 16 floats (4 texels); w of the last texel = primitive id + 1000 × material code:
 //   instance: inverse affine rows r0, r1, r2 (xyz = linear, w = translation), then (r, g, b, primId)
 //   triangle: v0, v1, v2 (xyz), then (r, g, b, 100)
 
@@ -136,7 +136,8 @@ export function bvhFromInstances(groups) {
       items[p] = bcx * id; items[p + 1] = bcy * id; items[p + 2] = bcz * id; items[p + 3] = -(bcx * tx + bcy * ty + bcz * tz) * id;
       items[p + 4] = cax * id; items[p + 5] = cay * id; items[p + 6] = caz * id; items[p + 7] = -(cax * tx + cay * ty + caz * tz) * id;
       items[p + 8] = abx * id; items[p + 9] = aby * id; items[p + 10] = abz * id; items[p + 11] = -(abx * tx + aby * ty + abz * tz) * id;
-      items[p + 12] = g[o + 3]; items[p + 13] = g[o + 7]; items[p + 14] = g[o + 11]; items[p + 15] = gi;
+      // primitive id + material code × 1000 (material 0 = default)
+      items[p + 12] = g[o + 3]; items[p + 13] = g[o + 7]; items[p + 14] = g[o + 11]; items[p + 15] = gi + 1000 * Math.max(0, Math.min(9, Math.round(g[o + 15]) || 0));
       bmin[k * 3] = tx - ex; bmin[k * 3 + 1] = ty - ey; bmin[k * 3 + 2] = tz - ez;
       bmax[k * 3] = tx + ex; bmax[k * 3 + 1] = ty + ey; bmax[k * 3 + 2] = tz + ez;
       k++;

@@ -196,6 +196,7 @@ function commonNotes(st, maps) {
   if (maps.some(m => m.prim && m.prim !== 'inherit')) notes.push('per-map primitive overrides are not exported');
   if (maps.some(m => m.kind === 'invert')) notes.push('sphere-inversion maps have no EisenScript equivalent and were left out');
   if (st.colorMode === 'depth') notes.push('depth gradient colouring is approximated with hue steps');
+  if (maps.some(m => m.material && m.material !== 'inherit') || (st.rules || []).some(r => r.material && r.material !== 'inherit')) notes.push('materials (glass, metal…) are Syntaxis render settings and are not exported');
   return notes;
 }
 function header(st, version, desc, notes) {

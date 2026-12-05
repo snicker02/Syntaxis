@@ -9,9 +9,11 @@ import { activePlanes, PATTERN_ID } from './planes.js';
 const SCENE_VS = `
 attribute vec3 aPos; attribute vec3 aNrm;
 attribute vec4 i0; attribute vec4 i1; attribute vec4 i2; attribute vec4 i3;
-uniform mat4 uVP; uniform mat4 uRefl;
-varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR;
+uniform mat4 uVP; uniform mat4 uRefl; uniform float uShapeGlass;
+varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR; varying float vGlass;
 void main(){
+  float m = floor(i3.w + 0.5);  // material code: 5 = glass, 0 = default (per-shape table)
+  vGlass = (m > 4.5 && m < 5.5) || (m < 0.5 && uShapeGlass > 0.5) ? 1.0 : 0.0;
   vec3 a=i0.xyz, b=i1.xyz, c=i2.xyz;
   vec3 w = a*aPos.x + b*aPos.y + c*aPos.z + i3.xyz;
   vec3 bc=cross(b,c), ca=cross(c,a), ab=cross(a,b);
@@ -25,17 +27,19 @@ void main(){
 
 const SOLID_VS = `
 attribute vec3 aPos; attribute vec3 aNrm; attribute vec3 aCol;
-uniform mat4 uVP; uniform mat4 uRefl;
-varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR;
-void main(){ vN=aNrm; vC=aCol; vW=aPos; vWR=(uRefl*vec4(aPos,1.0)).xyz; gl_Position=uVP*vec4(vWR,1.0); }`;
+uniform mat4 uVP; uniform mat4 uRefl; uniform float uShapeGlass;
+varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR; varying float vGlass;
+void main(){ vGlass=uShapeGlass; vN=aNrm; vC=aCol; vW=aPos; vWR=(uRefl*vec4(aPos,1.0)).xyz; gl_Position=uVP*vec4(vWR,1.0); }`;
 
 const SCENE_FS = `
 precision highp float;
-varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR;
+varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR; varying float vGlass;
 uniform vec3 uEye, uL, uL2, uSky, uGround, uFogCol;
-uniform float uAmb, uKey, uFill, uSpec, uShin, uFog, uFogStart, uFogScale;
+uniform float uAmb, uKey, uFill, uSpec, uShin, uFog, uFogStart, uFogScale, uPass;
 uniform float uClipOn; uniform vec3 uClipN, uClipC, uClipU, uClipV, uEyeC; uniform vec2 uClipH;
 void main(){
+  // pass 0 draws opaque parts, pass 1 draws glass translucently on top
+  if (uPass < 0.5 ? vGlass > 0.5 : vGlass < 0.5) discard;
   if (uClipOn > 0.5) {
     // reflected geometry: only behind the mirror, and only where seen through its rectangle
     if (dot(vWR - uClipC, uClipN) > 0.0) discard;
@@ -60,6 +64,11 @@ void main(){
     float z = length(uEyeC - vWR);
     float f = 1.0 - exp(-uFog*max(0.0, z-uFogStart)/uFogScale);
     col = mix(col, uFogCol, f);
+  }
+  if (uPass > 0.5) { // glass: tinted, more opaque and brighter at grazing angles
+    float fr = pow(1.0 - abs(dot(n, V)), 3.0);
+    gl_FragColor = vec4(mix(col, vec3(1.0), fr * 0.6), 0.22 + 0.55 * fr + sp * 0.3);
+    return;
   }
   gl_FragColor = vec4(col,1.0);
 }`;
@@ -547,11 +556,24 @@ export class Renderer {
     gl.uniform3fv(S.u.uFogCol, ctx.fogCol || [0, 0, 0]);
   }
 
+  // opaque pass, then (if anything is glass) a translucent glass pass
   drawStructure(ctx, Rm, clip) {
+    const gl = this.gl;
+    this.drawStructurePass(ctx, Rm, clip, 0);
+    if (ctx.o.anyGlass) {
+      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+      this.drawStructurePass(ctx, Rm, clip, 1);
+      gl.depthMask(true); gl.disable(gl.BLEND);
+    }
+  }
+
+  drawStructurePass(ctx, Rm, clip, pass) {
     const gl = this.gl, I = this.inst, o = ctx.o;
+    const sg = o.shapeGlass || [];
     if (o.viewSolid && this.solid) {
       const S = this.solidP, s = this.solid;
       this.sceneUniforms(S, ctx, Rm, clip);
+      gl.uniform1f(S.u.uPass, pass); gl.uniform1f(S.u.uShapeGlass, sg[10] ? 1 : 0);
       for (let k = 3; k < 6; k++) gl.disableVertexAttribArray(k);
       gl.bindBuffer(gl.ARRAY_BUFFER, s.vb);
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0);
@@ -565,10 +587,12 @@ export class Renderer {
     }
     const S = this.scene;
     this.sceneUniforms(S, ctx, Rm, clip);
+    gl.uniform1f(S.u.uPass, pass);
     // reflections: shading stays in original space (original lights, eye mirrored into that space)
     for (let i = 0; i < PRIMS.length; i++) {
       const G = this.groups[i]; if (!G.n) continue;
       const M = this.mesh(PRIMS[i].id);
+      gl.uniform1f(S.u.uShapeGlass, sg[i] ? 1 : 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, M.vb);
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
       gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);

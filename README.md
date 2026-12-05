@@ -63,6 +63,24 @@ Use **Shape scale** and **Shape stretch Y** to turn cylinders into branches or b
 On desktop, Structure, Rules and Maps sit in the left panel, and Shape, Colour, Scene, Render, Solid and Export in the right.
 ◧ / ◨ in the header hide either panel. On phones every section joins one tab strip under the docked view.
 
+## Materials: some parts solid, some glass
+Materials can be set in three places. The most specific one wins:
+1. **Rule → Material**: everything that rule draws (e.g. a *Glass* rule that draws plates).
+2. **Map → Material**: that branch and everything grown from it.
+3. **Shape → Materials → by shape**: e.g. plates = glass, frames = matte, otherwise the **Default** finish.
+
+The fast preview shows glass as see-through. The path tracer renders the full finishes: refraction, reflections, and
+glass that lets tinted light through for soft coloured shadows.
+
+## Megastructures (recursive subdivision)
+This is the classic Structure Synth "greeble" architecture, done in Graph mode. See the **Glass Megastructure** preset:
+- A **Block** rule picks *one* of several split rules at random. Each split rule calls two child Blocks, cut along
+  X, Y or Z at 50/50 or 30/70. Block can also stop or leave a void.
+- After a max depth, Block falls back to a **Cell**, which fills itself with bars, glass panes, white panels,
+  columns, boxes and nested cells.
+- **Thin axes** on the Bar rule keep frames a constant thickness, and **Plate thickness** keeps panes thin, however
+  stretched the cell is.
+
 ## Scene planes
 Floor, back wall and side wall each have:
 - on/off, gap and size (relative to the structure)
@@ -142,6 +160,10 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.4.0**:
+  - Materials per rule, per map and per shape (matte / glossy / metal / mirror / glass). Glass draws see-through in the fast preview; in the path tracer it refracts and lets tinted light through for its shadows.
+  - **Thin axes** for rules (bars and panes keep a fixed world thickness in stretched cells) and **Plate thickness**.
+  - New preset **Glass Megastructure**: recursive box subdivision with frames, glass panes and white panels.
 - **1.3.2**: depth-of-field focus: **◎ Pick focus point** (click or tap the spot that should be sharp; it stays locked while you orbit), a Focus distance slider that is always visible, and an on-screen focus marker. Fixes the Focus slider only appearing after a panel rebuild.
 - **1.3.1**: added the “Created with help from Claude AI” credit.
 - **1.3.0**:
