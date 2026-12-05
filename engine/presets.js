@@ -127,6 +127,24 @@ export const PRESETS = [
     name: 'Sierpinski Octahedron', depth: 5, prim: 'octa', colorMode: 'map', base: '#f4efe4', blend: .3,
     maps: AXES6.map((v, i) => M({ tx: v[0] * .25, ty: v[1] * .25, tz: v[2] * .25, s: .5, color: PAL[i] })),
   },
+  // ---------------- flame-style variations on structures (each map is V∘A, as in the chaos game)
+  {
+    name: 'Bent Sponge (bend)', depth: 3, prim: 'box', colorMode: 'map', base: '#f2eee6', blend: .18,
+    maps: menger().map(m => Object.assign(m, { vari: 'bend', vamt: .6 })),
+  },
+  {
+    name: 'Twisted Tree (twist)', depth: 9, draw: 'all', prim: 'cylinder', colorMode: 'depth', base: '#5a3d24', end: '#a6e35f', detail: 12,
+    primScale: .22, primAspect: 4.5,
+    maps: [
+      branch(0, 0, 32, .7, .99, { color: '#9be15d', vari: 'twist', vamt: .6 }),
+      branch(0, 120, 30, .68, .99, { color: '#9be15d', vari: 'twist', vamt: .6 }),
+      branch(0, 240, 34, .66, .99, { color: '#9be15d', vari: 'twist', vamt: .6 }),
+    ],
+  },
+  {
+    name: 'Swirl Dragon (swirl)', depth: 6, prim: 'tetra', colorMode: 'map', base: '#ffffff', blend: .3,
+    maps: TETRA4.map((v, i) => M({ tx: v[0] * .25, ty: v[1] * .25, tz: v[2] * .25, s: .5, color: ['#ffb347', '#ff5e62', '#4facfe', '#43e97b'][i], vari: 'swirl', vamt: .8 })),
+  },
   // ---------------- random-walk chains (Structure Synth ambiguous rules)
   {
     name: 'Tentacles', depth: 400, draw: 'all', pick: 'one', copies: 24, prim: 'sphere', detail: 12, colorMode: 'hsv',

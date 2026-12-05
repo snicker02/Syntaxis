@@ -61,7 +61,8 @@ in Tree, Graph and Chaos modes.
 ## Maps
 Each map has translate, rotate (X·Y·Z) and scale (uniform or per axis; negative mirrors), in the EisenScript order
 `{ x y z rx ry rz s }`. Maps also carry colour settings (hue/sat/brightness shifts, or a map colour to blend toward),
-a primitive override and a branch probability (tree mode), or a weight and a variation (chaos mode).
+a primitive override and a branch probability (tree and graph modes), or a weight (chaos mode).
+Every affine map can also take a **flame-style variation** with an amount, in every mode (see below).
 **Show maps in view** draws each map's unit-cube frame over the model, so you can see edits before you apply them.
 
 ## Primitives
@@ -89,7 +90,21 @@ rule Balcony draw always prim plate material glass color #cfeef2 { }
 The full syntax sheet is under the editor. It's an EisenScript-like dialect that can hold everything Syntaxis stores;
 real EisenScript still goes through **Import script**.
 
-## Variations
+## Flame-style variations in every mode
+A map with a variation is `V ∘ A`: the affine transform, then a nonlinear warp, blended by **Var. amount**
+(0 = plain affine). It is the same map the chaos game iterates, so a Tree or Graph structure and the chaos-game
+attractor of the same maps agree. In Tree and Graph mode each copy is `F_parent ∘ V ∘ A`, composed exactly
+(the chain of maps is walked back to the nearest all-affine ancestor). The warp happens in the parent's frame and
+compounds down the levels. Each shape is placed with the warp's local linearisation at its centre, so a bend
+shows across many small pieces rather than inside one box.
+
+Variations: sinusoidal, spherical, swirl, bubble, horseshoe, polar, waves, and three meant for structures:
+**twist** (about Y), **bend** (X curls up around a centre above) and **taper** (X/Z shrink along Y).
+Presets: **Bent Sponge**, **Twisted Tree**, **Swirl Dragon**. In the script, write `var twist .5` inside the map's
+braces. Long single chains (hundreds of levels) bend and shear quickly, so keep amounts small there. EisenScript export
+leaves the maps unbent and says so. The Variations gallery can nudge, add or swap a map's variation at medium and wild strength.
+
+## Variations gallery
 **✦ Variations** (header) shows the current design in the middle of a 3×3 grid, surrounded by 8 mutations
 (subtle / medium / wild). Click one to adopt it, and a new generation grows around it. Ctrl+Z goes back.
 
@@ -202,6 +217,8 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.6.0**: flame-style variations work in Tree and Graph mode as well as the chaos game, composed exactly per
+  copy. New **twist**, **bend** and **taper** variations, and three presets. The Variations gallery can mutate variations.
 - **1.5.1**: **⟲ Defaults** resets everything to factory settings. **Simple Start** (one box, one map) is the new starting preset.
 - **1.5.0**:
   - **Script panel**: a lossless, two-way text form of the whole structure, with live or Ctrl+Enter apply, line-numbered errors and a syntax sheet.

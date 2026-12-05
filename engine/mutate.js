@@ -1,6 +1,7 @@
 // Syntaxis — mutations for the variations gallery. MIT © 2026 Brad Stefanov (snicker02)
 import { M } from './presets.js';
 import { PRIMS } from './meshes.js';
+import { VARIATIONS } from './ifs.js';
 
 const clone = o => JSON.parse(JSON.stringify(o));
 
@@ -31,6 +32,9 @@ export function mutate(st0, strength, rnd) {
         } else { m.sx *= Math.exp(g() * 0.06 * k); m.sy *= Math.exp(g() * 0.06 * k); m.sz *= Math.exp(g() * 0.06 * k); m.lock = false; }
         // keep branching maps contractive so the structure doesn't explode
         for (const a of ['sx', 'sy', 'sz']) if (Math.abs(m[a]) > 1.02) m[a] = Math.sign(m[a]) * 1.02;
+        // flame-style variations: nudge an existing bend; medium/wild may add or swap one
+        if (m.vamt > 0 && m.vari !== 'linear') m.vamt = +Math.min(1, Math.max(0, m.vamt + g() * 0.1 * k)).toFixed(3);
+        if (k >= 1 && chance(0.08 * k)) { m.vari = VARIATIONS[1 + Math.floor(rnd() * (VARIATIONS.length - 1))]; if (!(m.vamt > 0)) m.vamt = +(0.15 + 0.25 * rnd()).toFixed(3); }
       }
       m.hue += g() * 6 * k;
       if (m.p < 1) m.p = Math.min(1, Math.max(0.02, m.p + g() * 0.08 * k));

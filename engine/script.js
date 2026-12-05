@@ -12,7 +12,7 @@
 // Map line:  [off] [w W] [p P] { transform & colour } Target [prim P] [material M]
 // Transform: x y z rx ry rz s (1 or 3 numbers) | invert x y z r
 // Colour:    hue H  sat K  b K  color #hex (set)  blend #hex K  mapcolor #hex
-// Chaos:     var swirl 0.45  (flame-style variation and amount)
+// Any mode: var swirl 0.45  (flame-style variation and amount; twist, bend, taper suit structures)
 
 import { STATE_DEFAULT, MAP_DEFAULT, RULE_DEFAULT } from './presets.js';
 import { PRIMS } from './meshes.js';
@@ -308,5 +308,5 @@ rule Name [pick one] [draw leaf|always|never] [prim plate]
 
 transform:  x y z  rx ry rz  s k  |  s kx ky kz  |  invert x y z r
 colour:     hue 10   sat 1.1   b .95   color #hex   blend #hex .02
-            mapcolor #hex      var swirl .4   (chaos)
+            mapcolor #hex      var twist .5   (bend)
 w = weight (pick one / chaos)   p = branch probability   off = disabled`;
