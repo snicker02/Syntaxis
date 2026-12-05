@@ -103,3 +103,27 @@ body.tabbed .row input[type=number] { width: 70px; }
 
 .planechips { display: flex; gap: 4px; margin: 2px 0 6px; flex-wrap: wrap; }
 .progress { color: #ffcf7a; }
+
+/* script panel */
+.script { width: 100%; min-height: 340px; resize: vertical; background: #121318; color: #d6d8de; border: 1px solid #353943; border-radius: 6px; padding: 8px;
+  font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre; tab-size: 2; }
+.script.dirty { border-color: #8a6a35; }
+.script.bad { border-color: #a33; }
+.scripterr { color: #ff8a80; min-height: 1.2em; font-size: 12px; cursor: pointer; }
+.scriptok { color: #8bd450; font-size: 12px; min-height: 1.2em; }
+details.syntax summary { cursor: pointer; color: #aeb3bf; margin: 6px 0; }
+details.syntax pre { background: #121318; border: 1px solid #2a2c33; border-radius: 6px; padding: 8px; font: 11px/1.45 ui-monospace, Menlo, Consolas, monospace; overflow-x: auto; color: #b9bec9; margin: 0; }
+/* variations */
+.varbox { width: min(980px, 100%); }
+.vargrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.vargrid .cell { position: relative; border: 1px solid #353943; border-radius: 8px; overflow: hidden; cursor: pointer; background: #0c0d11; aspect-ratio: 4 / 3; }
+.vargrid .cell:hover { border-color: #e0a84a; }
+.vargrid .cell.cur { border-color: #5a74a8; cursor: default; }
+.vargrid canvas { width: 100%; height: 100%; display: block; }
+.vargrid .tag { position: absolute; left: 6px; bottom: 4px; font-size: 11px; color: #cfd3dc; text-shadow: 0 1px 2px #000; pointer-events: none; }
+/* rule graph */
+.rgraph-host { overflow: auto; border: 1px solid #2a2c33; border-radius: 6px; background: #14151a; margin: 4px 0 6px; max-height: 340px; touch-action: pan-x pan-y; }
+.rgraph-host.big { max-height: calc(100dvh - 180px); }
+.rgraph-host svg { display: block; margin: 0 auto; user-select: none; }
+.graphbox { width: min(1200px, 100%); }
+.blockpick { width: 100%; }

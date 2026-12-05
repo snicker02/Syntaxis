@@ -7,10 +7,14 @@ import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMesh
 import { mulberry32, hexToRgb } from './engine/math.js';
 import { Flame } from './engine/flame.js';
 import { importEisen } from './engine/eisen-import.js';
+import { serialize as scriptOf, parse as parseScript, SYNTAX_HELP } from './engine/script.js';
+import { mutate } from './engine/mutate.js';
+import { BLOCKS, applyBlock } from './engine/blocks.js';
+import { drawRuleGraph } from './ui/graphview.js';
 import { PathTracer } from './engine/pathtracer.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -283,6 +287,7 @@ function cancelPtJob() { if (!ptJob) return; pt.freeTarget(ptJob.T); ptJob = nul
 let lastT = performance.now();
 function tick(t) {
   const dt = Math.min(0.1, (t - lastT) / 1000); lastT = t;
+  if (thumbBusy) { requestAnimationFrame(tick); return; } // the variations gallery is borrowing the canvas
   if (R.spin) { renderer.cam.yaw += dt * 0.35; dirty = camDirty = true; }
   if (flameActive()) {
     resize();
@@ -322,6 +327,7 @@ function regen(fit = false) {
   pending = false; updateApply();
   lsSet('state', st);
   refreshShapeIfUsedChanged();
+  syncScript(); refreshGraph();
   updateStats();
   dirty = camDirty = true;
 }
@@ -372,8 +378,8 @@ function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.
 const syncers = [];
 function onChange(kind) {
   if (kind === 'live') { lsSet('render', R); ptReset = true; requestRender(); }
-  else if (kind === 'map') { renderer.setMapOverlay(curMaps(), sel); requestRender(); requestRegen(); refreshChips(); }
-  else if (kind === 'regen') requestRegen();
+  else if (kind === 'map') { renderer.setMapOverlay(curMaps(), sel); requestRender(); requestRegen(); refreshChips(); syncScript(); refreshGraph(); }
+  else if (kind === 'regen') { requestRegen(); syncScript(); refreshGraph(); }
   else if (kind === 'save') lsSet('render', R);
 }
 const getter = obj => () => (typeof obj === 'function' ? obj() : obj);
@@ -447,7 +453,7 @@ function body(id) { const b = $(id).querySelector('.body'); b.innerHTML = ''; re
 const primOpts = (inherit) => [...(inherit ? [['inherit', 'Inherit']] : []), ...PRIMS.map(p => [p.id, p.label])];
 const randColor = () => '#' + Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0');
 
-function loadState(s, fit = true) { st = sanitize(s); sel = 0; selRule = 0; buildAll(); regen(fit); }
+function loadState(s, fit = true) { st = sanitize(s); sel = 0; selRule = 0; scriptDirty = false; buildAll(); regen(fit); }
 
 // ------------------------------------------------------------------ Structure
 function buildStructure() {
@@ -550,6 +556,11 @@ function buildRules() {
   const b = body('sec-rules');
   if (st.mode !== 'graph') return;
   if (selRule >= st.rules.length) selRule = 0;
+  graphHost = el('div', 'rgraph-host'); b.append(graphHost);
+  const gb = el('div', 'btns'); b.append(gb);
+  button(gb, '⤢ Expand graph', openGraph, 'Large rule graph');
+  gb.append(el('span', 'note', 'click to edit · drag rule→rule adds a map'));
+  refreshGraph();
   const chips = el('div', 'maplist'); b.append(chips);
   st.rules.forEach((r, i) => {
     const c = el('span', 'chip' + (i === selRule ? ' sel' : ''));
@@ -618,6 +629,16 @@ function buildMaps() {
   if (sel >= maps.length) sel = Math.max(0, maps.length - 1);
   if (st.mode === 'graph') b.append(el('div', 'note', `Maps of rule <b>${st.rules[selRule].name}</b>`));
   chipsBox = el('div', 'maplist'); b.append(chipsBox); refreshChips();
+  const bk = el('select', 'blockpick'); bk.title = 'Insert a ready-made pattern of maps';
+  bk.append(new Option('＋ Add a building block…', ''));
+  for (const grp of [...new Set(BLOCKS.map(x => x.group))]) {
+    if (st.mode === 'chaos' && grp.startsWith('Fill')) continue;
+    const og = document.createElement('optgroup'); og.label = grp + (grp.startsWith('Fill') && st.mode !== 'graph' ? ' — switches to Graph mode' : '');
+    BLOCKS.filter(x => x.group === grp).forEach(x => og.append(new Option(x.label, x.id)));
+    bk.append(og);
+  }
+  bk.addEventListener('change', () => insertBlock(bk.value));
+  b.append(bk);
   const bt = el('div', 'btns'); b.append(bt);
   button(bt, '+ Add', () => { maps.push(M({ tx: .3, s: .5, color: randColor(), target: selRule })); sel = maps.length - 1; buildMaps(); onChange('map'); });
   button(bt, '+ Inversion', () => { maps.push(M({ kind: 'invert', tx: 1.2, ir: .8, s: 1, color: randColor(), target: selRule })); sel = maps.length - 1; buildMaps(); onChange('map'); buildStructure(); }, 'Add a sphere-inversion map');
@@ -1032,6 +1053,168 @@ let flashT = 0;
 function flash(msg) { const h = $('hint'); h.textContent = msg; clearTimeout(flashT); flashT = setTimeout(setHint, 1800); }
 function setHint() { $('hint').textContent = coarse ? 'drag orbit · pinch zoom · two fingers pan · double-tap fit' : 'drag orbit · right-drag / shift pan · wheel zoom · double-click fit'; }
 
+// ------------------------------------------------------------------ building blocks
+function insertBlock(id) {
+  if (!id) return;
+  const B = BLOCKS.find(x => x.id === id);
+  if (B.graphOnly && st.mode !== 'graph') { st.mode = 'graph'; st.rules = rulesFromMaps(st); selRule = 0; }
+  const msg = applyBlock(st, id, selRule);
+  sel = Math.max(0, curMaps().length - 1);
+  scriptDirty = false;
+  buildAll(); onChange('map');
+  flash(msg);
+}
+
+// ------------------------------------------------------------------ rule graph
+let graphHost = null;
+const graphCallbacks = {
+  onRule: i => { selRule = i; sel = 0; buildRules(); buildMaps(); renderer.setMapOverlay(curMaps(), sel); requestRender(); refreshBigGraph(); },
+  onMap: (i, j) => {
+    selRule = i; sel = j; buildRules(); buildMaps(); renderer.setMapOverlay(curMaps(), sel); requestRender(); refreshBigGraph();
+    if (document.body.classList.contains('tabbed')) { lsSet('tab', 'sec-maps'); buildTabs(); }
+    else $('sec-maps').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  },
+  onConnect: (a, b) => {
+    st.rules[a].maps.push(M({ tx: .25, s: .5, target: b, color: randColor() }));
+    selRule = a; sel = st.rules[a].maps.length - 1;
+    buildAll(); onChange('map'); refreshBigGraph();
+    flash(`Map added: ${st.rules[a].name} → ${st.rules[b].name}`);
+  },
+};
+function refreshGraph() {
+  if (st.mode === 'graph' && graphHost && graphHost.isConnected) drawRuleGraph(graphHost, st, { rule: selRule, map: sel }, graphCallbacks, { width: graphHost.clientWidth || 300 });
+}
+function refreshBigGraph() { if (!$('graphdlg').hidden) drawRuleGraph($('graphbig'), st, { rule: selRule, map: sel }, graphCallbacks, { big: true, width: $('graphbig').clientWidth || 900 }); }
+function openGraph() { $('graphdlg').hidden = false; refreshBigGraph(); }
+$('graphclose').addEventListener('click', () => { $('graphdlg').hidden = true; });
+
+// ------------------------------------------------------------------ script panel (two-way)
+let scriptDirty = false, scriptTimer = 0, scriptHold = false, scriptLive = lsGet('scriptLive', true);
+function buildScriptSec() {
+  const b = body('sec-script');
+  b.append(el('div', 'note', 'The whole structure as text. Edit it here, or with the controls; each updates the other.'));
+  const ta = el('textarea', 'script'); ta.id = 'scripttext'; ta.spellcheck = false; ta.wrap = 'off';
+  ta.setAttribute('autocapitalize', 'off'); ta.setAttribute('autocomplete', 'off');
+  b.append(ta);
+  const msg = el('div', 'scripterr'); msg.id = 'scriptmsg'; b.append(msg);
+  const bt = el('div', 'btns'); b.append(bt);
+  button(bt, 'Apply', () => applyScript(true), 'Apply the script (Ctrl+Enter)').classList.add('primary');
+  button(bt, 'Revert', () => { scriptDirty = false; scriptHold = false; syncScript(); setScriptMsg(''); }, 'Throw away text edits and show the current structure');
+  button(bt, 'Copy', async () => { try { await navigator.clipboard.writeText(ta.value); flash('Script copied'); } catch (e) { ta.select(); } });
+  const lv = el('label', 'chk'); const c = el('input'); c.type = 'checkbox'; c.checked = scriptLive;
+  c.addEventListener('change', () => { scriptLive = c.checked; lsSet('scriptLive', scriptLive); });
+  lv.append(c, document.createTextNode(' Live')); lv.title = 'Apply automatically when you pause typing and the script is valid'; bt.append(lv);
+  const det = el('details', 'syntax'); det.append(el('summary', null, 'Syntax'));
+  const pre = el('pre'); pre.textContent = SYNTAX_HELP; det.append(pre); b.append(det);
+  ta.addEventListener('input', () => {
+    scriptDirty = true; ta.classList.add('dirty');
+    clearTimeout(scriptTimer);
+    if (scriptLive) scriptTimer = setTimeout(() => applyScript(false), 650);
+  });
+  ta.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); applyScript(true); }
+    else if (e.key === 'Tab') { e.preventDefault(); const s0 = ta.selectionStart; ta.setRangeText('  ', s0, ta.selectionEnd, 'end'); ta.dispatchEvent(new Event('input')); }
+  });
+  ta.addEventListener('blur', () => { if (scriptHold && !scriptDirty) { scriptHold = false; syncScript(); } });
+  msg.addEventListener('click', () => { const ln = +msg.dataset.line; if (ln) gotoLine(ta, ln); });
+  syncScript();
+}
+function gotoLine(ta, ln) {
+  const lines = ta.value.split('\n'); let pos = 0;
+  for (let i = 0; i < ln - 1 && i < lines.length; i++) pos += lines[i].length + 1;
+  ta.focus(); ta.setSelectionRange(pos, pos + (lines[ln - 1] || '').length);
+  ta.scrollTop = Math.max(0, (ln - 4) * 17);
+}
+function setScriptMsg(text, line, ok) {
+  const m = $('scriptmsg'); if (!m) return;
+  m.className = ok ? 'scriptok' : 'scripterr'; m.textContent = text; m.dataset.line = line || '';
+  const ta = $('scripttext'); if (ta) ta.classList.toggle('bad', !!line);
+}
+function syncScript() {
+  const ta = $('scripttext');
+  if (!ta || scriptDirty || scriptHold) return;
+  const txt = scriptOf(st);
+  if (ta.value !== txt) { const top = ta.scrollTop; ta.value = txt; ta.scrollTop = top; }
+  ta.classList.remove('dirty', 'bad');
+}
+function applyScript(explicit) {
+  clearTimeout(scriptTimer);
+  const ta = $('scripttext'); if (!ta) return;
+  const r = parseScript(ta.value, st);
+  if (r.errors.length) { const e = r.errors[0]; setScriptMsg(`Line ${e.line}: ${e.msg}`, e.line); return; }
+  st = sanitize(r.state);
+  selRule = Math.min(selRule, Math.max(0, st.rules.length - 1)); sel = Math.min(sel, Math.max(0, curMaps().length - 1));
+  scriptDirty = false; ta.classList.remove('dirty', 'bad');
+  scriptHold = !explicit && document.activeElement === ta; // live: don't reformat under the cursor until you leave the box
+  buildAll();
+  setScriptMsg(explicit ? 'Applied ✓' : 'Live ✓', 0, true);
+  if (explicit) { scriptHold = false; regen(false); } else { requestRegen(); renderer.setMapOverlay(curMaps(), sel); }
+  if (explicit) syncScript();
+}
+
+// ------------------------------------------------------------------ variations gallery
+let thumbBusy = false, varBase = null, varStates = [];
+const varRnd = mulberry32((Date.now() & 0xffffff) ^ 0x9e3779b9);
+function openVariations() { $('vardlg').hidden = false; breed(clone(st)); }
+function breed(base) {
+  varBase = base;
+  const k = +$('varstrength').value;
+  varStates = [];
+  for (let i = 0; i < 9; i++) varStates.push(i === 4 ? clone(base) : mutate(base, k, varRnd));
+  const grid = $('vargrid'); grid.innerHTML = '';
+  const cells = varStates.map((s, i) => {
+    const c = el('div', 'cell' + (i === 4 ? ' cur' : ''));
+    const cv = document.createElement('canvas');
+    const r = 2 * Math.min(2, window.devicePixelRatio || 1);
+    cv.width = 160 * r; cv.height = 120 * r;
+    const tag = el('span', 'tag', i === 4 ? 'current' : '…');
+    c.append(cv, tag);
+    if (i !== 4) c.addEventListener('click', () => { if (thumbBusy) return; adoptVariation(i); });
+    grid.append(c);
+    return { cv, tag };
+  });
+  renderThumbs(cells);
+}
+function renderThumbs(cells) {
+  thumbBusy = true;
+  const ow = canvas.width, oh = canvas.height, cam = JSON.parse(JSON.stringify(renderer.cam));
+  $('varinfo').textContent = 'rendering…';
+  let i = 0;
+  const done = () => {
+    canvas.width = ow; canvas.height = oh;
+    Object.assign(renderer.cam, cam);
+    renderer.setDetail(st.detail); renderer.setInstances(result.groups, result.bounds);
+    thumbBusy = false; dirty = camDirty = true; ptReset = true;
+    $('varinfo').textContent = '';
+  };
+  const step = () => {
+    if (i >= varStates.length || $('vardlg').hidden) return done();
+    try {
+      const s = clone(varStates[i]);
+      s.maxObjects = Math.min(s.maxObjects, 60000); s.chaosN = Math.min(s.chaosN, 80000);
+      const res = generate(s);
+      renderer.setDetail(Math.min(s.detail, 10)); renderer.setInstances(res.groups, res.bounds);
+      renderer.cam.yaw = cam.yaw; renderer.cam.pitch = cam.pitch; renderer.fit();
+      canvas.width = cells[i].cv.width; canvas.height = cells[i].cv.height;
+      const o = renderOpts(); o.hideOverlay = true; o.viewSolid = false; o.ss = 1; o.focusMarker = null; o.showMaps = false;
+      renderer.render(o);
+      const g = cells[i].cv.getContext('2d'); g.drawImage(canvas, 0, 0);
+      if (i !== 4) cells[i].tag.textContent = res.count.toLocaleString() + ' objects';
+    } catch (e) { cells[i].tag.textContent = 'error'; console.warn(e); }
+    i++; setTimeout(step, 0);
+  };
+  step();
+}
+function adoptVariation(i) {
+  const s = varStates[i];
+  st = sanitize(s); sel = 0; selRule = 0; scriptDirty = false;
+  buildAll(); regen(false);
+  breed(clone(st));
+}
+$('varbtn').addEventListener('click', openVariations);
+$('varbreed').addEventListener('click', () => { if (!thumbBusy) breed(varBase || clone(st)); });
+$('varclose').addEventListener('click', () => { $('vardlg').hidden = true; });
+
 function buildAll() {
   syncers.length = 0;
   renderer.setPlanes(R.planes);
@@ -1054,7 +1237,7 @@ function buildTabs() {
   });
 }
 // Desktop: Structure/Rules/Maps live in the left panel. Phone: every section joins the one tab strip.
-const LEFT_IDS = ['sec-structure', 'sec-rules', 'sec-maps'];
+const LEFT_IDS = ['sec-structure', 'sec-rules', 'sec-maps', 'sec-script'];
 function placeSections() {
   const panel = $('panel'), lp = $('leftpanel');
   if (document.body.classList.contains('tabbed')) { const first = panel.firstElementChild; LEFT_IDS.forEach(id => panel.insertBefore($(id), first)); }
@@ -1135,6 +1318,8 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && pending && !(tag === 'BUTTON' || typing) && $('importdlg').hidden) { e.preventDefault(); regen(false); return; }
   if (e.key === 'Escape' && !$('importdlg').hidden) { $('importdlg').hidden = true; return; }
   if (e.key === 'Escape' && ptJob) { cancelPtJob(); return; }
+  if (e.key === 'Escape' && !$('vardlg').hidden) { $('vardlg').hidden = true; return; }
+  if (e.key === 'Escape' && !$('graphdlg').hidden) { $('graphdlg').hidden = true; return; }
   if (e.key === 'Escape' && pickingFocus) { startPickFocus(); return; }
   if ((e.ctrlKey || e.metaKey) && !typing) {
     if (e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
@@ -1145,6 +1330,7 @@ document.addEventListener('keydown', e => {
 // ------------------------------------------------------------------ boot
 setHint();
 buildAll();
+buildScriptSec();
 applyTabbed();
 resize();
 regen(true);
