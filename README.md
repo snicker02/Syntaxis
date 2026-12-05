@@ -63,6 +63,35 @@ Use **Shape scale** and **Shape stretch Y** to turn cylinders into branches or b
 On desktop, Structure, Rules and Maps sit in the left panel, and Shape, Colour, Scene, Render, Solid and Export in the right.
 ◧ / ◨ in the header hide either panel. On phones every section joins one tab strip under the docked view.
 
+## Script
+The **Script** tab (left panel) shows the whole structure as text. Editing it updates the controls, and changing the
+controls updates the text. With **Live** on, valid edits apply when you pause typing; otherwise use **Apply** or Ctrl+Enter.
+Errors point to the line. Example:
+```
+name "Tower"
+set mode graph
+set depth 12
+rule Floor draw always prim box {
+  { y 1 ry 8 s .92 } Floor
+  p .3 { x .9 s .4 } Balcony
+}
+rule Balcony draw always prim plate material glass color #cfeef2 { }
+```
+The full syntax sheet is under the editor. It's an EisenScript-like dialect that can hold everything Syntaxis stores;
+real EisenScript still goes through **Import script**.
+
+## Variations
+**✦ Variations** (header) shows the current design in the middle of a 3×3 grid, surrounded by 8 mutations
+(subtle / medium / wild). Click one to adopt it, and a new generation grows around it. Ctrl+Z goes back.
+
+## Rule graph and building blocks
+In Graph mode the **Rules** tab draws the rules as a graph: arrows are maps (×n when several call the same rule) and
+dashed arrows are max-depth fallbacks. Click to edit, drag from one rule to another to add a map, and **Expand** for a
+large view.
+**＋ Add a building block** in the Maps tab inserts ready-made patterns: splits, corners, Menger, Sierpinski, kissing
+inversions, spiral and helix steps, branches, tentacle curls, mirror. It also has fills: frame bars, glass panes, roof
+panel, column, solid block. Fills create their own Bar / Glass / Panel / Solid rules.
+
 ## Materials: some parts solid, some glass
 Materials can be set in three places. The most specific one wins:
 1. **Rule → Material**: everything that rule draws (e.g. a *Glass* rule that draws plates).
@@ -151,6 +180,10 @@ engine/renderer.js WebGL1 instanced renderer + SSAO
 engine/export.js   OBJ/MTL, STL, EisenScript
 engine/presets.js  presets and randomiser
 engine/eisen-import.js  EisenScript → graph IFS importer
+engine/script.js   Syntaxis script (serialize / parse)
+engine/mutate.js   variations
+engine/blocks.js   building blocks
+ui/graphview.js    rule graph (SVG)
 engine/planes.js   scene planes
 engine/bvh.js      BVH builder (stackless layout)
 engine/pt-worker.js
@@ -160,6 +193,11 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.5.0**:
+  - **Script panel**: a lossless, two-way text form of the whole structure, with live or Ctrl+Enter apply, line-numbered errors and a syntax sheet.
+  - **Variations gallery**: 8 mutations around the current design; click one to adopt it and breed again.
+  - **Rule graph**: click a rule or arrow to edit it, drag rule→rule to add a map, and expand to a large view.
+  - **Building blocks**: subdivide, fractal, growth and fill patterns that create their terminal rules.
 - **1.4.0**:
   - Materials per rule, per map and per shape (matte / glossy / metal / mirror / glass). Glass draws see-through in the fast preview; in the path tracer it refracts and lets tinted light through for its shadows.
   - **Thin axes** for rules (bars and panes keep a fixed world thickness in stretched cells) and **Plate thickness**.

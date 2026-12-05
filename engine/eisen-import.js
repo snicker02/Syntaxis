@@ -185,6 +185,7 @@ export function importEisen(src, colorOf) {
     const d = decompose(fr.M);
     if (!d.exact) notes.add('a non-uniform scale before a rotation was approximated');
     const m = Object.assign({}, MAP_DEFAULT, d, { lock: d.sx === d.sy && d.sy === d.sz, target, w, hue: fr.hue, sat: fr.sat, bri: fr.bri });
+    delete m.exact;
     if (fr.color) { m.color = fr.color; m.setc = true; if (fr.blendColor) notes.add('a block with both color and blend keeps the color'); }
     else if (fr.blendColor) { m.color = fr.blendColor; m.cb = fr.cb; }
     return m;

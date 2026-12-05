@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Syntaxis — IFS Structure Synth</title>
-<link rel="stylesheet" href="css/style.css?v=1.4.0">
+<link rel="stylesheet" href="css/style.css?v=1.5.0">
 <meta name="application-name" content="Syntaxis">
 <script src="snicker-ui.js?v=1.0.1"></script>
 <!-- GoatCounter analytics (privacy-friendly, no cookies) -->
@@ -13,7 +13,7 @@
 </head>
 <body>
 <header id="top">
-  <b class="brand">Syntaxis</b><span class="ver">v1.4.0</span>
+  <b class="brand">Syntaxis</b><span class="ver">v1.5.0</span>
   <span class="sub">IFS structure synth</span>
   <span id="stats" class="stats">—</span>
   <span class="grow"></span>
@@ -23,6 +23,7 @@
   <button id="toggleR" class="ptoggle" title="Show/hide the right panel">◨</button>
   <button id="undo" title="Undo (Ctrl+Z)">↶</button>
   <button id="redo" title="Redo (Ctrl+Y)">↷</button>
+  <button id="varbtn" title="Variations: 8 mutations of the current design — click one to adopt and breed again">✦ Variations</button>
   <span data-snicker-theme></span>
 </header>
 <div id="main">
@@ -31,6 +32,7 @@
       <section class="sec" id="sec-structure"><h2>Structure</h2><div class="body"></div></section>
       <section class="sec" id="sec-rules"><h2>Rules</h2><div class="body"></div></section>
       <section class="sec" id="sec-maps"><h2>Maps</h2><div class="body"></div></section>
+      <section class="sec" id="sec-script"><h2>Script</h2><div class="body"></div></section>
     </div>
   </div>
   <div id="viewwrap">
@@ -48,12 +50,31 @@
       <section class="sec" id="sec-render"><h2>Render</h2><div class="body"></div></section>
       <section class="sec" id="sec-solid"><h2>Solid</h2><div class="body"></div></section>
       <section class="sec" id="sec-export"><h2>Export</h2><div class="body"></div></section>
-      <footer class="foot">Syntaxis v1.4.0 · MIT © 2026 Brad Stefanov (snicker02) · inspired by <a href="https://structuresynth.sourceforge.net/" target="_blank" rel="noopener">Structure Synth</a> &amp; <a href="https://github.com/kronpano/BrowserSynth" target="_blank" rel="noopener">BrowserSynth</a><br>Created with help from Claude AI</footer>
+      <footer class="foot">Syntaxis v1.5.0 · MIT © 2026 Brad Stefanov (snicker02) · inspired by <a href="https://structuresynth.sourceforge.net/" target="_blank" rel="noopener">Structure Synth</a> &amp; <a href="https://github.com/kronpano/BrowserSynth" target="_blank" rel="noopener">BrowserSynth</a><br>Created with help from Claude AI</footer>
     </div>
   </div>
 </div>
 <input type="file" id="loadfile" accept=".json,application/json" hidden>
 <input type="file" id="loades" accept=".es,.txt,text/plain" hidden>
+<div id="vardlg" class="modal" hidden>
+  <div class="modalbox varbox">
+    <h3>Variations <span class="note" id="varinfo"></span></h3>
+    <div class="btns">
+      <label class="chk">Strength <select id="varstrength"><option value="0.5">Subtle</option><option value="1" selected>Medium</option><option value="2">Wild</option></select></label>
+      <button id="varbreed">↻ Breed again</button>
+      <button id="varclose">Close</button>
+    </div>
+    <div id="vargrid" class="vargrid"></div>
+    <div class="note">The centre is the current design. Click a variation to adopt it — a new generation grows around it. Undo (Ctrl+Z) goes back.</div>
+  </div>
+</div>
+<div id="graphdlg" class="modal" hidden>
+  <div class="modalbox graphbox">
+    <h3>Rule graph <span class="note">click a rule or arrow to edit · drag from one rule to another to add a map</span></h3>
+    <div id="graphbig" class="rgraph-host big"></div>
+    <div class="btns"><button id="graphclose">Close</button></div>
+  </div>
+</div>
 <div id="importdlg" class="modal" hidden>
   <div class="modalbox">
     <h3>Import EisenScript</h3>
@@ -63,6 +84,6 @@
     <div class="btns"><button id="importgo" class="apply">Import</button><button id="importcancel">Cancel</button></div>
   </div>
 </div>
-<script type="module" src="main.js?v=1.4.0"></script>
+<script type="module" src="main.js?v=1.5.0"></script>
 </body>
 </html>

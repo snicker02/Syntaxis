@@ -1,0 +1,312 @@
+// Syntaxis — script language: a lossless, EisenScript-flavoured text form of a Syntaxis structure.
+// MIT © 2026 Brad Stefanov (snicker02)
+//
+//   name "Glass Megastructure"
+//   set mode graph            set depth 46        set seed 4
+//   rule Block pick one draw never maxdepth 11 > Cell {
+//     w 1.2 { s 1 } SplitX
+//     p .45 { y -.46 s .96 1 .96 } Glass
+//   }
+//   rule Glass draw always prim plate material glass color #cfeef2 { }
+//
+// Map line:  [off] [w W] [p P] { transform & colour } Target [prim P] [material M]
+// Transform: x y z rx ry rz s (1 or 3 numbers) | invert x y z r
+// Colour:    hue H  sat K  b K  color #hex (set)  blend #hex K  mapcolor #hex
+// Chaos:     var swirl 0.45  (flame-style variation and amount)
+
+import { STATE_DEFAULT, MAP_DEFAULT, RULE_DEFAULT } from './presets.js';
+import { PRIMS } from './meshes.js';
+import { VARIATIONS } from './ifs.js';
+
+const PRIM_IDS = PRIMS.map(p => p.id);
+const MATS = ['inherit', 'matte', 'glossy', 'metal', 'mirror', 'glass'];
+const fmt = v => { const r = +(+v).toFixed(6); return Object.is(r, -0) ? '0' : String(r); };
+const safeName = (n, i) => { const s = String(n || '').replace(/[^A-Za-z0-9_]/g, ''); return /^[A-Za-z_]/.test(s) ? s : 'R' + (i + 1); };
+
+// state keys written with "set"
+const SETS = [
+  // [script key, state key, kind]
+  ['mode', 'mode', 'word'], ['depth', 'depth', 'int'], ['fromlevel', 'minLevel', 'int'], ['draw', 'draw', 'word'], ['pick', 'pick', 'word'],
+  ['maxobjects', 'maxObjects', 'int'], ['minsize', 'minSize', 'num'], ['seed', 'seed', 'int'],
+  ['copies', 'copies', 'int'],
+  ['points', 'chaosN', 'int'], ['pointsize', 'chaosSize', 'num'], ['render', 'chaosRender', 'word'],
+  ['prim', 'prim', 'word'], ['shapescale', 'primScale', 'num'], ['stretch', 'primAspect', 'num'], ['platethick', 'plateAbs', 'num'], ['detail', 'detail', 'int'],
+  ['colormode', 'colorMode', 'word'], ['base', 'base', 'color'], ['end', 'end', 'color'], ['blend', 'blend', 'num'], ['huelong', 'hueLong', 'bool'],
+];
+const WORDS = { mode: ['tree', 'graph', 'chaos'], draw: ['leaves', 'all'], pick: ['all', 'one'], chaosRender: ['prims', 'flame'], prim: PRIM_IDS, colorMode: ['hsv', 'map', 'depth'] };
+const ALWAYS = new Set(['mode', 'depth', 'seed', 'prim', 'colorMode', 'base']);
+
+// ------------------------------------------------------------------ serialize
+function trBlock(m, opts) {
+  const t = [];
+  if (m.kind === 'invert') t.push(`invert ${fmt(m.tx)} ${fmt(m.ty)} ${fmt(m.tz)} ${fmt(m.ir)}`);
+  else {
+    if (m.tx) t.push('x ' + fmt(m.tx)); if (m.ty) t.push('y ' + fmt(m.ty)); if (m.tz) t.push('z ' + fmt(m.tz));
+    if (m.rx) t.push('rx ' + fmt(m.rx)); if (m.ry) t.push('ry ' + fmt(m.ry)); if (m.rz) t.push('rz ' + fmt(m.rz));
+    if (m.sx === m.sy && m.sy === m.sz) t.push('s ' + fmt(m.sx)); else t.push(`s ${fmt(m.sx)} ${fmt(m.sy)} ${fmt(m.sz)}`);
+  }
+  if (m.hue) t.push('hue ' + fmt(m.hue));
+  if (m.sat !== 1) t.push('sat ' + fmt(m.sat));
+  if (m.bri !== 1) t.push('b ' + fmt(m.bri));
+  if (m.setc) t.push('color ' + m.color);
+  if (m.cb > 0) t.push(`blend ${m.color} ${fmt(m.cb)}`);
+  if (!m.setc && !(m.cb > 0) && m.color && m.color.toLowerCase() !== '#ffffff') t.push('mapcolor ' + m.color);
+  if ((m.vari && m.vari !== 'linear') || m.vamt) t.push(`var ${m.vari || 'linear'} ${fmt(m.vamt || 0)}`);
+  return t.join(' ');
+}
+function mapLine(m, target, weighted) {
+  const a = [];
+  if (!m.on) a.push('off');
+  if (weighted || m.w !== 1) a.push('w ' + fmt(m.w));
+  if (m.p !== 1) a.push('p ' + fmt(m.p));
+  a.push(`{ ${trBlock(m)} }`, target);
+  if (m.prim && m.prim !== 'inherit') a.push('prim ' + m.prim);
+  if (m.material && m.material !== 'inherit') a.push('material ' + m.material);
+  return '  ' + a.join(' ');
+}
+
+export function serialize(st) {
+  const D = STATE_DEFAULT, L = [];
+  L.push('// Syntaxis script — edit, then Apply (Ctrl+Enter). Syntax help is below the editor.');
+  L.push(`name "${String(st.name || '').replace(/"/g, "'")}"`);
+  for (const [k, sk, kind] of SETS) {
+    const v = st[sk];
+    if (v === undefined) continue;
+    if (st.mode !== 'tree' && (sk === 'draw' || sk === 'pick')) continue;
+    if (st.mode !== 'chaos' && (sk === 'chaosN' || sk === 'chaosSize' || sk === 'chaosRender')) continue;
+    if (st.mode === 'chaos' && (sk === 'minLevel' || sk === 'copies')) continue;
+    if (!ALWAYS.has(sk) && JSON.stringify(v) === JSON.stringify(D[sk])) continue;
+    L.push(`set ${k} ${kind === 'num' ? fmt(v) : kind === 'bool' ? (v ? 'true' : 'false') : v}`);
+  }
+  if (st.jitR || st.jitS) L.push(`set jitter ${fmt(st.jitR || 0)} ${fmt(st.jitS || 0)}`);
+  if ((st.copies | 0) > 1) {
+    const c = st.copyMap || {};
+    L.push(`set copytransform { ${trBlock(Object.assign({}, MAP_DEFAULT, { tx: c.tx || 0, ty: c.ty || 0, tz: c.tz || 0, rx: c.rx || 0, ry: c.ry || 0, rz: c.rz || 0, sx: c.s ?? 1, sy: c.s ?? 1, sz: c.s ?? 1, color: '#ffffff' }))} }`);
+  }
+  L.push('');
+  if (st.mode === 'graph') {
+    const names = st.rules.map((r, i) => safeName(r.name, i));
+    // unique names
+    const seen = {}; names.forEach((n, i) => { if (seen[n]) names[i] = n + '_' + (i + 1); seen[names[i]] = 1; });
+    st.rules.forEach((r, i) => {
+      const h = [`rule ${names[i]}`];
+      if (r.pick === 'one') h.push('pick one');
+      if (r.draw && r.draw !== 'leaf') h.push('draw ' + r.draw);
+      if (r.prim && r.prim !== 'inherit') h.push('prim ' + r.prim);
+      if (r.material && r.material !== 'inherit') h.push('material ' + r.material);
+      if (r.maxDepth > 0) h.push('maxdepth ' + r.maxDepth);
+      if (r.fallback >= 0 && r.fallback < st.rules.length) h.push('> ' + names[r.fallback]);
+      if (r.colorOn) h.push('color ' + r.color);
+      else if (r.color && r.color.toLowerCase() !== '#ffffff') h.push('swatch ' + r.color);
+      if (r.shapeScale !== 1) h.push('shape ' + fmt(r.shapeScale));
+      if (r.shapeStretch !== 1) h.push('stretch ' + fmt(r.shapeStretch));
+      if (r.thin) h.push('thin ' + r.thin);
+      if (r.thin || +r.thick !== RULE_DEFAULT.thick) h.push('thick ' + fmt(r.thick));
+      if (!r.maps.length) { L.push(h.join(' ') + ' { }'); return; }
+      L.push(h.join(' ') + ' {');
+      r.maps.forEach(m => L.push(mapLine(m, names[Math.min(st.rules.length - 1, Math.max(0, m.target | 0))], r.pick === 'one')));
+      L.push('}');
+    });
+  } else {
+    L.push('rule Main {');
+    st.maps.forEach(m => L.push(mapLine(m, 'Main', st.mode === 'chaos' || st.pick === 'one')));
+    L.push('}');
+  }
+  return L.join('\n') + '\n';
+}
+
+// ------------------------------------------------------------------ parse
+const isNum = t => t != null && /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t);
+const isHex = t => t != null && /^#[0-9a-f]{6}$/i.test(t);
+
+function tokenize(src) {
+  // strip /* */ (keep newlines) and // comments
+  src = src.replace(/\/\*[\s\S]*?\*\//g, m => m.replace(/[^\n]/g, ' '));
+  const toks = [];
+  src.split(/\r?\n/).forEach((line, li) => {
+    line = line.replace(/\/\/.*$/, '');
+    const re = /"[^"]*"|\{|\}|>|[^\s{}>"]+/g;
+    let m; while ((m = re.exec(line))) toks.push({ t: m[0], line: li + 1 });
+  });
+  return toks;
+}
+
+class ParseError extends Error { constructor(line, msg) { super(msg); this.line = line; } }
+
+export function parse(src, prev) {
+  const toks = tokenize(src);
+  let p = 0;
+  const peek = (k = 0) => (toks[p + k] ? toks[p + k].t : null);
+  const lineOf = () => (toks[p] ? toks[p].line : (toks.length ? toks[toks.length - 1].line : 1));
+  const next = () => { const t = toks[p++]; return t ? t.t : null; };
+  const fail = (msg, line) => { throw new ParseError(line ?? lineOf(), msg); };
+  const num = what => { const l = lineOf(), v = next(); if (!isNum(v)) fail(`${what}: expected a number, got "${v ?? 'end of script'}"`, l); return parseFloat(v); };
+  const word = (what, allowed) => { const l = lineOf(), v = next(); if (v == null) fail(`${what}: missing value`, l); if (allowed && !allowed.includes(v)) fail(`${what}: "${v}" is not one of ${allowed.join(', ')}`, l); return v; };
+  const hex = what => { const l = lineOf(), v = next(); if (!isHex(v)) fail(`${what}: expected a colour like #a1b2c3, got "${v ?? ''}"`, l); return v.toLowerCase(); };
+
+  const st = JSON.parse(JSON.stringify(STATE_DEFAULT));
+  st.copyMap = { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 };
+  const rules = []; // { name, line, def, maps: [{ m, target, line }] }
+
+  const parseTransform = (m, allowVar) => { // after '{'
+    let spatial = false;
+    while (peek() !== '}') {
+      if (peek() == null) fail('missing "}" to close the transform block');
+      const l = lineOf(), raw = next(), k = raw.toLowerCase();
+      switch (k) {
+        case 'x': m.tx = num('x'); spatial = true; break;
+        case 'y': m.ty = num('y'); spatial = true; break;
+        case 'z': m.tz = num('z'); spatial = true; break;
+        case 'rx': m.rx = num('rx'); spatial = true; break;
+        case 'ry': m.ry = num('ry'); spatial = true; break;
+        case 'rz': m.rz = num('rz'); spatial = true; break;
+        case 's': {
+          const a = num('s');
+          if (isNum(peek()) && isNum(peek(1))) { m.sx = a; m.sy = num('s'); m.sz = num('s'); } else { m.sx = m.sy = m.sz = a; }
+          m.lock = m.sx === m.sy && m.sy === m.sz; spatial = true; break;
+        }
+        case 'invert': m.kind = 'invert'; m.tx = num('invert x'); m.ty = num('invert y'); m.tz = num('invert z'); m.ir = num('invert radius'); if (m.ir <= 0) fail('invert radius must be > 0', l); break;
+        case 'hue': case 'h': m.hue = num('hue'); break;
+        case 'sat': m.sat = num('sat'); break;
+        case 'b': case 'brightness': m.bri = num('b'); break;
+        case 'color': m.color = hex('color'); m.setc = true; break;
+        case 'blend': m.color = hex('blend'); m.cb = num('blend amount'); break;
+        case 'mapcolor': m.color = hex('mapcolor'); break;
+        case 'var': {
+          const v = word('var', VARIATIONS); m.vari = v; m.vamt = num('var amount');
+          if (!allowVar) fail('"var" only works in chaos mode', l);
+          break;
+        }
+        default:
+          if (/^[A-Z_]/.test(raw) || l !== lineOf()) fail(`"${raw}" inside { } — is a "}" missing before the rule name?`, l);
+          fail(`unknown transform "${raw}" (use x y z rx ry rz s, invert, hue sat b color blend mapcolor, var)`, l);
+      }
+    }
+    next(); // '}'
+    void spatial;
+  };
+
+  try {
+    while (p < toks.length) {
+      const l = lineOf(), t = next();
+      if (t === 'name') {
+        const v = next();
+        if (v == null) fail('name: missing text', l);
+        if (v.startsWith('"')) st.name = v.slice(1, -1);
+        else { const parts = [v]; while (p < toks.length && toks[p].line === l) parts.push(next()); st.name = parts.join(' '); }
+      } else if (t === 'set') {
+        const key = (next() || '').toLowerCase();
+        if (key === 'jitter') { st.jitR = num('jitter rotation'); st.jitS = num('jitter scale'); continue; }
+        if (key === 'copytransform') {
+          if (next() !== '{') fail('copytransform: expected "{"', l);
+          const m = Object.assign({}, MAP_DEFAULT, { sx: 1, sy: 1, sz: 1 });
+          parseTransform(m, false);
+          if (!(m.sx === m.sy && m.sy === m.sz)) fail('copytransform: use one scale value (s k)', l);
+          st.copyMap = { tx: m.tx, ty: m.ty, tz: m.tz, rx: m.rx, ry: m.ry, rz: m.rz, s: m.sx };
+          continue;
+        }
+        const def = SETS.find(s => s[0] === key);
+        if (!def) fail(`unknown setting "set ${key}"`, l);
+        const [, sk, kind] = def;
+        if (kind === 'int') { const v = num(key); st[sk] = Math.round(v); }
+        else if (kind === 'num') st[sk] = num(key);
+        else if (kind === 'color') st[sk] = hex(key);
+        else if (kind === 'bool') { const v = word(key, ['true', 'false', 'on', 'off']); st[sk] = v === 'true' || v === 'on'; }
+        else st[sk] = word(key, WORDS[sk]);
+      } else if (t === 'rule') {
+        const name = next();
+        if (!name || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) fail(`rule: "${name ?? ''}" is not a valid name (letters, digits, _)`, l);
+        if (rules.some(r => r.name === name)) fail(`rule ${name} is defined twice`, l);
+        const R = Object.assign({}, RULE_DEFAULT, { name, maps: [] });
+        let fallbackName = null, fallbackLine = l;
+        while (peek() !== '{') {
+          if (peek() == null) fail(`rule ${name}: missing "{"`);
+          const al = lineOf(), a = next().toLowerCase();
+          if (a === 'pick') R.pick = word('pick', ['one', 'all']);
+          else if (a === 'draw') R.draw = word('draw', ['leaf', 'always', 'never']);
+          else if (a === 'prim') R.prim = word('prim', ['inherit', ...PRIM_IDS]);
+          else if (a === 'material') R.material = word('material', MATS);
+          else if (a === 'maxdepth' || a === 'md') R.maxDepth = Math.max(0, Math.round(num('maxdepth')));
+          else if (a === '>') { fallbackName = next(); fallbackLine = al; }
+          else if (a === 'color') { R.color = hex('color'); R.colorOn = true; }
+          else if (a === 'swatch') { R.color = hex('swatch'); R.colorOn = false; }
+          else if (a === 'shape') R.shapeScale = num('shape');
+          else if (a === 'stretch') R.shapeStretch = num('stretch');
+          else if (a === 'thin') R.thin = word('thin', ['y', 'yz', 'xz', 'xy', 'x', 'z', 'xyz']);
+          else if (a === 'thick') R.thick = num('thick');
+          else fail(`rule ${name}: unknown option "${a}" (pick draw prim material maxdepth > color swatch shape stretch thin thick)`, al);
+        }
+        next(); // '{'
+        const entry = { name, line: l, R, fallbackName, fallbackLine, maps: [] };
+        while (peek() !== '}') {
+          if (peek() == null) fail(`rule ${name}: missing "}"`);
+          const ml = lineOf();
+          const m = Object.assign({}, MAP_DEFAULT, { sx: 1, sy: 1, sz: 1, lock: true, color: '#ffffff' });
+          for (;;) {
+            const k = peek();
+            if (k === 'off') { next(); m.on = false; }
+            else if (k === 'w') { next(); m.w = num('w'); }
+            else if (k === 'p') { next(); m.p = num('p'); }
+            else break;
+          }
+          if (next() !== '{') fail('map: expected "{ transform }" — e.g.  { x 1 s .5 } ' + name, ml);
+          parseTransform(m, true);
+          const target = next();
+          if (target == null || target === '}' || target === '{') fail('map: missing the rule it calls after "}"', ml);
+          for (;;) {
+            const k = peek();
+            if (k === 'prim') { next(); m.prim = word('prim', ['inherit', ...PRIM_IDS]); }
+            else if (k === 'material') { next(); m.material = word('material', MATS); }
+            else break;
+          }
+          entry.maps.push({ m, target, line: ml });
+        }
+        next(); // '}'
+        rules.push(entry);
+      } else fail(`unexpected "${t}" — lines start with name, set or rule`, l);
+    }
+    if (!rules.length) fail('no rules — add at least one, e.g.\nrule Main {\n  { x .5 s .5 } Main\n}', 1);
+    const index = new Map(rules.map((r, i) => [r.name, i]));
+    for (const r of rules) for (const mm of r.maps) if (!index.has(mm.target)) {
+      const near = rules.map(x => x.name).find(n => n.toLowerCase() === mm.target.toLowerCase());
+      fail(`rule "${mm.target}" does not exist${near ? ` — did you mean ${near}?` : ''}`, mm.line);
+    }
+    for (const r of rules) if (r.fallbackName != null && !index.has(r.fallbackName)) fail(`fallback rule "${r.fallbackName}" does not exist`, r.fallbackLine);
+    if (st.mode === 'graph') {
+      st.rules = rules.map(r => Object.assign(r.R, {
+        fallback: r.fallbackName != null ? index.get(r.fallbackName) : -1,
+        maps: r.maps.map(mm => Object.assign(mm.m, { target: index.get(mm.target) })),
+      }));
+      st.maps = prev && Array.isArray(prev.maps) ? JSON.parse(JSON.stringify(prev.maps)) : st.rules[0].maps.map(m => Object.assign({}, m, { target: 0 }));
+    } else {
+      if (rules.length > 1) fail(`${st.mode} mode uses one rule — "set mode graph" for several`, rules[1].line);
+      const r = rules[0];
+      for (const mm of r.maps) if (mm.target !== r.name) fail(`in ${st.mode} mode every map calls ${r.name}`, mm.line);
+      st.maps = r.maps.map(mm => Object.assign(mm.m, { target: 0 }));
+      st.rules = prev && prev.rules ? JSON.parse(JSON.stringify(prev.rules)) : [];
+    }
+    return { state: st, errors: [] };
+  } catch (e) {
+    if (e instanceof ParseError) return { state: null, errors: [{ line: e.line, msg: e.message }] };
+    throw e;
+  }
+}
+
+export const SYNTAX_HELP = `name "My structure"
+set mode tree | graph | chaos     set depth 8     set seed 1
+set draw leaves | all   (tree)    set pick all | one   (tree)
+set maxobjects 200000   set minsize 0.01   set jitter 10 0.05
+set copies 20   set copytransform { ry 18 }
+set prim box    set shapescale 1   set stretch 1   set platethick 0.01
+set colormode hsv | map | depth   set base #e8e4da   set end #3a7bd5
+
+rule Name [pick one] [draw leaf|always|never] [prim plate]
+          [material glass] [maxdepth 8 > Other] [color #hex]
+          [shape 1] [stretch 1] [thin yz] [thick 0.015] {
+  [off] [w 1] [p 0.5] { x .5 rz 30 s .5 } Target [prim box] [material metal]
+}
+
+transform:  x y z  rx ry rz  s k  |  s kx ky kz  |  invert x y z r
+colour:     hue 10   sat 1.1   b .95   color #hex   blend #hex .02
+            mapcolor #hex      var swirl .4   (chaos)
+w = weight (pick one / chaos)   p = branch probability   off = disabled`;
