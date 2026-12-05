@@ -75,6 +75,31 @@ export const PRESETS = [
     maps: [M({ ty: 1.05, ry: 18, s: .88, hue: 14, color: '#e8a25f' })],
   },
   {
+    // One map, no shrinking: turn 30° and step sideways 12 times → a closed ring.
+    name: 'Simple Ring', group: 'start', depth: 11, draw: 'all', prim: 'box', primScale: .6, colorMode: 'hsv', base: '#5fb3e8',
+    maps: [M({ tx: 1, ry: 30, s: 1, hue: 30 })],
+  },
+  {
+    // One map: step, turn and shrink a little → a flat spiral curling inward.
+    name: 'Simple Spiral', group: 'start', depth: 40, draw: 'all', prim: 'sphere', colorMode: 'hsv', base: '#e85f8a',
+    maps: [M({ tx: 1.1, ry: 25, s: .93, hue: 8 })],
+  },
+  {
+    // Two maps that shrink only along X, left and right, leaves only → the Cantor set as a barcode (gaps inside gaps).
+    name: 'Simple Slices', group: 'start', depth: 4, prim: 'box', colorMode: 'map', base: '#ffffff', blend: .3,
+    maps: [M({ tx: -.33, sx: .33, sy: 1, sz: 1, color: '#f2c14e' }), M({ tx: .33, sx: .33, sy: 1, sz: 1, color: '#4ecdc4' })],
+  },
+  {
+    // Two maps, each tilted and smaller, drawn at every level → a branching tree.
+    name: 'Simple Branch', group: 'start', depth: 8, draw: 'all', prim: 'box', primScale: .3, primAspect: 3.2, colorMode: 'depth', base: '#6b4a2b', end: '#9be15d',
+    maps: [M({ tx: -.3, ty: .95, rz: 28, s: .7 }), M({ tx: .3, ty: .95, rz: -28, s: .7 })],
+  },
+  {
+    // Three maps at the corners of a triangle, half size → the Sierpinski triangle.
+    name: 'Simple Triangle', group: 'start', depth: 5, prim: 'box', colorMode: 'map', base: '#ffffff', blend: .3,
+    maps: [M({ tx: -.25, tz: .2165, s: .5, color: '#ff6b6b' }), M({ tx: .25, tz: .2165, s: .5, color: '#ffd93d' }), M({ tz: -.2165, s: .5, color: '#6bcbff' })],
+  },
+  {
     name: 'Menger Sponge', depth: 3, prim: 'box', colorMode: 'map', base: '#f2eee6', blend: .18,
     maps: menger(),
   },

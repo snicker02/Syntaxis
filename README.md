@@ -14,6 +14,13 @@ New sessions open on **Simple Start**: one box and one map (`{ y 1.05 ry 18 s .8
 so each copy steps up, turns 18° and shrinks. That gives a twisting tower of 13 boxes. Add a second map to make it branch,
 or open a building block. **Simple start** (Structure tab) loads it again at any time.
 
+More one-to-three-map starters are in the preset list's **Start** group:
+- **Simple Ring**: one map that steps and turns 30° with no shrink, giving a closed ring of 12.
+- **Simple Spiral**: one map that steps, turns 25° and shrinks to 93%, giving a flat spiral curling inward.
+- **Simple Slices**: two maps that shrink along X only, giving the Cantor set as slabs with gaps inside gaps.
+- **Simple Branch**: two tilted maps at 70% size drawn at every level, giving a branching tree.
+- **Simple Triangle**: three half-size maps at a triangle's corners, giving the Sierpinski triangle.
+
 **⟲ Defaults** (header) resets everything: the structure goes back to Simple Start, and render, scene planes,
 materials, path-tracer settings and the camera return to factory values. The structure change can be undone.
 Theme, panel visibility, confirm mode and the open tab are kept.
@@ -229,6 +236,7 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.6.2**: five more starter presets: Simple Ring, Spiral, Slices, Branch and Triangle.
 - **1.6.1**: **Techno City** preset: a self-similar greeble city (tower tiles, terraces, combs, pipe fields, plazas).
 - **1.6.0**: flame-style variations work in Tree and Graph mode as well as the chaos game, composed exactly per
   copy. New **twist**, **bend** and **taper** variations, and three presets. The Variations gallery can mutate variations.
