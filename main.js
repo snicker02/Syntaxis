@@ -8,9 +8,9 @@ import { mulberry32, hexToRgb } from './engine/math.js';
 import { Flame } from './engine/flame.js';
 import { importEisen } from './engine/eisen-import.js';
 import { PathTracer } from './engine/pathtracer.js';
-import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS } from './engine/planes.js';
+import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.3.1';
+const VERSION = '1.3.2';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -27,7 +27,7 @@ const RENDER_DEFAULT = {
   solidRes: 128, solidDilate: 1, solidSmooth: 1, solidTiny: true, viewSolid: true,
   renderer: 'raster', planes: planeDefaults(),
   ptFinish: 'matte', ptRough: 0.3, ptIor: 1.5, ptBounces: 5, ptSpp: 256, ptSun: 1, ptSoft: 3, ptSky: 1, ptExposure: 1,
-  ptAperture: 0, ptFocus: 1, ptBgSky: false, ptBands: coarse ? 8 : 4, ptScale: coarse ? 0.5 : 1, ptClamp: 20, ptMaxIt: 4000, ptExportSpp: 256,
+  ptAperture: 0, ptFocus: 1, ptFocusPt: null, ptFocusMark: true, ptBgSky: false, ptBands: coarse ? 8 : 4, ptScale: coarse ? 0.5 : 1, ptClamp: 20, ptMaxIt: 4000, ptExportSpp: 256,
 };
 function loadRender(saved) {
   const r = Object.assign({}, RENDER_DEFAULT, saved || {});
@@ -84,6 +84,7 @@ new ResizeObserver(() => { dirty = camDirty = true; }).observe($('viewwrap'));
 
 function renderOpts() {
   const o = Object.assign({}, R);
+  o.focusMarker = result ? focusPoint() : null;
   if (R.camLight) o.az = R.az + renderer.cam.yaw * 180 / Math.PI;
   o.viewSolid = !!(R.viewSolid && solidMesh && !solidStale);
   return o;
@@ -122,7 +123,7 @@ function startPtBuild(k) {
     ptBuild.busy = false;
     if (d.ok) {
       try {
-        pt.setScene(d); ptKeyReady = d.id;
+        pt.setScene(d); ptKeyReady = d.id; ptSceneData = d;
         ptInfo = `${fmtN(d.nItems)} ${d.id[0] === 'm' ? 'triangles' : 'objects'} · BVH ${d.ms} ms${d.skipped ? ` · ${d.skipped} flat parts skipped` : ''}`;
       } catch (e) { ptInfo = e.message; }
     } else ptInfo = 'BVH failed: ' + d.error;
@@ -142,7 +143,97 @@ function startPtBuild(k) {
   } catch (e) { ptWorker = null; fallback(); }
   updateStats();
 }
-function ptCam(aspect) { const c = renderer.camera(aspect); c.focus = renderer.cam.dist * (R.ptFocus || 1); return c; }
+// ---- depth of field focus: either locked to a picked world point, or a multiple of the orbit distance
+let ptSceneData = null, pickingFocus = false;
+function focusDist(c) {
+  const p = R.ptFocusPt;
+  if (p) return Math.max(c.radius * 1e-3, (p[0] - c.eye[0]) * c.fwd[0] + (p[1] - c.eye[1]) * c.fwd[1] + (p[2] - c.eye[2]) * c.fwd[2]);
+  return renderer.cam.dist * (R.ptFocus || 1);
+}
+function ptCam(aspect) { const c = renderer.camera(aspect); c.focus = focusDist(c); return c; }
+// Where the focus is, for the on-screen marker (picked point, or the centre of the view at the focus depth).
+function focusPoint() {
+  if (!(R.renderer === 'pt' && R.ptAperture > 0 && R.ptFocusMark)) return null;
+  if (R.ptFocusPt) return R.ptFocusPt;
+  const c = renderer.camera(canvas.width / canvas.height), f = focusDist(c);
+  return [0, 1, 2].map(k => c.eye[k] + c.fwd[k] * f);
+}
+function viewRay(cx, cy) {
+  const r = canvas.getBoundingClientRect();
+  const x = ((cx - r.left) / r.width) * 2 - 1, y = 1 - ((cy - r.top) / r.height) * 2;
+  const c = renderer.camera(r.width / r.height);
+  const d = [0, 1, 2].map(k => c.fwd[k] + c.right[k] * x * c.tanH * c.aspect + c.up[k] * y * c.tanH);
+  const l = Math.hypot(...d);
+  return { ro: c.eye, rd: d.map(v => v / l), cam: c };
+}
+// Ray vs an instance's unit box (every primitive fits in it) through its inverse rows, or vs a triangle.
+function hitItem(it, o, ro, rd) {
+  if (it[o + 15] > 99) {
+    const v0 = [it[o], it[o + 1], it[o + 2]], e1 = [it[o + 4] - v0[0], it[o + 5] - v0[1], it[o + 6] - v0[2]], e2 = [it[o + 8] - v0[0], it[o + 9] - v0[1], it[o + 10] - v0[2]];
+    const pv = [rd[1] * e2[2] - rd[2] * e2[1], rd[2] * e2[0] - rd[0] * e2[2], rd[0] * e2[1] - rd[1] * e2[0]];
+    const det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2]; if (Math.abs(det) < 1e-20) return Infinity;
+    const tv = [ro[0] - v0[0], ro[1] - v0[1], ro[2] - v0[2]], u = (tv[0] * pv[0] + tv[1] * pv[1] + tv[2] * pv[2]) / det;
+    const qv = [tv[1] * e1[2] - tv[2] * e1[1], tv[2] * e1[0] - tv[0] * e1[2], tv[0] * e1[1] - tv[1] * e1[0]];
+    const v = (rd[0] * qv[0] + rd[1] * qv[1] + rd[2] * qv[2]) / det, t = (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) / det;
+    return u >= 0 && v >= 0 && u + v <= 1 && t > 0 ? t : Infinity;
+  }
+  let tn = -Infinity, tf = Infinity;
+  for (let r = 0; r < 3; r++) {
+    const lo = it[o + r * 4] * ro[0] + it[o + r * 4 + 1] * ro[1] + it[o + r * 4 + 2] * ro[2] + it[o + r * 4 + 3];
+    const ld = it[o + r * 4] * rd[0] + it[o + r * 4 + 1] * rd[1] + it[o + r * 4 + 2] * rd[2];
+    if (Math.abs(ld) < 1e-20) { if (Math.abs(lo) > .5) return Infinity; continue; }
+    let a = (-.5 - lo) / ld, b = (.5 - lo) / ld; if (a > b) [a, b] = [b, a];
+    if (a > tn) tn = a; if (b < tf) tf = b;
+  }
+  return tn <= tf && tf > 0 ? Math.max(tn, 0) : Infinity;
+}
+function castScene(ro, rd) {
+  let best = Infinity;
+  const d = ptSceneData;
+  if (d && d.nNodes) { // same stackless walk as the shader
+    const n = d.nodes, inv = rd.map(v => 1 / (Math.abs(v) < 1e-20 ? 1e-20 : v));
+    let node = 0;
+    while (node >= 0) {
+      const o = node * 8;
+      let tn = -Infinity, tf = Infinity;
+      for (let a = 0; a < 3; a++) { let t0 = (n[o + a] - ro[a]) * inv[a], t1 = (n[o + 4 + a] - ro[a]) * inv[a]; if (t0 > t1) [t0, t1] = [t1, t0]; if (t0 > tn) tn = t0; if (t1 < tf) tf = t1; }
+      if (tn <= tf && tf > 0 && tn < best) {
+        if (n[o + 7] >= 0) { best = Math.min(best, hitItem(d.items, n[o + 7] * 16, ro, rd)); node = n[o + 3]; }
+        else node++;
+      } else node = n[o + 3];
+    }
+  }
+  const cam = renderer.camera(canvas.width / canvas.height);
+  for (const g of activePlanes(R.planes, result.bounds, cam.eye)) {
+    const den = g.n[0] * rd[0] + g.n[1] * rd[1] + g.n[2] * rd[2]; if (den >= -1e-9) continue;
+    const t = (g.n[0] * (g.c[0] - ro[0]) + g.n[1] * (g.c[1] - ro[1]) + g.n[2] * (g.c[2] - ro[2])) / den;
+    if (!(t > 0 && t < best)) continue;
+    const q = [0, 1, 2].map(k => ro[k] + rd[k] * t - g.c[k]);
+    if (Math.abs(q[0] * g.u[0] + q[1] * g.u[1] + q[2] * g.u[2]) <= g.hu && Math.abs(q[0] * g.v[0] + q[1] * g.v[1] + q[2] * g.v[2]) <= g.hv) best = t;
+  }
+  return best;
+}
+function pickFocusAt(cx, cy) {
+  pickingFocus = false; canvas.style.cursor = ''; setHint();
+  const { ro, rd } = viewRay(cx, cy);
+  const t = castScene(ro, rd);
+  if (!isFinite(t)) { flash('Nothing there — click on the structure or a plane'); buildRender(); return; }
+  R.ptFocusPt = [0, 1, 2].map(k => ro[k] + rd[k] * t);
+  lsSet('render', R); ptReset = true; dirty = true;
+  buildRender(); flash('Focus set');
+}
+function startPickFocus() {
+  pickingFocus = !pickingFocus;
+  canvas.style.cursor = pickingFocus ? 'crosshair' : '';
+  if (pickingFocus) $('hint').textContent = (coarse ? 'Tap' : 'Click') + ' the spot that should be sharp';
+  else setHint();
+  buildRender();
+}
+function focusInfo() {
+  if (!result) return '';
+  const c = renderer.camera(canvas.width / canvas.height), f = focusDist(c);
+  return R.ptFocusPt ? `Focus: picked point, ${f.toPrecision(3)} units away (stays locked while you orbit)` : `Focus: ${(+R.ptFocus).toFixed(2)} × orbit distance = ${f.toPrecision(3)} units`;
+}
 function ptRun() {
   const moving = performance.now() - interacting < 180 || R.spin;
   const ready = ensurePT() && ptSceneReady();
@@ -167,6 +258,7 @@ function ptRun() {
   if (stepped || dirty) {
     pt.present(T, R.ptExposure, canvas.width, canvas.height);
     if (R.showMaps) renderer.drawLines(renderer.camera(canvas.width / canvas.height));
+    const fp = focusPoint(); if (fp) renderer.drawMarker(renderer.camera(canvas.width / canvas.height), fp, result.bounds.radius * 0.035);
     dirty = false;
     if (!stepped || performance.now() - ptStatT > 250 || T.spp >= R.ptSpp) { ptStatT = performance.now(); updateStats(); }
   }
@@ -630,8 +722,17 @@ function buildRender() {
     slider(b, R, 'ptSpp', 'Samples', 8, 4096, 8, 'live', { int: true, title: 'Samples per pixel to stop at' });
     slider(b, R, 'ptBounces', 'Bounces', 1, 12, 1, 'live', { int: true });
     slider(b, R, 'ptExposure', 'Exposure', 0.1, 4, 0.01, 'live');
-    slider(b, R, 'ptAperture', 'Depth of field', 0, 2, 0.01, 'live', { title: 'Lens aperture (0 = pin-hole, everything sharp)' });
-    if (R.ptAperture > 0) slider(b, R, 'ptFocus', 'Focus', 0.3, 2, 0.005, 'live', { title: 'Focus distance relative to the orbit target' });
+    b.append(el('div', 'sub2', 'Depth of field'));
+    slider(b, R, 'ptAperture', 'Blur (aperture)', 0, 2, 0.01, 'live', { title: 'Lens aperture (0 = pin-hole, everything sharp)' });
+    const fb = el('div', 'btns'); b.append(fb);
+    const pb = button(fb, pickingFocus ? 'Click the view…' : '◎ Pick focus point', startPickFocus, 'Then click or tap the spot that should be sharp');
+    if (pickingFocus) pb.classList.add('on');
+    button(fb, 'Focus on target', () => { R.ptFocusPt = null; R.ptFocus = 1; onChange('live'); buildRender(); }, 'Focus at the orbit centre');
+    const updFI = () => { const fi = $('focusinfo'); if (fi) fi.textContent = focusInfo(); };
+    slider(b, R, 'ptFocus', 'Focus distance', 0.05, 4, 0.005, 'live', { title: 'Focus depth as a multiple of the camera’s orbit distance (replaces a picked point)', after: () => { R.ptFocusPt = null; updFI(); } });
+    const fc = el('div', 'btns'); b.append(fc); check(fc, R, 'ptFocusMark', 'Show focus marker', 'live');
+    const fi = el('div', 'note'); fi.id = 'focusinfo'; fi.textContent = focusInfo(); b.append(fi);
+    if (!(R.ptAperture > 0)) b.append(el('div', 'note', 'Raise Blur above 0 to see depth of field.'));
     select(b, R, 'ptBgSky', 'Background', [[false, 'Gradient (as preview)'], [true, 'Sky light']], 'live');
     select(b, R, 'ptBands', 'GPU load', [[16, 'Gentle (16 bands)'], [8, 'Light (8)'], [4, 'Normal (4)'], [2, 'Heavy (2)'], [1, 'Full frame']], 'live', null, { title: 'Each frame traces one band of the image — more bands = smaller GPU bursts, no driver timeouts' });
     select(b, R, 'ptScale', 'Resolution', [[0.5, '50%'], [0.75, '75%'], [1, '100%']], 'live');
@@ -956,9 +1057,11 @@ function pan(dx, dy) {
 function zoom(f) { renderer.cam.dist = Math.max(renderer.bounds.radius * 0.02, Math.min(renderer.bounds.radius * 40, renderer.cam.dist * f)); moved(); }
 function fitView() { renderer.fit(); dirty = camDirty = true; }
 canvas.addEventListener('contextmenu', e => e.preventDefault());
+let pickDown = null;
 canvas.addEventListener('pointerdown', e => {
   canvas.setPointerCapture(e.pointerId);
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  pickDown = pickingFocus && ptrs.size === 1 ? { x: e.clientX, y: e.clientY } : null;
   if (ptrs.size === 1) gesture = (e.button === 2 || e.shiftKey || e.button === 1) ? 'pan' : 'orbit';
   if (ptrs.size === 2) gesture = 'two';
   if (e.pointerType === 'touch' && ptrs.size === 1) {
@@ -983,7 +1086,12 @@ canvas.addEventListener('pointermove', e => {
   }
 });
 const endPtr = e => { ptrs.delete(e.pointerId); if (ptrs.size === 1) gesture = 'orbit'; if (!ptrs.size) gesture = null; };
-canvas.addEventListener('pointerup', endPtr);
+canvas.addEventListener('pointerup', e => {
+  // a click (not a drag) while picking sets the focus point
+  if (pickingFocus && pickDown && Math.hypot(e.clientX - pickDown.x, e.clientY - pickDown.y) < 8) pickFocusAt(e.clientX, e.clientY);
+  pickDown = null;
+  endPtr(e);
+});
 canvas.addEventListener('pointercancel', endPtr);
 canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
 canvas.addEventListener('dblclick', () => { if (performance.now() - tapHandledAt < 600) return; fitView(); });
@@ -1001,6 +1109,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && pending && !(tag === 'BUTTON' || typing) && $('importdlg').hidden) { e.preventDefault(); regen(false); return; }
   if (e.key === 'Escape' && !$('importdlg').hidden) { $('importdlg').hidden = true; return; }
   if (e.key === 'Escape' && ptJob) { cancelPtJob(); return; }
+  if (e.key === 'Escape' && pickingFocus) { startPickFocus(); return; }
   if ((e.ctrlKey || e.metaKey) && !typing) {
     if (e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
     else if (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }
