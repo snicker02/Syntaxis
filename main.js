@@ -14,7 +14,7 @@ import { drawRuleGraph } from './ui/graphview.js';
 import { PathTracer } from './engine/pathtracer.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.5.0';
+const VERSION = '1.5.1';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -455,12 +455,26 @@ const randColor = () => '#' + Math.floor(Math.random() * 0xffffff).toString(16).
 
 function loadState(s, fit = true) { st = sanitize(s); sel = 0; selRule = 0; scriptDirty = false; buildAll(); regen(fit); }
 
+// Everything back to factory settings: structure, render, scene planes, materials, camera. UI choices
+// (theme, panel visibility, confirm mode, open tab) are kept. The structure change is an undo step.
+function resetDefaults() {
+  if (!confirm('Reset everything to defaults?\n\nThe structure goes back to Simple Start (undo brings it back). Render, scene, material and camera settings are reset.')) return;
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  if (pickingFocus) startPickFocus();
+  R = loadRender({}); lsSet('render', R); renderer.setPlanes(R.planes); selPlane = 'floor';
+  Object.assign(renderer.cam, { yaw: 0.7, pitch: 0.45, fov: 40, target: [0, 0, 0] });
+  scriptLive = true; lsSet('scriptLive', true);
+  loadState(presetState(PRESETS[0]));
+  ptReset = true; dirty = camDirty = true; updateStats();
+  flash('Everything reset to defaults');
+}
+
 // ------------------------------------------------------------------ Structure
 function buildStructure() {
   const b = body('sec-structure');
   const pr = el('div', 'row wide'); pr.append(el('span', 'lab', 'Preset'));
   const ps = el('select'); ps.append(new Option('— choose —', ''));
-  const groups = [['Tree', p => !p.mode && p.pick !== 'one'], ['Tentacles & vines (random walk)', p => !p.mode && p.pick === 'one'], ['Graph (multi-rule)', p => p.mode === 'graph'], ['Chaos game', p => p.mode === 'chaos']];
+  const groups = [['Start', p => p.group === 'start'], ['Tree', p => !p.group && !p.mode && p.pick !== 'one'], ['Tentacles & vines (random walk)', p => !p.mode && p.pick === 'one'], ['Graph (multi-rule)', p => p.mode === 'graph'], ['Chaos game', p => p.mode === 'chaos']];
   for (const [label, test] of groups) {
     const og = document.createElement('optgroup'); og.label = label;
     PRESETS.forEach((p, i) => { if (test(p)) og.append(new Option(p.name, i)); });
@@ -469,6 +483,7 @@ function buildStructure() {
   ps.addEventListener('change', () => { if (ps.value !== '') loadState(presetState(PRESETS[+ps.value])); ps.value = ''; });
   pr.append(ps); b.append(pr);
   const bt = el('div', 'btns'); b.append(bt);
+  button(bt, 'Simple start', () => loadState(presetState(PRESETS[0])), 'One box, one map: the simplest structure to build from');
   button(bt, 'Randomize', randomize, 'New random structure in the current mode');
   button(bt, 'Mutate', () => {
     const rnd = mulberry32((Math.random() * 1e9) | 0); const j = a => (rnd() * 2 - 1) * a;
@@ -1212,6 +1227,7 @@ function adoptVariation(i) {
   breed(clone(st));
 }
 $('varbtn').addEventListener('click', openVariations);
+$('resetall').addEventListener('click', resetDefaults);
 $('varbreed').addEventListener('click', () => { if (!thumbBusy) breed(varBase || clone(st)); });
 $('varclose').addEventListener('click', () => { $('vardlg').hidden = true; });
 

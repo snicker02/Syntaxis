@@ -9,6 +9,15 @@ an **Iterated Function System**: a set of affine maps that are applied over and 
 A Structure Synth rule such as `rule R1 { { x 1 rz 10 s .5 } R1 }` is one affine map applied to itself.
 Syntaxis makes those maps the thing you edit directly.
 
+## Getting started
+New sessions open on **Simple Start**: one box and one map (`{ y 1.05 ry 18 s .88 }`) drawn at every level,
+so each copy steps up, turns 18° and shrinks. That gives a twisting tower of 13 boxes. Add a second map to make it branch,
+or open a building block. **Simple start** (Structure tab) loads it again at any time.
+
+**⟲ Defaults** (header) resets everything: the structure goes back to Simple Start, and render, scene planes,
+materials, path-tracer settings and the camera return to factory values. The structure change can be undone.
+Theme, panel visibility, confirm mode and the open tab are kept.
+
 ## Modes
 - **Graph IFS (multiple rules)**: a graph-directed IFS, the IFS form of a full EisenScript program.
   Each rule has its own maps, and each map **calls a target rule**. Rules have a draw mode (leaves / always / never),
@@ -193,6 +202,7 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.5.1**: **⟲ Defaults** resets everything to factory settings. **Simple Start** (one box, one map) is the new starting preset.
 - **1.5.0**:
   - **Script panel**: a lossless, two-way text form of the whole structure, with live or Ctrl+Enter apply, line-numbered errors and a syntax sheet.
   - **Variations gallery**: 8 mutations around the current design; click one to adopt it and breed again.
