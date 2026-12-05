@@ -26,6 +26,7 @@ uniform float uFrame, uN, uBandLo, uBandHi, uBounces, uClamp;
 uniform vec3 uSun, uSunCol, uSkyTop, uSkyBot, uBgTop, uBgBot;
 uniform float uSunCos, uSunRad, uBgSky;
 uniform float uMatFinish, uMatRough, uMatIor;
+uniform float uShapeMat[11]; // per primitive id (10 = solid-mesh triangles): finish id, or −1 = default
 uniform vec4 uPoly[32];
 uniform vec3 uPC[3], uPN[3], uPU[3], uPV[3], uPCol1[3], uPCol2[3];
 uniform vec4 uPH[3]; // hu, hv, on, cell
@@ -145,9 +146,9 @@ float hitPrim(float id, vec3 ro, vec3 rd, out vec3 n){
   return hitBoxL(ro, rd, vec3(0.0), vec3(0.5, ${(PLATE_T / 2).toFixed(4)}, 0.5), n); // plate
 }
 
-// Scene hit. kind: 0 none, 1 structure, 2 plane. Returns t.
-float trace(vec3 ro, vec3 rd, float tmax, bool anyHit, out vec3 nW, out vec3 col, out float kind, out float pid){
-  float best = tmax; kind = 0.0; pid = 0.0; nW = vec3(0.0, 1.0, 0.0); col = vec3(1.0);
+// Scene hit. kind: 0 none, 1 structure, 2 plane. mp = (material code, primitive id). Returns t.
+float trace(vec3 ro, vec3 rd, float tmax, bool anyHit, out vec3 nW, out vec3 col, out float kind, out float pid, out vec2 mp){
+  float best = tmax; kind = 0.0; pid = 0.0; nW = vec3(0.0, 1.0, 0.0); col = vec3(1.0); mp = vec2(0.0);
   for (int i = 0; i < 3; i++) {
     if (uPH[i].z < 0.5) continue;
     float den = dot(uPN[i], rd);
@@ -173,7 +174,8 @@ float trace(vec3 ro, vec3 rd, float tmax, bool anyHit, out vec3 nW, out vec3 col
           float id = b.w * 4.0;
           vec4 r0 = tx(uItems, uItemDim, id), r1 = tx(uItems, uItemDim, id + 1.0), r2 = tx(uItems, uItemDim, id + 2.0), cc = tx(uItems, uItemDim, id + 3.0);
           float t = -1.0; vec3 nl;
-          if (cc.w > 99.0) { // triangle (world space)
+          float mcode = floor(cc.w / 1000.0 + 0.0005), prim = cc.w - mcode * 1000.0;
+          if (prim > 99.0) { // triangle (world space)
             vec3 e1 = r1.xyz - r0.xyz, e2 = r2.xyz - r0.xyz, pv = cross(rd, e2);
             float det = dot(e1, pv);
             if (abs(det) > 1e-20) {
@@ -184,13 +186,13 @@ float trace(vec3 ro, vec3 rd, float tmax, bool anyHit, out vec3 nW, out vec3 col
               float tt = dot(e2, qv) * id2;
               if (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && tt > uEps) { t = tt; nl = cross(e1, e2); }
             }
-            if (t > 0.0 && t < best) { best = t; kind = 1.0; col = cc.rgb; nW = nl; if (anyHit) return t; }
+            if (t > 0.0 && t < best) { best = t; kind = 1.0; col = cc.rgb; nW = nl; mp = vec2(mcode, 10.0); if (anyHit) return t; }
           } else {
             vec3 lo = vec3(dot(r0.xyz, ro) + r0.w, dot(r1.xyz, ro) + r1.w, dot(r2.xyz, ro) + r2.w);
             vec3 ld = vec3(dot(r0.xyz, rd), dot(r1.xyz, rd), dot(r2.xyz, rd));
-            t = hitPrim(cc.w, lo, ld, nl);
+            t = hitPrim(prim, lo, ld, nl);
             if (t > 0.0 && t < best) {
-              best = t; kind = 1.0; col = cc.rgb;
+              best = t; kind = 1.0; col = cc.rgb; mp = vec2(mcode, prim);
               nW = nl.x * r0.xyz + nl.y * r1.xyz + nl.z * r2.xyz; // inverse-transpose
               if (anyHit) return t;
             }
@@ -203,6 +205,13 @@ float trace(vec3 ro, vec3 rd, float tmax, bool anyHit, out vec3 nW, out vec3 col
   return best;
 }
 
+// finish of a structure hit: its own material, else the per-shape table, else the default
+float structFinish(vec2 mp){
+  if (mp.x > 0.5) return mp.x - 1.0;
+  float f = uMatFinish;
+  for (int i = 0; i < 11; i++) if (float(i) == mp.y && uShapeMat[i] > -0.5) f = uShapeMat[i];
+  return f;
+}
 vec3 sky(vec3 d){ return mix(uSkyBot, uSkyTop, clamp(d.y * 0.5 + 0.5, 0.0, 1.0)); }
 vec3 cosHemi(vec3 n){
   float r1 = rnd() * 6.2831853, r2 = rnd(), r = sqrt(r2);
@@ -238,8 +247,8 @@ void main(){
   bool diffuse = false; // after a diffuse bounce the sun is reached only by next-event estimation (no caustic fireflies)
   for (int bnc = 0; bnc < 12; bnc++) {
     if (float(bnc) >= uBounces) break;
-    vec3 nW, col; float kind, pid;
-    float t = trace(ro, rd, 1e30, false, nW, col, kind, pid);
+    vec3 nW, col; float kind, pid; vec2 mp;
+    float t = trace(ro, rd, 1e30, false, nW, col, kind, pid, mp);
     if (kind < 0.5) {
       if (bnc == 0 && uBgSky < 0.5) acc += thr * invTone(mix(uBgBot, uBgTop, gl_FragCoord.y / uRes.y));
       else {
@@ -260,7 +269,7 @@ void main(){
       if (Mm.x > 0.5 && Mm.x < 1.5) { vec2 f = floor(g); c = mod(f.x + f.y, 2.0) < 0.5 ? c1 : c2; }
       else if (Mm.x > 1.5) { vec2 f = abs(fract(g) - 0.5); c = 0.5 - max(f.x, f.y) < 0.04 ? c2 : c1; }
       alb = pow(c, vec3(2.2)); finish = Mm.y; rough = Mm.z; mstr = Mm.w;
-    } else alb = pow(clamp(col, 0.0, 1.0), vec3(2.2));
+    } else { alb = pow(clamp(col, 0.0, 1.0), vec3(2.2)); finish = structFinish(mp); }
     bool inside = dot(n, rd) > 0.0;
     vec3 nf = inside ? -n : n; // facing the incoming ray
     if (finish > 3.5 && kind < 1.5) { // glass
@@ -286,9 +295,16 @@ void main(){
       vec3 L = sunDir();
       float ndl = dot(nf, L);
       if (ndl > 0.0) {
-        vec3 dn, dc; float dk, dp;
-        trace(ro, L, 1e30, true, dn, dc, dk, dp);
-        if (dk < 0.5) acc += thr * alb * uSunCol * ndl;
+        // shadow ray: glass lets tinted light through (up to 4 panes), anything else blocks
+        vec3 so = ro, tr = vec3(1.0);
+        for (int g = 0; g < 5; g++) {
+          vec3 dn, dc; float dk, dp; vec2 dm;
+          float st = trace(so, L, 1e30, false, dn, dc, dk, dp, dm);
+          if (dk < 0.5) { acc += thr * alb * uSunCol * ndl * tr; break; }
+          if (dk > 1.5 || structFinish(dm) < 3.5 || g == 4) break;
+          tr *= pow(clamp(dc, 0.0, 1.0), vec3(2.2)) * 0.9;
+          so = so + L * (st + uEps * 4.0);
+        }
       }
       rd = cosHemi(nf);
       thr *= alb;
@@ -462,6 +478,8 @@ export class PathTracer {
     gl.uniform3fv(u.uBgTop, hexToRgb(o.bgTop || '#2b2f38')); gl.uniform3fv(u.uBgBot, hexToRgb(o.bgBot || '#0c0d11'));
     gl.uniform1f(u.uBgSky, o.ptBgSky ? 1 : 0);
     gl.uniform1f(u.uMatFinish, FINISH_ID[o.ptFinish || 'matte'] ?? 0); gl.uniform1f(u.uMatRough, o.ptRough ?? 0.3); gl.uniform1f(u.uMatIor, o.ptIor ?? 1.5);
+    const sm = o.shapeMat || {};
+    gl.uniform1fv(u.uShapeMat, Array.from({ length: 11 }, (_, i) => { const f = sm[i]; return f && f !== 'default' ? (FINISH_ID[f] ?? -1) : -1; }));
     gl.uniform4fv(u.uPoly, this.poly);
     const act = planes ? activePlanes(planes, bounds, cam.eye) : [];
     const PC = [], PN = [], PU = [], PV = [], C1 = [], C2 = [], PH = [], PM = [];

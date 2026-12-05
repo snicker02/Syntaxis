@@ -3,7 +3,7 @@ import { affFromParams } from './math.js';
 
 export const MAP_DEFAULT = {
   on: true, kind: 'affine', tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, sx: .5, sy: .5, sz: .5, lock: true, ir: 1,
-  w: 1, p: 1, hue: 0, sat: 1, bri: 1, cb: 0, setc: false, color: '#ffffff', prim: 'inherit', vari: 'linear', vamt: 0, target: 0,
+  w: 1, p: 1, hue: 0, sat: 1, bri: 1, cb: 0, setc: false, color: '#ffffff', prim: 'inherit', material: 'inherit', vari: 'linear', vamt: 0, target: 0,
 };
 export const M = o => {
   const m = Object.assign({}, MAP_DEFAULT, o);
@@ -16,14 +16,14 @@ export const INV = (x, y, z, r, o = {}) => M(Object.assign({ kind: 'invert', tx:
 
 export const RULE_DEFAULT = {
   name: 'R1', draw: 'leaf', prim: 'inherit', maxDepth: 0, fallback: -1,
-  colorOn: false, color: '#ffffff', shapeScale: 1, shapeStretch: 1, pick: 'all', maps: [],
+  colorOn: false, color: '#ffffff', shapeScale: 1, shapeStretch: 1, pick: 'all', material: 'inherit', thin: '', thick: 0.015, maps: [],
 };
 export const RULE = (name, o, maps) => Object.assign({}, RULE_DEFAULT, { name }, o, { maps });
 
 export const STATE_DEFAULT = {
   name: 'Untitled', mode: 'tree', depth: 4, minLevel: 0, draw: 'leaves', maxObjects: 200000, minSize: 0, seed: 1,
   jitR: 0, jitS: 0, pick: 'all', copies: 1, copyMap: { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 }, chaosN: 200000, chaosSize: 0.02, chaosRender: 'prims',
-  prim: 'box', primScale: 1, primAspect: 1, detail: 16,
+  prim: 'box', primScale: 1, primAspect: 1, plateAbs: 0, detail: 16,
   colorMode: 'hsv', base: '#e8e4da', end: '#3a7bd5', blend: 0.35, hueLong: false,
   maps: [], rules: [],
 };
@@ -33,6 +33,17 @@ function branch(rx, ry, rz, s, len, extra = {}) {
   const A = affFromParams(0, 0, 0, rx, ry, rz, s, s, s);
   const h = 0.5 * len;
   return M(Object.assign({ tx: A[3] * h, ty: h + A[4] * h, tz: A[5] * h, rx, ry, rz, s }, extra));
+}
+
+// The 12 edges of the unit cell as bars along local X (rotated for Y and Z edges), calling `target`.
+function cellBars(target, p = 1) {
+  const out = [];
+  for (const a of [-.5, .5]) for (const b of [-.5, .5]) {
+    out.push(M({ ty: a, tz: b, s: 1, p, target }));            // along X
+    out.push(M({ tx: a, tz: b, rz: 90, s: 1, p, target }));     // along Y
+    out.push(M({ tx: a, ty: b, ry: 90, s: 1, p, target }));     // along Z
+  }
+  return out;
 }
 
 const PAL = ['#ff6b5a', '#ffc23c', '#4fd08b', '#3db6ff', '#9b7bff', '#ff6fc8', '#7fe0d6', '#e0e0e0'];
@@ -173,6 +184,46 @@ export const PRESETS = [
     rules: [
       RULE('Menger', { draw: 'leaf' }, menger({ target: 1, hue: 0, color: '#f0a35e' }).map((m, i) => Object.assign(m, { hue: (i % 5) * 9 - 18, bri: .97 + (i % 3) * .02 }))),
       RULE('Tetrix', { draw: 'leaf' }, TETRA4.map((v, i) => M({ tx: v[0] * .25, ty: v[1] * .25, tz: v[2] * .25, s: .5, target: 0, hue: 40 + i * 25, sat: 1.1, color: '#4fa8d6' }))),
+    ],
+  },
+  {
+    // Recursive box subdivision (the classic Structure Synth "greeble" technique): a Block randomly splits along
+    // X, Y or Z into two child Blocks (50/50 or 30/70), stops, or leaves a void. Each final Cell gets a frame of
+    // constant-thickness bars, glass panes, white panels, columns, boxes, nested cells and the odd rooftop box.
+    name: 'Glass Megastructure (graph)', mode: 'graph', depth: 46, prim: 'box', colorMode: 'hsv', base: '#9a9a9a', maxObjects: 400000, seed: 4, plateAbs: 0.012,
+    rules: [
+      RULE('Start', { draw: 'never' }, [M({ sx: 3.2, sy: 1.1, sz: 1.7, target: 1 })]),
+      RULE('Block', { pick: 'one', draw: 'never', maxDepth: 11, fallback: 8 }, [
+        M({ s: 1, w: 1.2, target: 2 }), M({ s: 1, w: 1.2, target: 3 }),
+        M({ s: 1, w: 0.8, target: 4 }), M({ s: 1, w: 0.8, target: 5 }),
+        M({ s: 1, w: 1.0, target: 6 }), M({ s: 1, w: 1.0, target: 7 }),
+        M({ s: 1, w: 0.3, target: 8 }),   // stop → cell
+        M({ s: 1, w: 0.09, target: 13 }), // void
+      ]),
+      RULE('SplitX', { draw: 'never' }, [M({ tx: -.25, sx: .5, sy: 1, sz: 1, target: 1 }), M({ tx: .25, sx: .5, sy: 1, sz: 1, target: 1 })]),
+      RULE('SplitX37', { draw: 'never' }, [M({ tx: -.35, sx: .3, sy: 1, sz: 1, target: 1 }), M({ tx: .15, sx: .7, sy: 1, sz: 1, target: 1 })]),
+      RULE('SplitY', { draw: 'never' }, [M({ ty: -.25, sx: 1, sy: .5, sz: 1, target: 1 }), M({ ty: .25, sx: 1, sy: .5, sz: 1, target: 1 })]),
+      RULE('SplitY37', { draw: 'never' }, [M({ ty: -.35, sx: 1, sy: .3, sz: 1, target: 1 }), M({ ty: .15, sx: 1, sy: .7, sz: 1, target: 1 })]),
+      RULE('SplitZ', { draw: 'never' }, [M({ tz: -.25, sx: 1, sy: 1, sz: .5, target: 1 }), M({ tz: .25, sx: 1, sy: 1, sz: .5, target: 1 })]),
+      RULE('SplitZ37', { draw: 'never' }, [M({ tz: -.35, sx: 1, sy: 1, sz: .3, target: 1 }), M({ tz: .15, sx: 1, sy: 1, sz: .7, target: 1 })]),
+      RULE('Cell', { draw: 'never', maxDepth: 2 }, [
+        ...cellBars(9, .8),                                                       // frame: 12 bars
+        M({ ty: -.46, sx: .96, sy: 1, sz: .96, p: .45, target: 10 }),            // glass floor pane
+        M({ rx: 90, tz: .46, sx: .96, sy: 1, sz: .96, p: .35, target: 10 }),     // glass wall (z)
+        M({ rz: 90, tx: .46, sx: 1, sy: .96, sz: .96, p: .35, target: 10 }),     // glass wall (x)
+        M({ ty: .1, sx: .7, sy: 1, sz: .7, p: .2, target: 10 }),                 // inner glass shelf
+        M({ ty: .46, sx: .96, sy: 1, sz: .96, p: .25, target: 12 }),             // white roof panel
+        M({ rx: 90, tz: -.46, sx: .8, sy: 1, sz: .6, p: .18, target: 12 }),      // white wall panel
+        M({ ty: -.25, sx: .55, sy: .35, sz: .5, p: .22, target: 11 }),           // solid block
+        M({ tx: .4, tz: .4, sx: .07, sy: .96, sz: .07, p: .3, target: 9 }),      // column (thin bar)
+        M({ tx: -.2, ty: .2, tz: -.15, s: .45, p: .3, target: 8 }),              // nested cell
+        M({ ty: .75, sx: .5, sy: .5, sz: .5, p: .04, target: 8 }),               // rooftop box
+      ]),
+      RULE('Bar', { draw: 'always', prim: 'box', colorOn: true, color: '#3a3e44', material: 'matte', thin: 'yz', thick: 0.016 }, []),
+      RULE('Glass', { draw: 'always', prim: 'plate', colorOn: true, color: '#cfeef2', material: 'glass' }, []),
+      RULE('Box', { draw: 'always', prim: 'box', colorOn: true, color: '#e2dfd8', material: 'matte' }, []),
+      RULE('Panel', { draw: 'always', prim: 'plate', colorOn: true, color: '#ecebe6', material: 'matte' }, []),
+      RULE('Void', { draw: 'never' }, []),
     ],
   },
   // ---------------- inversion (Möbius / Kleinian)

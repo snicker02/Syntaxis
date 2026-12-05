@@ -1,6 +1,6 @@
 // Syntaxis — IFS structure synth. MIT © 2026 Brad Stefanov (snicker02)
 import { Renderer } from './engine/renderer.js';
-import { generate, VARIATIONS, makeChaosIterator, usesInversion } from './engine/ifs.js';
+import { generate, VARIATIONS, makeChaosIterator, usesInversion, MATERIALS } from './engine/ifs.js';
 import { PRIMS } from './engine/meshes.js';
 import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps } from './engine/presets.js';
 import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMeshOBJ } from './engine/export.js';
@@ -10,7 +10,7 @@ import { importEisen } from './engine/eisen-import.js';
 import { PathTracer } from './engine/pathtracer.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.3.2';
+const VERSION = '1.4.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -25,20 +25,21 @@ const RENDER_DEFAULT = {
   ss: coarse ? 1 : 1.5, spin: false, showMaps: false, pngScale: 2, stlSize: 100,
   flameBright: 1.2, flameGamma: 2.4, flameVib: 1, flameFade: 0.6, flameSpp: coarse ? 20 : 48, flameExportSpp: 40,
   solidRes: 128, solidDilate: 1, solidSmooth: 1, solidTiny: true, viewSolid: true,
-  renderer: 'raster', planes: planeDefaults(),
+  renderer: 'raster', planes: planeDefaults(), shapeMat: {},
   ptFinish: 'matte', ptRough: 0.3, ptIor: 1.5, ptBounces: 5, ptSpp: 256, ptSun: 1, ptSoft: 3, ptSky: 1, ptExposure: 1,
   ptAperture: 0, ptFocus: 1, ptFocusPt: null, ptFocusMark: true, ptBgSky: false, ptBands: coarse ? 8 : 4, ptScale: coarse ? 0.5 : 1, ptClamp: 20, ptMaxIt: 4000, ptExportSpp: 256,
 };
 function loadRender(saved) {
   const r = Object.assign({}, RENDER_DEFAULT, saved || {});
   const pd = planeDefaults();
+  r.shapeMat = Object.assign({}, (saved && saved.shapeMat) || {});
   r.planes = {}; for (const [k] of PLANE_NAMES) r.planes[k] = Object.assign({}, pd[k], (saved && saved.planes && saved.planes[k]) || {});
   return r;
 }
 let R = loadRender(lsGet('render', {}));
 let st = null;          // state being edited
 let applied = null;     // state the current result was generated from
-let sel = 0, selRule = 0;
+let sel = 0, selRule = 0, appliedHasGlass = false;
 let result = null;
 let pending = false;
 let confirmMode = lsGet('confirm', true);
@@ -85,6 +86,9 @@ new ResizeObserver(() => { dirty = camDirty = true; }).observe($('viewwrap'));
 function renderOpts() {
   const o = Object.assign({}, R);
   o.focusMarker = result ? focusPoint() : null;
+  // which shapes draw as glass in the fast preview (per-shape table, else the default finish)
+  o.shapeGlass = Array.from({ length: 11 }, (_, i) => { const f = R.shapeMat[i]; return f === 'glass' || ((!f || f === 'default') && R.ptFinish === 'glass'); });
+  o.anyGlass = o.shapeGlass.some(Boolean) || appliedHasGlass;
   if (R.camLight) o.az = R.az + renderer.cam.yaw * 180 / Math.PI;
   o.viewSolid = !!(R.viewSolid && solidMesh && !solidStale);
   return o;
@@ -168,7 +172,7 @@ function viewRay(cx, cy) {
 }
 // Ray vs an instance's unit box (every primitive fits in it) through its inverse rows, or vs a triangle.
 function hitItem(it, o, ro, rd) {
-  if (it[o + 15] > 99) {
+  if (it[o + 15] % 1000 > 99) {
     const v0 = [it[o], it[o + 1], it[o + 2]], e1 = [it[o + 4] - v0[0], it[o + 5] - v0[1], it[o + 6] - v0[2]], e2 = [it[o + 8] - v0[0], it[o + 9] - v0[1], it[o + 10] - v0[2]];
     const pv = [rd[1] * e2[2] - rd[2] * e2[1], rd[2] * e2[0] - rd[0] * e2[2], rd[0] * e2[1] - rd[1] * e2[0]];
     const det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2]; if (Math.abs(det) < 1e-20) return Infinity;
@@ -305,6 +309,7 @@ function regen(fit = false) {
   clearTimeout(regenTimer);
   snapshot();
   applied = clone(st);
+  appliedHasGlass = (applied.mode === 'graph' ? applied.rules : [{ material: 'inherit', maps: applied.maps }]).some(r => r.material === 'glass' || r.maps.some(m => m.on && m.material === 'glass'));
   renderer.setDetail(st.detail);
   result = generate(st);
   resultSerial++;
@@ -316,6 +321,7 @@ function regen(fit = false) {
   if (solidMesh) { solidStale = true; updateSolidStatus(); }
   pending = false; updateApply();
   lsSet('state', st);
+  refreshShapeIfUsedChanged();
   updateStats();
   dirty = camDirty = true;
 }
@@ -576,6 +582,9 @@ function buildRules() {
   select(b, cur, 'pick', 'Each visit', [['all', 'All maps (branching)'], ['one', 'One random map (by weight)']], 'regen', () => buildMaps());
   select(b, cur, 'draw', 'Draw', [['leaf', 'Leaves only (when it stops)'], ['always', 'Always (every visit)'], ['never', 'Never (invisible)']], 'regen');
   select(b, cur, 'prim', 'Primitive', primOpts(true), 'regen');
+  select(b, cur, 'material', 'Material', MATERIALS, 'regen', null, { title: 'Material for everything this rule draws (wins over map materials and the shape table)' });
+  select(b, cur, 'thin', 'Thin axes', [['', 'None (scale with cell)'], ['y', 'Y — panel'], ['yz', 'Y+Z — bar along X'], ['xz', 'X+Z — bar along Y'], ['xy', 'X+Y — bar along Z']], 'regen', () => buildRules(), { title: 'Keep these axes at a fixed world thickness, however stretched the cell is — for frames and panes' });
+  if (cur().thin) slider(b, cur, 'thick', 'Thickness', 0.001, 0.2, 0.001, 'regen');
   slider(b, cur, 'shapeScale', 'Shape ×', 0.05, 4, 0.01, 'regen', { title: 'Multiplies the global shape scale for this rule' });
   slider(b, cur, 'shapeStretch', 'Stretch Y ×', 0.05, 8, 0.01, 'regen', { title: 'Multiplies the global Y stretch for this rule' });
   slider(b, cur, 'maxDepth', 'Max depth', 0, 100, 1, 'regen', { int: true, title: 'How many times this rule may call itself in a row (0 = no limit)' });
@@ -659,6 +668,7 @@ function buildMaps() {
     if (one) slider(b, cur, 'w', 'Weight', 0, 4, 0.01, 'map', { title: 'Chance of this map being the one picked (relative)' });
     slider(b, cur, 'p', 'Branch prob.', 0, 1, 0.01, 'map', { title: 'Chance this branch grows at each node' });
     select(b, cur, 'prim', 'Primitive', primOpts(true), 'map');
+    select(b, cur, 'material', 'Material', MATERIALS, 'map', null, { title: 'Material from this branch on (until another map or rule sets one)' });
   } else {
     slider(b, cur, 'w', 'Weight', 0, 1, 0.005, 'map', { title: 'How often the chaos game picks this map' });
     if (!inv) {
@@ -678,13 +688,31 @@ function buildMaps() {
 }
 
 // ------------------------------------------------------------------ Shape / Colour
+// The material table lists the shapes in use; rebuild only when that set changes (not mid-drag).
+let usedShapesKey = '';
+function usedShapes() { const u = result ? result.groups.map((g, i) => (g.length ? i : -1)).filter(i => i >= 0) : []; if (solidMesh) u.push(10); return u; }
+function refreshShapeIfUsedChanged() { const k = usedShapes().join(','); if (k !== usedShapesKey) buildShape(); }
 function buildShape() {
   const b = body('sec-shape');
   select(b, st, 'prim', 'Primitive', primOpts(false), 'regen');
   slider(b, st, 'primScale', 'Shape scale', 0.05, 1.5, 0.005, 'regen', { title: 'Size of the primitive inside its frame (1 = fills the unit box)' });
   slider(b, st, 'primAspect', 'Shape stretch Y', 0.05, 6, 0.01, 'regen', { title: 'Lengthen or flatten the primitive along its own Y axis (cylinders → branches, boxes → plates)' });
   slider(b, st, 'detail', 'Round detail', 4, 48, 1, 'regen', { int: true, title: 'Segments for spheres, cylinders, cones and tori' });
+  slider(b, st, 'plateAbs', 'Plate thickness', 0, 0.1, 0.001, 'regen', { title: 'Plates (panes) get this thickness in world units however their cell is stretched; 0 = scale with the cell' });
   if (st.mode === 'graph') b.append(el('div', 'note', 'Rules can override the primitive and multiply scale/stretch (Rules tab).'));
+  b.append(el('div', 'sub2', 'Materials'));
+  select(b, R, 'ptFinish', 'Default', [...FINISHES, ['glass', 'Glass']], 'live', () => buildShape(), { title: 'Finish for everything without its own material' });
+  slider(b, R, 'ptRough', 'Roughness', 0, 1, 0.01, 'live', { title: 'Glossy / metal / mirror / glass blur' });
+  slider(b, R, 'ptIor', 'Glass IOR', 1, 2.5, 0.01, 'live');
+  // per-shape table: only shapes the current structure uses
+  const used = usedShapes(); usedShapesKey = used.join(',');
+  if (used.length) b.append(el('div', 'note', 'By shape — e.g. plates as glass, frames as matte:'));
+  for (const i of used) {
+    const lab = i === 10 ? 'Solid mesh' : PRIMS[i].label;
+    if (!R.shapeMat[i]) R.shapeMat[i] = 'default';
+    select(b, R.shapeMat, String(i), lab, [['default', 'Default'], ...FINISHES, ['glass', 'Glass']], 'live');
+  }
+  b.append(el('div', 'note', 'Priority: rule material → map material → this table → Default. Glass shows see-through in the fast preview; reflections, refraction and glass shadows need the path tracer (Render tab).'));
 }
 
 function buildColour() {
@@ -714,10 +742,7 @@ function buildRender() {
   const PT = R.renderer === 'pt' && !flameOn;
   if (PT) {
     if (pt && !pt.ok) b.append(el('div', 'note warn', 'Unavailable here: ' + pt.reason));
-    b.append(el('div', 'sub2', 'Structure material'));
-    select(b, R, 'ptFinish', 'Finish', [...FINISHES, ['glass', 'Glass']], 'live', () => buildRender());
-    if (R.ptFinish !== 'matte') slider(b, R, 'ptRough', 'Roughness', 0, 1, 0.01, 'live');
-    if (R.ptFinish === 'glass') slider(b, R, 'ptIor', 'Index (IOR)', 1, 2.5, 0.01, 'live');
+    b.append(el('div', 'note', 'Materials (matte, glossy, metal, mirror, glass) are set in the Shape tab, per rule and per map.'));
     b.append(el('div', 'sub2', 'Path tracing'));
     slider(b, R, 'ptSpp', 'Samples', 8, 4096, 8, 'live', { int: true, title: 'Samples per pixel to stop at' });
     slider(b, R, 'ptBounces', 'Bounces', 1, 12, 1, 'live', { int: true });
@@ -813,6 +838,7 @@ function updateSolidStatus() {
 }
 function solidDone(mesh) {
   solidBusy = false; solidMesh = mesh; solidStale = false; solidSerial++;
+  refreshShapeIfUsedChanged();
   renderer.setSolid(mesh);
   if (!mesh.tris) flash('Nothing solid — raise resolution or Thicken');
   R.viewSolid = true; lsSet('render', R); syncers.forEach(f => f());

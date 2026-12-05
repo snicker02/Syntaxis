@@ -16,19 +16,23 @@
 //   [col0.xyz, r,  col1.xyz, g,  col2.xyz, b,  translation.xyz, level]
 
 import { affIdentity, affMul, affFromMap, affFromParams, affSize, hexToRgb, rgbToHsv, hsvToRgb, mulberry32 } from './math.js';
-import { PRIMS, PRIM_INDEX } from './meshes.js';
+import { PRIMS, PRIM_INDEX, PLATE_T } from './meshes.js';
+
+// Material codes stored in each instance's last slot (0 = default: shape table / global finish).
+export const MATERIALS = [['inherit', 'Default'], ['matte', 'Matte'], ['glossy', 'Glossy'], ['metal', 'Metal'], ['mirror', 'Mirror'], ['glass', 'Glass']];
+export const MAT_CODE = { inherit: 0, matte: 1, glossy: 2, metal: 3, mirror: 4, glass: 5 };
 
 export const VARIATIONS = ['linear', 'sinusoidal', 'spherical', 'swirl', 'bubble', 'horseshoe', 'polar', 'waves'];
 
 class Bucket {
   constructor() { this.a = new Float32Array(16 * 1024); this.n = 0; }
-  push(M, r, g, b, lvl) {
+  push(M, r, g, b, mat) {
     if ((this.n + 1) * 16 > this.a.length) { const na = new Float32Array(this.a.length * 2); na.set(this.a); this.a = na; }
     const o = this.n * 16, a = this.a;
     a[o] = M[0]; a[o + 1] = M[1]; a[o + 2] = M[2]; a[o + 3] = r;
     a[o + 4] = M[3]; a[o + 5] = M[4]; a[o + 6] = M[5]; a[o + 7] = g;
     a[o + 8] = M[6]; a[o + 9] = M[7]; a[o + 10] = M[8]; a[o + 11] = b;
-    a[o + 12] = M[9]; a[o + 13] = M[10]; a[o + 14] = M[11]; a[o + 15] = lvl;
+    a[o + 12] = M[9]; a[o + 13] = M[10]; a[o + 14] = M[11]; a[o + 15] = mat;
     this.n++;
   }
   out() { return this.a.subarray(0, this.n * 16); }
@@ -107,6 +111,7 @@ function tree(st, buckets, res) {
   const ps = +st.primScale || 1, pa = +st.primAspect || 1;
   const rootPrim = PRIM_INDEX[st.prim] ?? 0;
   const mode = st.colorMode, blend = +st.blend;
+  const plateIdx = PRIM_INDEX.plate, plateAbs = Math.max(0, +st.plateAbs || 0);
 
   let gid = 0;
   const src = rulesFor(st);
@@ -125,6 +130,9 @@ function tree(st, buckets, res) {
       gids: maps.map(() => gid++),
       tgt: maps.map(m => (graph ? Math.min(src.length - 1, Math.max(0, m.target | 0)) : 0)),
       one: r.pick === 'one' && maps.length > 0, cum, tw,
+      mat: MAT_CODE[r.material] || 0, mmat: maps.map(m => MAT_CODE[m.material] || 0),
+      // axes kept at a fixed world thickness (bars / panes that stay thin in stretched cells)
+      thin: [/x/.test(r.thin || ''), /y/.test(r.thin || ''), /z/.test(r.thin || '')], thick: Math.max(1e-5, +r.thick || 0.015),
       slot: -1,
     };
   });
@@ -135,7 +143,7 @@ function tree(st, buckets, res) {
 
   const rgb = [0, 0, 0], ca = [0, 0, 0], cb = [0, 0, 0];
   const tmp = new Float64Array(12), jm = new Float64Array(12), em = new Float64Array(12);
-  const alloc = n => ({ M: new Float64Array(n * 12), C: new Float32Array(n * 3), P: new Uint8Array(n), R: new Uint16Array(n), CN: new Uint16Array(n * KK), LM: new Int32Array(n), n: 0 });
+  const alloc = n => ({ M: new Float64Array(n * 12), C: new Float32Array(n * 3), P: new Uint8Array(n), MT: new Uint8Array(n), R: new Uint16Array(n), CN: new Uint16Array(n * KK), LM: new Int32Array(n), n: 0 });
 
   const starts = startFrames(st);
   let cur = alloc(starts.length);
@@ -158,7 +166,19 @@ function tree(st, buckets, res) {
     const o = i * 12;
     for (let k = 0; k < 12; k++) tmp[k] = cur.M[o + k];
     affMul(tmp, rule.PS, em);
-    buckets[rule.prim >= 0 ? rule.prim : cur.P[i]].push(em, rgb[0], rgb[1], rgb[2], lvl);
+    const prim = rule.prim >= 0 ? rule.prim : cur.P[i];
+    if (rule.thin[0] || rule.thin[1] || rule.thin[2]) { // rule's thin axes: fixed world thickness
+      for (let a = 0; a < 3; a++) {
+        if (!rule.thin[a]) continue;
+        const l = Math.hypot(em[3 * a], em[3 * a + 1], em[3 * a + 2]);
+        const ext = prim === plateIdx && a === 1 ? PLATE_T : 1;
+        if (l > 1e-12) { const k = rule.thick / (ext * l); em[3 * a] *= k; em[3 * a + 1] *= k; em[3 * a + 2] *= k; }
+      }
+    } else if (prim === plateIdx && plateAbs > 0) { // keep panes thin in world units, however their cell is stretched
+      const l = Math.hypot(em[3], em[4], em[5]);
+      if (l > 1e-12) { const k = plateAbs / (PLATE_T * l); em[3] *= k; em[4] *= k; em[5] *= k; }
+    }
+    buckets[prim].push(em, rgb[0], rgb[1], rgb[2], rule.mat || cur.MT[i]);
     emitted++;
   };
 
@@ -253,6 +273,7 @@ function tree(st, buckets, res) {
           nxt.C[c + 2] += (mh[2] - nxt.C[c + 2]) * cbv;
         }
         nxt.P[nxt.n] = R.mprim[j] >= 0 ? R.mprim[j] : cur.P[i];
+        nxt.MT[nxt.n] = R.mmat[j] || cur.MT[i];
         nxt.R[nxt.n] = t;
         const cn = nxt.n * KK;
         for (let k = 0; k < K; k++) nxt.CN[cn + k] = cur.CN[i * KK + k];
@@ -366,7 +387,7 @@ function chaos(st, buckets, res) {
       const o = i * 6;
       M[9] = chunk[o]; M[10] = chunk[o + 1]; M[11] = chunk[o + 2];
       if (pts) { pts[made * 3] = chunk[o]; pts[made * 3 + 1] = chunk[o + 1]; pts[made * 3 + 2] = chunk[o + 2]; }
-      buckets[prim].push(M, chunk[o + 3], chunk[o + 4], chunk[o + 5], 0);
+      buckets[prim].push(M, chunk[o + 3], chunk[o + 4], chunk[o + 5], 0);  // chaos: default material
       made++;
     }
   }
