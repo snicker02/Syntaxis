@@ -10,7 +10,7 @@ import { importEisen } from './engine/eisen-import.js';
 import { PathTracer } from './engine/pathtracer.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS } from './engine/planes.js';
 
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
