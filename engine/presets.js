@@ -70,6 +70,11 @@ const TET_D = 0.5 / (1 - Math.sqrt(2 / 3)), TET_R = TET_D * Math.sqrt(2 / 3);   
 
 export const PRESETS = [
   {
+    // The simplest possible IFS: one box, one map. Each copy moves up, turns 18° and shrinks a little.
+    name: 'Simple Start', group: 'start', depth: 12, draw: 'all', prim: 'box', colorMode: 'hsv', base: '#e8a25f',
+    maps: [M({ ty: 1.05, ry: 18, s: .88, hue: 14, color: '#e8a25f' })],
+  },
+  {
     name: 'Menger Sponge', depth: 3, prim: 'box', colorMode: 'map', base: '#f2eee6', blend: .18,
     maps: menger(),
   },
@@ -263,6 +268,7 @@ export const PRESETS = [
 export function presetState(p) {
   const s = JSON.parse(JSON.stringify(STATE_DEFAULT));
   Object.assign(s, JSON.parse(JSON.stringify(p)));
+  delete s.group;
   s.maps = (p.maps || []).map(m => Object.assign({}, MAP_DEFAULT, m));
   s.rules = (p.rules || []).map(r => Object.assign({}, RULE_DEFAULT, r, { maps: r.maps.map(m => Object.assign({}, MAP_DEFAULT, m)) }));
   return s;
