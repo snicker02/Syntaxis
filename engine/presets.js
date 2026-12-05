@@ -251,6 +251,90 @@ export const PRESETS = [
   },
   // ---------------- inversion (Möbius / Kleinian)
   {
+    // A greeble city in the spirit of box-fold (Amazing Box / KIFS) fractal cities: each tile has a central tower and
+    // 8 neighbour cells, each a smaller city, a raised terrace, a comb of fingers, a pipe field or a plaza.
+    name: 'Techno City (graph)', mode: 'graph', depth: 40, prim: 'box', colorMode: 'hsv', base: '#b3a4ee', maxObjects: 300000, seed: 11,
+    rules: (() => {
+      const C = { Start: 0, City: 1, Cell: 2, Terrace: 3, Tower: 4, Comb: 5, Pipes: 6, Plaza: 7, Kiosk: 8, Slab: 9, Solid: 10, Glass: 11, Metal: 12, Bar: 13, Ward: 14 };
+      // outskirts: 8 wards around the central tile, a step lower, each a 3×3 field of cells
+      const wards = [], wardCells = [];
+      for (const x of [-1, 0, 1]) for (const z of [-1, 0, 1]) {
+        if (x || z) wards.push(M({ tx: x, ty: -.05, tz: z, s: 1, hue: (x - z) * 30, target: C.Ward }));
+        wardCells.push(M({ tx: x / 3, ty: .03, tz: z / 3, s: .31, hue: (x * 2 + z) * 14, target: C.Cell }));
+      }
+      const cells = [];
+      for (const x of [-1, 0, 1]) for (const z of [-1, 0, 1]) if (x || z) cells.push(M({ tx: x / 3, ty: .03, tz: z / 3, s: .31, hue: (x * 2 + z) * 14, target: C.Cell }));
+      const rings = [];
+      for (const y of [1.2, 2.4, 3.6, 4.8]) for (const k of [-.5, .5]) {
+        rings.push(M({ ty: y, tz: k, sx: 1.06, sy: .05, sz: .05, target: C.Bar }));
+        rings.push(M({ ty: y, tx: k, sx: .05, sy: .05, sz: 1.06, target: C.Bar }));
+      }
+      const corner = [];
+      for (const x of [-.5, .5]) for (const z of [-.5, .5]) {
+        corner.push(M({ tx: x, ty: 2.7, tz: z, sx: .06, sy: 5.4, sz: .06, target: C.Bar }));                  // corner pipes
+        corner.push(M({ tx: x * 1.55, ty: .35, tz: z * 1.55, sx: .38, sy: .7, sz: .38, p: .75, target: C.Solid })); // annexes
+        corner.push(M({ tx: x * 1.55, ty: 1.1, tz: z * 1.55, sx: .05, sy: .9, sz: .05, p: .6, target: C.Bar }));     // annex stacks
+      }
+      for (const [x, z] of [[-.5, 0], [.5, 0], [0, -.5], [0, .5]]) corner.push(M({ tx: x * .9, ty: 2.4, tz: z * .9, sx: .045, sy: 4.8, sz: .045, target: C.Bar }));
+      const fingers = [];
+      for (let i = 0; i < 6; i++) fingers.push(M({ tx: -.4 + i * .16, ty: .08, tz: .03, sx: .07, sy: .1, sz: .82, target: C.Metal }));
+      return [
+        RULE('Start', { draw: 'never' }, [M({ s: 1, target: C.City }), ...wards]),
+        RULE('City', { draw: 'never', maxDepth: 4, fallback: C.Kiosk }, [
+          M({ ty: .015, sx: .98, sy: .03, sz: .98, target: C.Slab }),
+          M({ ty: .06, sx: .32, sy: .06, sz: .32, target: C.Slab }),          // stepped podium
+          M({ ty: .1, sx: .26, sy: .04, sz: .26, target: C.Slab }),
+          M({ ty: .12, s: .2, target: C.Tower }),
+          ...cells,
+        ]),
+        RULE('Cell', { draw: 'never', pick: 'one' }, [
+          M({ s: 1, w: 3, target: C.City }), M({ s: 1, w: 1.6, target: C.Terrace }),
+          M({ s: 1, w: .7, target: C.Comb }), M({ ry: 90, s: 1, w: .7, target: C.Comb }),
+          M({ s: 1, w: .45, target: C.Pipes }), M({ ry: 90, s: 1, w: .45, target: C.Pipes }), M({ s: 1, w: .5, target: C.Plaza }),
+        ]),
+        RULE('Terrace', { draw: 'never' }, [
+          M({ ty: .06, sx: .94, sy: .12, sz: .94, target: C.Slab }),
+          M({ ty: .12, s: .92, target: C.City }),
+        ]),
+        RULE('Tower', { draw: 'never' }, [
+          M({ ty: .3, sx: 1.7, sy: .6, sz: 1.7, target: C.Glass }),           // glass podium
+          M({ ty: 2.6, sx: .72, sy: 5.2, sz: .72, target: C.Glass }),         // glass shaft
+          M({ ty: 2.6, sx: .34, sy: 5.3, sz: .34, target: C.Solid }),         // copper core
+          ...corner, ...rings,
+          M({ ty: 5.3, sx: .9, sy: .1, sz: .9, target: C.Metal }),            // cap
+          M({ ty: 6.0, sx: .07, sy: 1.4, sz: .07, p: .7, target: C.Bar }),    // antenna
+        ]),
+        RULE('Comb', { draw: 'never' }, [
+          M({ ty: .02, sx: .92, sy: .04, sz: .92, target: C.Slab }),
+          ...fingers,
+          M({ ty: .14, tz: -.42, sx: .96, sy: .06, sz: .06, target: C.Bar }),
+          M({ tx: .3, ty: .04, tz: -.3, s: .16, p: .35, target: C.Tower }),
+        ]),
+        RULE('Pipes', { draw: 'never' }, [
+          M({ ty: .02, sx: .92, sy: .04, sz: .92, target: C.Slab }),
+          ...[-.3, 0, .3].map(z => M({ ty: .09, tz: z, sx: .94, sy: .04, sz: .04, target: C.Bar })),
+          ...[-.3, 0, .3].map(x => M({ ty: .16, tx: x, sx: .04, sy: .04, sz: .94, target: C.Bar })),
+          ...[-.42, .42].flatMap(x => [-.42, .42].map(z => M({ tx: x, ty: .14, tz: z, sx: .05, sy: .24, sz: .05, target: C.Bar }))),
+          M({ ty: .16, sx: .22, sy: .28, sz: .22, p: .5, target: C.Glass }),
+        ]),
+        RULE('Plaza', { draw: 'never' }, [
+          M({ ty: .015, sx: .9, sy: .03, sz: .9, target: C.Slab }),
+          ...[-.25, .25].flatMap(x => [-.25, .25].map(z => M({ tx: x, ty: .03, tz: z, s: .3, p: .6, target: C.Kiosk }))),
+        ]),
+        RULE('Kiosk', { draw: 'never' }, [
+          M({ ty: .12, sx: .5, sy: .24, sz: .5, target: C.Solid }),
+          M({ ty: .3, sx: .3, sy: .14, sz: .3, target: C.Glass }),
+        ]),
+        RULE('Slab', { draw: 'always', prim: 'box', colorOn: true, color: '#3a3d4c', material: 'glossy' }, []),
+        RULE('Solid', { draw: 'always', prim: 'box', colorOn: true, color: '#c4825e', material: 'metal' }, []),
+        RULE('Glass', { draw: 'always', prim: 'box', material: 'glass' }, []),
+        RULE('Metal', { draw: 'always', prim: 'box', material: 'metal' }, []),
+        RULE('Bar', { draw: 'always', prim: 'box', material: 'metal' }, []),
+        RULE('Ward', { draw: 'never' }, [M({ ty: .015, sx: .98, sy: .03, sz: .98, target: C.Slab }), ...wardCells]),
+      ];
+    })(),
+  },
+  {
     name: 'Kissing Pearls (inversion)', depth: 5, draw: 'all', prim: 'sphere', detail: 18, colorMode: 'map', base: '#f4f1ea', blend: .45,
     maps: AXES6.map((v, i) => INV(v[0] * OCT_D, v[1] * OCT_D, v[2] * OCT_D, OCT_R, { color: PAL[i] })),
   },

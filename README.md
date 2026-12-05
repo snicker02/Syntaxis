@@ -125,6 +125,18 @@ Materials can be set in three places. The most specific one wins:
 The fast preview shows glass as see-through. The path tracer renders the full finishes: refraction, reflections, and
 glass that lets tinted light through for soft coloured shadows.
 
+## Greeble cities (self-similar tiles)
+The **Techno City** preset builds the kind of city that box-fold fractals (Amazing Box / KIFS) produce, as a graph IFS:
+- **City** is one square tile: a slab, a stepped podium with a **Tower** (glass shaft, copper core, pipe cage, rings,
+  annexes, antenna), and 8 neighbour **Cell**s at about ⅓ scale.
+- **Cell** picks one: a smaller City, a raised **Terrace** with a City on it, a **Comb** of fingers, a **Pipes** field,
+  or a **Plaza** of kiosks. Combs and pipe fields can turn 90°. City's max depth (4) falls back to a Kiosk.
+- **Start** places the main City and 8 **Ward**s a step lower around it. Wards are 3×3 fields of Cells, which gives
+  the sprawl around one dominant tower.
+- Bars and metal take the hue that shifts per tile, which tints the city iridescently. For the look in renders, try
+  **Scene → Floor** with a mirror or metal finish, and the path tracer.
+Change the Cell weights to make it denser or emptier, change City's max depth for more or less detail, and the seed for another layout.
+
 ## Megastructures (recursive subdivision)
 This is the classic Structure Synth "greeble" architecture, done in Graph mode. See the **Glass Megastructure** preset:
 - A **Block** rule picks *one* of several split rules at random. Each split rule calls two child Blocks, cut along
@@ -217,6 +229,7 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.6.1**: **Techno City** preset: a self-similar greeble city (tower tiles, terraces, combs, pipe fields, plazas).
 - **1.6.0**: flame-style variations work in Tree and Graph mode as well as the chaos game, composed exactly per
   copy. New **twist**, **bend** and **taper** variations, and three presets. The Variations gallery can mutate variations.
 - **1.5.1**: **⟲ Defaults** resets everything to factory settings. **Simple Start** (one box, one map) is the new starting preset.
