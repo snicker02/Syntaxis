@@ -142,6 +142,7 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.3.1**: added the “Created with help from Claude AI” credit.
 - **1.3.0**:
   - Two-panel desktop layout.
   - Scene planes (floor/back/side) with patterns and finishes; planar mirror reflections in the fast view.
@@ -164,3 +165,7 @@ No dependencies, no build step. Serve the folder over HTTP, because ES modules d
 
 ## License
 MIT © 2026 Brad Stefanov (snicker02)
+
+---
+
+Created with help from Claude AI
