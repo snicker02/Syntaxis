@@ -1,0 +1,1020 @@
+// Syntaxis — IFS structure synth. MIT © 2026 Brad Stefanov (snicker02)
+import { Renderer } from './engine/renderer.js';
+import { generate, VARIATIONS, makeChaosIterator, usesInversion } from './engine/ifs.js';
+import { PRIMS } from './engine/meshes.js';
+import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps } from './engine/presets.js';
+import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMeshOBJ } from './engine/export.js';
+import { mulberry32, hexToRgb } from './engine/math.js';
+import { Flame } from './engine/flame.js';
+import { importEisen } from './engine/eisen-import.js';
+import { PathTracer } from './engine/pathtracer.js';
+import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS } from './engine/planes.js';
+
+const VERSION = '1.3.0';
+const $ = id => document.getElementById(id);
+const K = k => 'syntaxis.' + k;
+const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
+const lsSet = (k, v) => { try { localStorage.setItem(K(k), JSON.stringify(v)); } catch (e) {} };
+const coarse = matchMedia('(pointer: coarse)').matches;
+const clone = o => JSON.parse(JSON.stringify(o));
+
+// ------------------------------------------------------------------ state
+const RENDER_DEFAULT = {
+  az: 35, el: 55, camLight: true, key: 1.15, amb: 0.42, fill: 0.22, spec: 0.22, shin: 40,
+  sky: '#cfd9ff', ground: '#5d4c3d', ao: true, aoStr: 0.85, aoRad: 0.05, fog: 0, bgTop: '#2b2f38', bgBot: '#0c0d11',
+  ss: coarse ? 1 : 1.5, spin: false, showMaps: false, pngScale: 2, stlSize: 100,
+  flameBright: 1.2, flameGamma: 2.4, flameVib: 1, flameFade: 0.6, flameSpp: coarse ? 20 : 48, flameExportSpp: 40,
+  solidRes: 128, solidDilate: 1, solidSmooth: 1, solidTiny: true, viewSolid: true,
+  renderer: 'raster', planes: planeDefaults(),
+  ptFinish: 'matte', ptRough: 0.3, ptIor: 1.5, ptBounces: 5, ptSpp: 256, ptSun: 1, ptSoft: 3, ptSky: 1, ptExposure: 1,
+  ptAperture: 0, ptFocus: 1, ptBgSky: false, ptBands: coarse ? 8 : 4, ptScale: coarse ? 0.5 : 1, ptClamp: 20, ptMaxIt: 4000, ptExportSpp: 256,
+};
+function loadRender(saved) {
+  const r = Object.assign({}, RENDER_DEFAULT, saved || {});
+  const pd = planeDefaults();
+  r.planes = {}; for (const [k] of PLANE_NAMES) r.planes[k] = Object.assign({}, pd[k], (saved && saved.planes && saved.planes[k]) || {});
+  return r;
+}
+let R = loadRender(lsGet('render', {}));
+let st = null;          // state being edited
+let applied = null;     // state the current result was generated from
+let sel = 0, selRule = 0;
+let result = null;
+let pending = false;
+let confirmMode = lsGet('confirm', true);
+let dirty = true, camDirty = true;
+const undoStack = [], redoStack = [];
+let lastSnap = null;
+
+function sanitize(s) {
+  const o = Object.assign(clone(STATE_DEFAULT), s);
+  o.maps = (s.maps || []).map(m => Object.assign({}, MAP_DEFAULT, m));
+  o.rules = (s.rules || []).map(r => Object.assign({}, RULE_DEFAULT, r, { maps: (r.maps || []).map(m => Object.assign({}, MAP_DEFAULT, m)) }));
+  o.copyMap = Object.assign({ tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 }, s.copyMap || {});
+  if (o.mode === 'graph' && !o.rules.length) o.rules = rulesFromMaps(o);
+  return o;
+}
+function rulesFromMaps(s) {
+  return [RULE('R1', { draw: s.draw === 'all' ? 'always' : 'leaf', pick: s.pick || 'all' }, s.maps.map(m => Object.assign(clone(m), { target: 0 })))];
+}
+function initialState() {
+  const h = location.hash.match(/^#s=(.+)$/);
+  if (h) { try { return sanitize(JSON.parse(decodeURIComponent(escape(atob(h[1]))))); } catch (e) { console.warn('bad share link'); } }
+  const saved = lsGet('state', null);
+  if (saved && (saved.maps || saved.rules)) return sanitize(saved);
+  return presetState(PRESETS[0]);
+}
+st = initialState();
+const curMaps = () => (st.mode === 'graph' ? (st.rules[selRule] || st.rules[0]).maps : st.maps);
+
+// ------------------------------------------------------------------ renderer
+const canvas = $('view');
+let renderer;
+try { renderer = new Renderer(canvas); }
+catch (e) { $('err').hidden = false; $('err').textContent = e.message; throw e; }
+renderer.setPlanes(R.planes);
+
+function resize() {
+  const r = canvas.getBoundingClientRect();
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; dirty = camDirty = true; }
+}
+new ResizeObserver(() => { dirty = camDirty = true; }).observe($('viewwrap'));
+
+function renderOpts() {
+  const o = Object.assign({}, R);
+  if (R.camLight) o.az = R.az + renderer.cam.yaw * 180 / Math.PI;
+  o.viewSolid = !!(R.viewSolid && solidMesh && !solidStale);
+  return o;
+}
+
+// ------------------------------------------------------------------ flame
+const flame = new Flame();
+let flameIter = null, flamePix = null;
+const flameActive = () => applied && applied.mode === 'chaos' && applied.chaosRender === 'flame' && flameIter;
+const flameOpts = () => ({ depthFade: R.flameFade, flameBright: R.flameBright, flameGamma: R.flameGamma, flameVib: R.flameVib });
+let interacting = 0;
+
+// ------------------------------------------------------------------ path tracer
+let pt = null, ptReset = true, ptJob = null, ptInfo = '', ptKeyReady = null, resultSerial = 0, solidSerial = 0;
+const ptBuild = { busy: false, key: null };
+let ptWorker = null, ptStatT = 0;
+const ptWanted = () => R.renderer === 'pt' && !flameActive() && result;
+function ensurePT() {
+  if (!pt) pt = new PathTracer(renderer);
+  return pt.ok;
+}
+const ptKey = () => (renderOpts().viewSolid ? 'm' + solidSerial : 'i' + resultSerial);
+function ptSceneReady() {
+  const k = ptKey();
+  if (ptKeyReady === k) return true;
+  if (!ptBuild.busy) startPtBuild(k);
+  return false;
+}
+function startPtBuild(k) {
+  ptBuild.busy = true; ptBuild.key = k;
+  const mesh = k[0] === 'm';
+  const msg = mesh
+    ? { kind: 'mesh', id: k, mesh: { pos: solidMesh.pos.slice(), idx: solidMesh.idx.slice(), col: solidMesh.col.slice() } }
+    : { kind: 'inst', id: k, groups: result.groups.map(g => g.slice()) };
+  const done = d => {
+    ptBuild.busy = false;
+    if (d.ok) {
+      try {
+        pt.setScene(d); ptKeyReady = d.id;
+        ptInfo = `${fmtN(d.nItems)} ${d.id[0] === 'm' ? 'triangles' : 'objects'} · BVH ${d.ms} ms${d.skipped ? ` · ${d.skipped} flat parts skipped` : ''}`;
+      } catch (e) { ptInfo = e.message; }
+    } else ptInfo = 'BVH failed: ' + d.error;
+    ptReset = true; dirty = true; updateStats();
+  };
+  const fallback = async () => {
+    const B = await import('./engine/bvh.js'); const t0 = Date.now();
+    const r = mesh ? B.bvhFromMesh(msg.mesh) : B.bvhFromInstances(msg.groups);
+    done(Object.assign(r, { ok: true, id: k, ms: Date.now() - t0 }));
+  };
+  try {
+    if (!ptWorker) ptWorker = new Worker(new URL('./engine/pt-worker.js', import.meta.url), { type: 'module' });
+    ptWorker.onmessage = e => done(e.data);
+    ptWorker.onerror = e => { e.preventDefault(); ptWorker = null; fallback(); };
+    const tr = mesh ? [msg.mesh.pos.buffer, msg.mesh.idx.buffer, msg.mesh.col.buffer] : msg.groups.map(g => g.buffer);
+    ptWorker.postMessage(msg, tr);
+  } catch (e) { ptWorker = null; fallback(); }
+  updateStats();
+}
+function ptCam(aspect) { const c = renderer.camera(aspect); c.focus = renderer.cam.dist * (R.ptFocus || 1); return c; }
+function ptRun() {
+  const moving = performance.now() - interacting < 180 || R.spin;
+  const ready = ensurePT() && ptSceneReady();
+  if (ptJob) {
+    if (!ready) return;
+    pt.step(ptJob.T, ptJob.cam, ptJob.opts, result.bounds, R.planes);
+    pt.present(ptJob.T, R.ptExposure, canvas.width, canvas.height);
+    if (performance.now() - ptStatT > 250) { ptStatT = performance.now(); updateStats(); }
+    if (ptJob.T.spp >= ptJob.spp) finishPtJob();
+    return;
+  }
+  if (!ready || moving) {
+    if (dirty) { renderer.render(renderOpts()); dirty = false; }
+    if (moving) ptReset = true;
+    return;
+  }
+  const w = Math.max(1, Math.round(canvas.width * R.ptScale)), h = Math.max(1, Math.round(canvas.height * R.ptScale));
+  const T = pt.ensureView(w, h, R.ptBands);
+  if (camDirty || ptReset) { pt.resetTarget(T, R.ptBands); camDirty = false; ptReset = false; }
+  let stepped = false;
+  if (T.spp < R.ptSpp) { pt.step(T, ptCam(w / h), renderOpts(), result.bounds, R.planes); stepped = true; }
+  if (stepped || dirty) {
+    pt.present(T, R.ptExposure, canvas.width, canvas.height);
+    if (R.showMaps) renderer.drawLines(renderer.camera(canvas.width / canvas.height));
+    dirty = false;
+    if (!stepped || performance.now() - ptStatT > 250 || T.spp >= R.ptSpp) { ptStatT = performance.now(); updateStats(); }
+  }
+}
+function finishPtJob() {
+  const J = ptJob; ptJob = null;
+  const px = pt.readPixels(J.T, R.ptExposure);
+  pt.freeTarget(J.T);
+  const w = J.T.w, h = J.T.h, img = new ImageData(w, h), row = w * 4;
+  for (let y = 0; y < h; y++) img.data.set(px.subarray((h - 1 - y) * row, (h - y) * row), y * row);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  c.getContext('2d').putImageData(img, 0, 0);
+  c.toBlob(blob => { if (blob) download(blob, 'Syntaxis.png'); }, 'image/png');
+  ptReset = true; dirty = true; buildExport(); updateStats();
+}
+function cancelPtJob() { if (!ptJob) return; pt.freeTarget(ptJob.T); ptJob = null; ptReset = true; dirty = true; buildExport(); updateStats(); flash('Render cancelled'); }
+
+let lastT = performance.now();
+function tick(t) {
+  const dt = Math.min(0.1, (t - lastT) / 1000); lastT = t;
+  if (R.spin) { renderer.cam.yaw += dt * 0.35; dirty = camDirty = true; }
+  if (flameActive()) {
+    resize();
+    const w = canvas.width, h = canvas.height;
+    if (camDirty || flame.w !== w || flame.h !== h) { flame.reset(w, h); camDirty = false; dirty = true; }
+    if (!flamePix || flamePix.length !== w * h * 4) flamePix = new Uint8ClampedArray(w * h * 4);
+    let added = 0;
+    if (flame.spp < R.flameSpp) added = flame.run(flameIter, renderer.camera(w / h), flameOpts(), performance.now() - interacting < 200 ? 7 : 14);
+    if (added || dirty) {
+      flame.tone(flamePix, flameOpts(), hexToRgb(R.bgTop), hexToRgb(R.bgBot));
+      renderer.drawImage(flamePix, w, h, R);
+      dirty = false;
+      updateStats();
+    }
+  } else if (ptWanted()) { resize(); ptRun(); }
+  else if (dirty) { resize(); renderer.render(renderOpts()); dirty = false; camDirty = false; }
+  requestAnimationFrame(tick);
+}
+const requestRender = () => { dirty = true; };
+
+// ------------------------------------------------------------------ generation
+let regenTimer = 0;
+function regen(fit = false) {
+  clearTimeout(regenTimer);
+  snapshot();
+  applied = clone(st);
+  renderer.setDetail(st.detail);
+  result = generate(st);
+  resultSerial++;
+  renderer.setInstances(result.groups, result.bounds);
+  if (fit) renderer.fit();
+  renderer.setMapOverlay(curMaps(), sel);
+  flameIter = st.mode === 'chaos' && st.chaosRender === 'flame' ? makeChaosIterator(applied, { center: result.bounds.center, radius: result.bounds.radius }) : null;
+  if (flameIter && flameIter.empty) flameIter = null;
+  if (solidMesh) { solidStale = true; updateSolidStatus(); }
+  pending = false; updateApply();
+  lsSet('state', st);
+  updateStats();
+  dirty = camDirty = true;
+}
+function scheduleRegen() { clearTimeout(regenTimer); regenTimer = setTimeout(() => regen(false), 70); }
+function requestRegen() {
+  if (confirmMode) { pending = true; updateApply(); }
+  else scheduleRegen();
+}
+function updateApply() { $('apply').hidden = !pending; $('apply2').hidden = !pending; }
+const fmtN = n => n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(0) + 'k' : String(Math.round(n));
+function updateStats() {
+  if (!result) return;
+  let s;
+  if (flameActive()) s = `flame · ${flame.spp.toFixed(1)} / ${R.flameSpp} samples per pixel${flame.spp >= R.flameSpp ? ' · done' : ''}`;
+  else if (ptWanted() && pt && !pt.ok) s = `<span class="warn">Path tracing unavailable: ${pt.reason}</span>`;
+  else if (ptWanted() && ptJob) s = `<span class="progress">Rendering ${ptJob.T.w}×${ptJob.T.h}: ${ptJob.T.spp} / ${ptJob.spp} samples</span> · Esc cancels`;
+  else if (ptWanted() && ptKeyReady !== ptKey()) s = 'path tracer · building BVH…';
+  else if (ptWanted() && pt && pt.view) s = `path traced · ${pt.view.spp} / ${R.ptSpp} samples${pt.view.spp >= R.ptSpp ? ' · done' : ''} · ${ptInfo}`;
+  else {
+    const vs = renderOpts().viewSolid;
+    s = `${result.count.toLocaleString()} objects · ${fmtN(renderer.triangleCount(vs))} tris${vs ? ' (solid)' : ''} · ${result.ms.toFixed(0)} ms`;
+    if (applied && applied.mode !== 'chaos') s += ` · depth ${result.levels}`;
+    if (applied && usesInversion(applied)) s += ' · Möbius order';
+  }
+  $('stats').innerHTML = s + (result.truncated ? ' · <span class="warn">capped by Max objects</span>' : '') + (result.note ? ` · <span class="warn">${result.note}</span>` : '');
+}
+
+// ------------------------------------------------------------------ undo
+function snapshot() {
+  const s = JSON.stringify(st);
+  if (s === lastSnap) return;
+  if (lastSnap) { undoStack.push(lastSnap); if (undoStack.length > 80) undoStack.shift(); redoStack.length = 0; }
+  lastSnap = s;
+}
+function restore(json) {
+  st = sanitize(JSON.parse(json));
+  selRule = Math.min(selRule, Math.max(0, st.rules.length - 1));
+  sel = Math.min(sel, Math.max(0, curMaps().length - 1));
+  buildAll();
+  lastSnap = json;
+  const keep = lastSnap; regen(false); lastSnap = keep;
+}
+function undo() { if (!undoStack.length) return; redoStack.push(lastSnap); const s = undoStack.pop(); lastSnap = null; restore(s); }
+function redo() { if (!redoStack.length) return; undoStack.push(lastSnap); const s = redoStack.pop(); lastSnap = null; restore(s); }
+
+// ------------------------------------------------------------------ UI helpers
+function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
+const syncers = [];
+function onChange(kind) {
+  if (kind === 'live') { lsSet('render', R); ptReset = true; requestRender(); }
+  else if (kind === 'map') { renderer.setMapOverlay(curMaps(), sel); requestRender(); requestRegen(); refreshChips(); }
+  else if (kind === 'regen') requestRegen();
+  else if (kind === 'save') lsSet('render', R);
+}
+const getter = obj => () => (typeof obj === 'function' ? obj() : obj);
+function slider(parent, obj, key, label, min, max, step, kind, opt = {}) {
+  const row = el('div', 'row');
+  const lab = el('span', 'lab', label); if (opt.title) row.title = opt.title;
+  const rng = el('input'); rng.type = 'range'; rng.min = min; rng.max = max; rng.step = step;
+  const num = el('input'); num.type = 'number'; num.step = step;
+  const dec = Math.max(0, (String(step).split('.')[1] || '').length);
+  const get = getter(obj);
+  const sync = () => { const v = get()[key]; rng.value = v; num.value = (+v).toFixed(dec); };
+  const set = v => {
+    if (!isFinite(v)) return;
+    get()[key] = opt.int ? Math.round(v) : v;
+    if (opt.after) opt.after(v);
+    onChange(kind);
+  };
+  rng.addEventListener('input', () => { num.value = (+rng.value).toFixed(dec); set(+rng.value); });
+  num.addEventListener('change', () => { rng.value = num.value; set(+num.value); });
+  row.append(lab, rng, num); parent.append(row);
+  sync(); syncers.push(sync);
+  return { row, sync };
+}
+function select(parent, obj, key, label, options, kind, after, opt = {}) {
+  const row = el('div', 'row wide'); row.append(el('span', 'lab', label));
+  if (opt.title) row.title = opt.title;
+  const s = el('select');
+  options.forEach(o => s.append(new Option(o[1], o[0])));
+  const get = getter(obj);
+  s.value = String(get()[key]);
+  s.addEventListener('change', () => {
+    const cur = get()[key];
+    get()[key] = typeof cur === 'number' ? +s.value : typeof cur === 'boolean' ? s.value === 'true' : s.value;
+    if (after) after(s.value);
+    onChange(kind);
+  });
+  row.append(s); parent.append(row);
+  syncers.push(() => { s.value = String(get()[key]); });
+  return { row, s };
+}
+function check(parent, obj, key, label, kind, after) {
+  const lab = el('label', 'chk'); const c = el('input'); c.type = 'checkbox';
+  const get = getter(obj);
+  c.checked = !!get()[key];
+  c.addEventListener('change', () => { get()[key] = c.checked; if (after) after(c.checked); onChange(kind); });
+  lab.append(c, document.createTextNode(' ' + label)); parent.append(lab);
+  syncers.push(() => { c.checked = !!get()[key]; });
+  return lab;
+}
+function color(parent, obj, key, label, kind) {
+  const row = el('div', 'row wide'); row.append(el('span', 'lab', label));
+  const c = el('input'); c.type = 'color';
+  const get = getter(obj);
+  c.value = get()[key];
+  c.addEventListener('input', () => { get()[key] = c.value; onChange(kind); });
+  row.append(c); parent.append(row);
+  syncers.push(() => { c.value = get()[key]; });
+  return row;
+}
+function text(parent, obj, key, label, kind, after) {
+  const row = el('div', 'row wide'); row.append(el('span', 'lab', label));
+  const i = el('input'); i.type = 'text';
+  const get = getter(obj);
+  i.value = get()[key];
+  i.addEventListener('change', () => { get()[key] = i.value; if (after) after(i.value); onChange(kind); });
+  row.append(i); parent.append(row);
+  return row;
+}
+function button(parent, label, fn, title) { const b = el('button', null, label); if (title) b.title = title; b.addEventListener('click', fn); parent.append(b); return b; }
+function body(id) { const b = $(id).querySelector('.body'); b.innerHTML = ''; return b; }
+const primOpts = (inherit) => [...(inherit ? [['inherit', 'Inherit']] : []), ...PRIMS.map(p => [p.id, p.label])];
+const randColor = () => '#' + Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0');
+
+function loadState(s, fit = true) { st = sanitize(s); sel = 0; selRule = 0; buildAll(); regen(fit); }
+
+// ------------------------------------------------------------------ Structure
+function buildStructure() {
+  const b = body('sec-structure');
+  const pr = el('div', 'row wide'); pr.append(el('span', 'lab', 'Preset'));
+  const ps = el('select'); ps.append(new Option('— choose —', ''));
+  const groups = [['Tree', p => !p.mode && p.pick !== 'one'], ['Tentacles & vines (random walk)', p => !p.mode && p.pick === 'one'], ['Graph (multi-rule)', p => p.mode === 'graph'], ['Chaos game', p => p.mode === 'chaos']];
+  for (const [label, test] of groups) {
+    const og = document.createElement('optgroup'); og.label = label;
+    PRESETS.forEach((p, i) => { if (test(p)) og.append(new Option(p.name, i)); });
+    ps.append(og);
+  }
+  ps.addEventListener('change', () => { if (ps.value !== '') loadState(presetState(PRESETS[+ps.value])); ps.value = ''; });
+  pr.append(ps); b.append(pr);
+  const bt = el('div', 'btns'); b.append(bt);
+  button(bt, 'Randomize', randomize, 'New random structure in the current mode');
+  button(bt, 'Mutate', () => {
+    const rnd = mulberry32((Math.random() * 1e9) | 0); const j = a => (rnd() * 2 - 1) * a;
+    const all = st.mode === 'graph' ? st.rules.flatMap(r => r.maps) : st.maps;
+    all.forEach(m => {
+      m.tx += j(.08); m.ty += j(.08); m.tz += j(.08);
+      if (m.kind === 'invert') { m.ir = Math.max(.05, m.ir * (1 + j(.05))); return; }
+      m.rx += j(8); m.ry += j(8); m.rz += j(8); const k = 1 + j(.05); m.sx *= k; m.sy *= k; m.sz *= k;
+    });
+    buildAll(); regen(false);
+  }, 'Nudge every map a little');
+  button(bt, 'Fit view', () => { renderer.fit(); dirty = camDirty = true; });
+
+  text(b, st, 'name', 'Name', 'none', () => lsSet('state', st));
+  select(b, st, 'mode', 'Mode', [['tree', 'Tree recursion (Structure Synth)'], ['graph', 'Graph IFS (multiple rules)'], ['chaos', 'Chaos game (attractor)']], 'none', v => {
+    if (v === 'graph' && !st.rules.length) st.rules = rulesFromMaps(st);
+    if (v !== 'graph') selRule = 0;
+    sel = 0; buildAll(); regen(true);
+  });
+  if (st.mode !== 'chaos') {
+    slider(b, st, 'depth', 'Depth', 0, 1000, 1, 'regen', { int: true, title: 'Recursion levels (global limit, like EisenScript maxdepth)' });
+    if (st.mode === 'tree') {
+      select(b, st, 'pick', 'Each step', [['all', 'All maps (branching IFS)'], ['one', 'One random map (tentacles)']], 'regen', () => { buildStructure(); buildMaps(); });
+      select(b, st, 'draw', 'Draw', [['leaves', 'Leaves only (fractal)'], ['all', 'Every level (growth)']], 'regen', () => buildStructure());
+    }
+    if (st.mode === 'graph' || st.draw === 'all') slider(b, st, 'minLevel', 'From level', 0, 200, 1, 'regen', { int: true, title: 'Rules set to “always” start drawing at this level' });
+    slider(b, st, 'maxObjects', 'Max objects', 1000, 1000000, 1000, 'regen', { int: true, title: 'Budget — recursion stops at the last level that fits' });
+    slider(b, st, 'minSize', 'Min size', 0, 0.2, 0.001, 'regen', { title: 'Branches smaller than this are not grown' });
+    slider(b, st, 'jitR', 'Jitter rotate°', 0, 45, 0.5, 'regen');
+    slider(b, st, 'jitS', 'Jitter scale', 0, 0.4, 0.005, 'regen');
+    slider(b, st, 'seed', 'Seed', 1, 9999, 1, 'regen', { int: true });
+    b.append(el('div', 'sub2', 'Start copies'));
+    slider(b, st, 'copies', 'Copies', 1, 200, 1, 'regen', { int: true, title: 'EisenScript “N * { T } R1”: start N copies, copy i gets the transform below applied i times', after: () => { if ((st.copies > 1) !== (copyRows > 0)) buildStructure(); } });
+    copyRows = 0;
+    if (st.copies > 1) {
+      const cmp = () => st.copyMap;
+      slider(b, cmp, 'ry', 'Copy rot Y°', -180, 180, 0.5, 'regen'); slider(b, cmp, 'rx', 'Copy rot X°', -180, 180, 0.5, 'regen'); slider(b, cmp, 'rz', 'Copy rot Z°', -180, 180, 0.5, 'regen');
+      slider(b, cmp, 'tx', 'Copy move X', -2, 2, 0.005, 'regen'); slider(b, cmp, 'ty', 'Copy move Y', -2, 2, 0.005, 'regen'); slider(b, cmp, 'tz', 'Copy move Z', -2, 2, 0.005, 'regen');
+      slider(b, cmp, 's', 'Copy scale', 0.5, 1.5, 0.001, 'regen');
+      copyRows = 7;
+      b.append(el('div', 'note', 'With a one-random-map rule every copy grows its own random chain — identical starts still diverge.'));
+    }
+    if (importNotes.length) {
+      const nb = el('div', 'note importnotes', '<b>Imported EisenScript:</b><br>' + importNotes.map(n => '• ' + n).join('<br>'));
+      const x = el('button', null, 'Dismiss'); x.addEventListener('click', () => { importNotes = []; buildStructure(); }); nb.append(el('br'), x);
+      b.append(nb);
+    }
+    b.append(el('div', 'note', st.mode === 'graph'
+      ? 'Graph IFS: every map calls a rule (its target). Rule 1 is the start rule. Rules can stop at a max depth and hand over to a fallback rule — EisenScript’s “rule A maxdepth N > B”. Edit rules in the Rules tab.'
+      : 'Every enabled map is applied to every node, level by level — the IFS version of a Structure Synth rule calling itself.'));
+  } else {
+    slider(b, st, 'chaosN', 'Points', 1000, 1000000, 1000, 'regen', { int: true, title: 'Primitives placed (the flame renderer keeps iterating on its own)' });
+    slider(b, st, 'chaosSize', 'Point size', 0.001, 0.2, 0.001, 'regen');
+    slider(b, st, 'seed', 'Seed', 1, 9999, 1, 'regen', { int: true });
+    select(b, st, 'chaosRender', 'Render as', [['prims', 'Primitives (solid)'], ['flame', 'Flame density (glow)']], 'none', () => { buildRender(); buildTabs(); regen(false); });
+    b.append(el('div', 'note', 'Random iteration: maps are picked by weight and may be bent by a flame-style variation. Flame density renders the attractor progressively, like a 3D flame fractal.'));
+  }
+  if (usesInversion(st)) b.append(el('div', 'note', 'Sphere inversions present: maps compose in world (Möbius) order and an inversion is never applied twice in a row.'));
+}
+
+let copyRows = 0, importNotes = [];
+
+function randomize() {
+  const rnd = mulberry32((Math.random() * 1e9) | 0);
+  const s = clone(st); s.name = 'Random'; s.seed = 1 + Math.floor(rnd() * 9999);
+  if (s.mode === 'graph') {
+    const nr = 2 + Math.floor(rnd() * 2);
+    s.rules = [];
+    for (let r = 0; r < nr; r++) {
+      const maps = randomMaps(rnd, 2 + Math.floor(rnd() * 2)).map(m => Object.assign(m, { target: Math.floor(rnd() * nr) }));
+      s.rules.push(RULE('R' + (r + 1), { draw: rnd() < .5 ? 'always' : 'leaf', prim: r === 0 ? 'inherit' : PRIMS[Math.floor(rnd() * 8)].id, colorOn: r > 0 && rnd() < .5, color: randColor() }, maps));
+    }
+    s.depth = 7;
+  } else {
+    s.maps = randomMaps(rnd);
+    if (s.mode === 'tree') { const n = s.maps.length; s.depth = Math.max(2, Math.min(9, Math.floor(Math.log(60000) / Math.log(n)))); }
+  }
+  loadState(s);
+}
+
+// ------------------------------------------------------------------ Rules (graph)
+function buildRules() {
+  const sec = $('sec-rules');
+  sec.hidden = st.mode !== 'graph';
+  const b = body('sec-rules');
+  if (st.mode !== 'graph') return;
+  if (selRule >= st.rules.length) selRule = 0;
+  const chips = el('div', 'maplist'); b.append(chips);
+  st.rules.forEach((r, i) => {
+    const c = el('span', 'chip' + (i === selRule ? ' sel' : ''));
+    const sw = el('span', 'sw'); sw.style.background = r.colorOn ? r.color : '#888'; c.append(sw, document.createTextNode((i === 0 ? '▶ ' : '') + (r.name || 'R' + (i + 1))));
+    c.addEventListener('click', () => { selRule = i; sel = 0; buildRules(); buildMaps(); renderer.setMapOverlay(curMaps(), sel); requestRender(); });
+    chips.append(c);
+  });
+  const bt = el('div', 'btns'); b.append(bt);
+  button(bt, '+ Rule', () => { st.rules.push(RULE('R' + (st.rules.length + 1), { draw: 'leaf' }, [])); selRule = st.rules.length - 1; sel = 0; buildRules(); buildMaps(); onChange('map'); });
+  button(bt, 'Duplicate', () => { const r = clone(st.rules[selRule]); r.name += 'b'; st.rules.push(r); selRule = st.rules.length - 1; buildRules(); buildMaps(); onChange('map'); });
+  button(bt, 'Delete', () => {
+    if (st.rules.length <= 1) return;
+    const k = selRule;
+    st.rules.splice(k, 1);
+    st.rules.forEach((r, ri) => {
+      r.maps.forEach(m => { if (m.target === k) m.target = ri; else if (m.target > k) m.target--; });
+      if (r.fallback === k) r.fallback = -1; else if (r.fallback > k) r.fallback--;
+    });
+    selRule = Math.max(0, k - 1); sel = 0; buildRules(); buildMaps(); onChange('map');
+  });
+  button(bt, '▶ Make start', () => {
+    if (selRule === 0) return;
+    const k = selRule, swap = t => (t === k ? 0 : t === 0 ? k : t);
+    [st.rules[0], st.rules[k]] = [st.rules[k], st.rules[0]];
+    st.rules.forEach(r => { r.maps.forEach(m => { m.target = swap(m.target); }); if (r.fallback >= 0) r.fallback = swap(r.fallback); });
+    selRule = 0; buildRules(); buildMaps(); onChange('map');
+  }, 'Make this the rule the structure starts from');
+  const cur = () => st.rules[selRule];
+  text(b, cur, 'name', 'Name', 'regen', () => { buildRules(); buildMaps(); });
+  select(b, cur, 'pick', 'Each visit', [['all', 'All maps (branching)'], ['one', 'One random map (by weight)']], 'regen', () => buildMaps());
+  select(b, cur, 'draw', 'Draw', [['leaf', 'Leaves only (when it stops)'], ['always', 'Always (every visit)'], ['never', 'Never (invisible)']], 'regen');
+  select(b, cur, 'prim', 'Primitive', primOpts(true), 'regen');
+  slider(b, cur, 'shapeScale', 'Shape ×', 0.05, 4, 0.01, 'regen', { title: 'Multiplies the global shape scale for this rule' });
+  slider(b, cur, 'shapeStretch', 'Stretch Y ×', 0.05, 8, 0.01, 'regen', { title: 'Multiplies the global Y stretch for this rule' });
+  slider(b, cur, 'maxDepth', 'Max depth', 0, 100, 1, 'regen', { int: true, title: 'How many times this rule may call itself in a row (0 = no limit)' });
+  select(b, cur, 'fallback', 'Then', [[-1, 'Stop'], ...st.rules.map((r, i) => [i, '→ ' + (r.name || 'R' + (i + 1))])], 'regen');
+  const cc = el('div', 'btns'); b.append(cc);
+  check(cc, cur, 'colorOn', 'Set colour on entry', 'regen', () => buildRules());
+  if (cur().colorOn) color(b, cur, 'color', 'Entry colour', 'regen');
+  b.append(el('div', 'note', 'Maps belong to the selected rule — edit them in the Maps tab. Each map’s “Calls rule” sets where the recursion goes next.'));
+}
+
+// ------------------------------------------------------------------ Maps
+let chipsBox = null;
+function refreshChips() {
+  if (!chipsBox) return;
+  chipsBox.innerHTML = '';
+  const maps = curMaps();
+  maps.forEach((m, i) => {
+    const c = el('span', 'chip' + (i === sel ? ' sel' : '') + (m.on ? '' : ' off'));
+    const sw = el('span', 'sw'); sw.style.background = m.color;
+    if (m.kind === 'invert') sw.style.borderRadius = '50%';
+    let label = 'M' + (i + 1);
+    if (st.mode === 'graph') { const t = st.rules[m.target]; label += '→' + (t ? t.name : '?'); }
+    c.append(sw, document.createTextNode(label));
+    c.addEventListener('click', () => { sel = i; buildMaps(); renderer.setMapOverlay(curMaps(), sel); requestRender(); });
+    chipsBox.append(c);
+  });
+}
+function buildMaps() {
+  const b = body('sec-maps');
+  const maps = curMaps();
+  if (sel >= maps.length) sel = Math.max(0, maps.length - 1);
+  if (st.mode === 'graph') b.append(el('div', 'note', `Maps of rule <b>${st.rules[selRule].name}</b>`));
+  chipsBox = el('div', 'maplist'); b.append(chipsBox); refreshChips();
+  const bt = el('div', 'btns'); b.append(bt);
+  button(bt, '+ Add', () => { maps.push(M({ tx: .3, s: .5, color: randColor(), target: selRule })); sel = maps.length - 1; buildMaps(); onChange('map'); });
+  button(bt, '+ Inversion', () => { maps.push(M({ kind: 'invert', tx: 1.2, ir: .8, s: 1, color: randColor(), target: selRule })); sel = maps.length - 1; buildMaps(); onChange('map'); buildStructure(); }, 'Add a sphere-inversion map');
+  button(bt, 'Duplicate', () => { if (!maps.length) return; maps.splice(sel + 1, 0, clone(maps[sel])); sel++; buildMaps(); onChange('map'); });
+  button(bt, 'Delete', () => { if (!maps.length || (maps.length <= 1 && st.mode !== 'graph')) return; maps.splice(sel, 1); sel = Math.max(0, sel - 1); buildMaps(); onChange('map'); buildStructure(); });
+  button(bt, 'Random', () => {
+    if (!maps.length) return;
+    const rnd = mulberry32((Math.random() * 1e9) | 0); const nm = randomMaps(rnd, 1)[0];
+    maps[sel] = Object.assign(nm, { color: maps[sel].color, target: maps[sel].target }); buildMaps(); onChange('map');
+  }, 'Randomize this map');
+  const ov = el('div', 'btns'); b.append(ov);
+  check(ov, R, 'showMaps', 'Show maps in view', 'live', () => renderer.setMapOverlay(curMaps(), sel));
+  if (!maps.length) { b.append(el('div', 'note', 'This rule has no maps — it only draws (a terminal rule).')); return; }
+  const cur = () => curMaps()[sel];
+  const inv = cur().kind === 'invert';
+  const top = el('div', 'btns'); b.append(top);
+  check(top, cur, 'on', 'Enabled', 'map');
+  select(b, cur, 'kind', 'Type', [['affine', 'Affine { x y z rx ry rz s }'], ['invert', 'Sphere inversion']], 'map', () => { buildMaps(); buildStructure(); });
+  if (st.mode === 'graph') select(b, cur, 'target', 'Calls rule', st.rules.map((r, i) => [i, r.name || 'R' + (i + 1)]), 'map');
+  if (inv) {
+    b.append(el('div', 'sub2', 'Mirror sphere'));
+    slider(b, cur, 'tx', 'Centre X', -4, 4, 0.005, 'map');
+    slider(b, cur, 'ty', 'Centre Y', -4, 4, 0.005, 'map');
+    slider(b, cur, 'tz', 'Centre Z', -4, 4, 0.005, 'map');
+    slider(b, cur, 'ir', 'Radius', 0.01, 4, 0.005, 'map');
+    b.append(el('div', 'note', 'x → c + r²(x − c)/|x − c|². Everything outside the mirror is folded inside it; spheres stay spheres. Shapes that contain the centre are skipped.'));
+  } else {
+    const top2 = el('div', 'btns'); b.append(top2);
+    check(top2, cur, 'lock', 'Uniform scale', 'none', v => { if (v) { const mm = cur(); mm.sy = mm.sz = mm.sx; syncers.forEach(f => f()); onChange('map'); } });
+    b.append(el('div', 'sub2', 'Translate'));
+    slider(b, cur, 'tx', 'X', -2, 2, 0.005, 'map');
+    slider(b, cur, 'ty', 'Y', -2, 2, 0.005, 'map');
+    slider(b, cur, 'tz', 'Z', -2, 2, 0.005, 'map');
+    b.append(el('div', 'sub2', 'Rotate (°)'));
+    slider(b, cur, 'rx', 'X', -180, 180, 0.5, 'map');
+    slider(b, cur, 'ry', 'Y', -180, 180, 0.5, 'map');
+    slider(b, cur, 'rz', 'Z', -180, 180, 0.5, 'map');
+    b.append(el('div', 'sub2', 'Scale'));
+    const lockAfter = v => { const mm = cur(); if (mm.lock) { mm.sx = mm.sy = mm.sz = v; syncers.forEach(f => f()); } };
+    slider(b, cur, 'sx', 'X', -1.2, 1.2, 0.0025, 'map', { after: lockAfter });
+    slider(b, cur, 'sy', 'Y', -1.2, 1.2, 0.0025, 'map', { after: lockAfter });
+    slider(b, cur, 'sz', 'Z', -1.2, 1.2, 0.0025, 'map', { after: lockAfter });
+    b.append(el('div', 'note', 'Order: translate · rotate X·Y·Z · scale — exactly EisenScript’s { x y z rx ry rz s }. Negative scale mirrors.'));
+  }
+  b.append(el('div', 'sub2', st.mode === 'chaos' ? 'Iteration' : 'Branching'));
+  if (st.mode !== 'chaos') {
+    const one = st.mode === 'graph' ? (st.rules[selRule] || {}).pick === 'one' : st.pick === 'one';
+    if (one) slider(b, cur, 'w', 'Weight', 0, 4, 0.01, 'map', { title: 'Chance of this map being the one picked (relative)' });
+    slider(b, cur, 'p', 'Branch prob.', 0, 1, 0.01, 'map', { title: 'Chance this branch grows at each node' });
+    select(b, cur, 'prim', 'Primitive', primOpts(true), 'map');
+  } else {
+    slider(b, cur, 'w', 'Weight', 0, 1, 0.005, 'map', { title: 'How often the chaos game picks this map' });
+    if (!inv) {
+      select(b, cur, 'vari', 'Variation', VARIATIONS.map(v => [v, v]), 'map');
+      slider(b, cur, 'vamt', 'Var. amount', 0, 1, 0.01, 'map');
+    }
+  }
+  b.append(el('div', 'sub2', 'Colour'));
+  color(b, cur, 'color', 'Map colour', 'map');
+  slider(b, cur, 'hue', 'Hue shift', -60, 60, 0.5, 'map');
+  slider(b, cur, 'sat', 'Saturation ×', 0, 2, 0.01, 'map');
+  slider(b, cur, 'bri', 'Brightness ×', 0, 1.5, 0.005, 'map');
+  if (st.mode !== 'chaos' && st.colorMode === 'hsv') {
+    slider(b, cur, 'cb', 'Blend to colour', 0, 0.2, 0.001, 'map', { title: 'Adds this much blend strength toward the map colour each step; mixed in when drawn (EisenScript “blend”)' });
+    const sc = el('div', 'btns'); b.append(sc); check(sc, cur, 'setc', 'Set map colour (EisenScript “color”)', 'map');
+  }
+}
+
+// ------------------------------------------------------------------ Shape / Colour
+function buildShape() {
+  const b = body('sec-shape');
+  select(b, st, 'prim', 'Primitive', primOpts(false), 'regen');
+  slider(b, st, 'primScale', 'Shape scale', 0.05, 1.5, 0.005, 'regen', { title: 'Size of the primitive inside its frame (1 = fills the unit box)' });
+  slider(b, st, 'primAspect', 'Shape stretch Y', 0.05, 6, 0.01, 'regen', { title: 'Lengthen or flatten the primitive along its own Y axis (cylinders → branches, boxes → plates)' });
+  slider(b, st, 'detail', 'Round detail', 4, 48, 1, 'regen', { int: true, title: 'Segments for spheres, cylinders, cones and tori' });
+  if (st.mode === 'graph') b.append(el('div', 'note', 'Rules can override the primitive and multiply scale/stretch (Rules tab).'));
+}
+
+function buildColour() {
+  const b = body('sec-colour');
+  select(b, st, 'colorMode', 'Colour mode', [['hsv', 'Hue/sat/bright shifts per map'], ['map', 'Blend toward map colours'], ['depth', st.mode === 'chaos' ? 'Gradient by radius' : 'Gradient by depth']], 'regen', () => buildColour());
+  color(b, st, 'base', st.colorMode === 'depth' ? 'Start colour' : 'Base colour', 'regen');
+  if (st.colorMode === 'depth') { color(b, st, 'end', 'End colour', 'regen'); if (st.mode !== 'chaos') check(b, st, 'hueLong', 'Long way round the hue wheel', 'regen'); }
+  if (st.colorMode === 'map') slider(b, st, 'blend', 'Blend', 0, 1, 0.01, 'regen');
+  b.append(el('div', 'note', st.mode === 'chaos' && st.colorMode === 'hsv' ? 'Chaos mode: each map’s colour is the base colour pushed by its hue/sat/bright settings.' : st.mode === 'graph' ? 'Rules can also set a colour on entry (Rules tab).' : 'Per-map colour settings live in the Maps tab.'));
+}
+
+// ------------------------------------------------------------------ Render
+function buildRender() {
+  const b = body('sec-render');
+  const flameOn = st.mode === 'chaos' && st.chaosRender === 'flame';
+  if (flameOn) {
+    b.append(el('div', 'sub2', 'Flame density'));
+    slider(b, R, 'flameBright', 'Brightness', 0.1, 5, 0.01, 'live');
+    slider(b, R, 'flameGamma', 'Gamma', 1, 6, 0.01, 'live');
+    slider(b, R, 'flameVib', 'Vibrancy', 0, 1, 0.01, 'live');
+    slider(b, R, 'flameFade', 'Depth fade', 0, 4, 0.01, 'save', { after: () => { camDirty = dirty = true; } });
+    slider(b, R, 'flameSpp', 'Quality (spp)', 4, 400, 1, 'save', { int: true, title: 'Samples per pixel to stop at while viewing' });
+    b.append(el('div', 'note', 'Keeps iterating while the view is still; orbiting restarts the accumulation. (The path tracer is not used for flame density.)'));
+  } else {
+    select(b, R, 'renderer', 'Renderer', [['raster', 'Fast preview (raster + AO)'], ['pt', 'Path traced (progressive)']], 'live', () => { buildRender(); buildExport(); dirty = camDirty = true; updateStats(); });
+  }
+  const PT = R.renderer === 'pt' && !flameOn;
+  if (PT) {
+    if (pt && !pt.ok) b.append(el('div', 'note warn', 'Unavailable here: ' + pt.reason));
+    b.append(el('div', 'sub2', 'Structure material'));
+    select(b, R, 'ptFinish', 'Finish', [...FINISHES, ['glass', 'Glass']], 'live', () => buildRender());
+    if (R.ptFinish !== 'matte') slider(b, R, 'ptRough', 'Roughness', 0, 1, 0.01, 'live');
+    if (R.ptFinish === 'glass') slider(b, R, 'ptIor', 'Index (IOR)', 1, 2.5, 0.01, 'live');
+    b.append(el('div', 'sub2', 'Path tracing'));
+    slider(b, R, 'ptSpp', 'Samples', 8, 4096, 8, 'live', { int: true, title: 'Samples per pixel to stop at' });
+    slider(b, R, 'ptBounces', 'Bounces', 1, 12, 1, 'live', { int: true });
+    slider(b, R, 'ptExposure', 'Exposure', 0.1, 4, 0.01, 'live');
+    slider(b, R, 'ptAperture', 'Depth of field', 0, 2, 0.01, 'live', { title: 'Lens aperture (0 = pin-hole, everything sharp)' });
+    if (R.ptAperture > 0) slider(b, R, 'ptFocus', 'Focus', 0.3, 2, 0.005, 'live', { title: 'Focus distance relative to the orbit target' });
+    select(b, R, 'ptBgSky', 'Background', [[false, 'Gradient (as preview)'], [true, 'Sky light']], 'live');
+    select(b, R, 'ptBands', 'GPU load', [[16, 'Gentle (16 bands)'], [8, 'Light (8)'], [4, 'Normal (4)'], [2, 'Heavy (2)'], [1, 'Full frame']], 'live', null, { title: 'Each frame traces one band of the image — more bands = smaller GPU bursts, no driver timeouts' });
+    select(b, R, 'ptScale', 'Resolution', [[0.5, '50%'], [0.75, '75%'], [1, '100%']], 'live');
+    slider(b, R, 'ptClamp', 'Firefly clamp', 2, 100, 1, 'live', { int: true });
+    b.append(el('div', 'note', 'While you orbit or zoom you see the fast preview; tracing restarts when you stop. Rendering stops at the sample target.'));
+  }
+  b.append(el('div', 'sub2', 'Light'));
+  slider(b, R, 'az', 'Azimuth°', -180, 180, 1, 'live');
+  slider(b, R, 'el', 'Elevation°', -10, 90, 1, 'live');
+  const c1 = el('div', 'btns'); b.append(c1); check(c1, R, 'camLight', 'Light follows camera', 'live');
+  slider(b, R, 'key', PT ? 'Sun' : 'Key light', 0, 2, 0.01, 'live');
+  if (PT) {
+    slider(b, R, 'ptSoft', 'Sun softness°', 0.2, 20, 0.1, 'live', { title: 'Angular radius of the sun — soft or hard shadows' });
+    slider(b, R, 'amb', 'Sky light', 0, 1.5, 0.01, 'live');
+  } else {
+    slider(b, R, 'fill', 'Fill light', 0, 1, 0.01, 'live');
+    slider(b, R, 'amb', 'Ambient', 0, 1.5, 0.01, 'live');
+    slider(b, R, 'spec', 'Specular', 0, 1, 0.01, 'live');
+    slider(b, R, 'shin', 'Shininess', 2, 200, 1, 'live');
+  }
+  color(b, R, 'sky', 'Sky colour', 'live');
+  color(b, R, 'ground', 'Ground colour', 'live');
+  if (!PT) {
+    b.append(el('div', 'sub2', 'Ambient occlusion'));
+    if (!renderer.depthExt) b.append(el('div', 'note', 'Not available: this browser lacks WEBGL_depth_texture.'));
+    const c2 = el('div', 'btns'); b.append(c2); check(c2, R, 'ao', 'Ambient occlusion', 'live');
+    slider(b, R, 'aoStr', 'Strength', 0, 1, 0.01, 'live');
+    slider(b, R, 'aoRad', 'Radius', 0.005, 0.3, 0.001, 'live');
+  }
+  b.append(el('div', 'sub2', 'View'));
+  if (!PT) slider(b, R, 'fog', 'Fog', 0, 4, 0.01, 'live');
+  color(b, R, 'bgTop', 'Background top', 'live');
+  color(b, R, 'bgBot', 'Background bottom', 'live');
+  if (!PT) select(b, R, 'ss', 'Supersample', [[1, '1× (fast)'], [1.5, '1.5×'], [2, '2× (smooth)']], 'live');
+  const c3 = el('div', 'btns'); b.append(c3); check(c3, R, 'spin', 'Auto-rotate', 'live');
+  button(c3, 'Reset render', () => {
+    const keep = { pngScale: R.pngScale, stlSize: R.stlSize, showMaps: R.showMaps, solidRes: R.solidRes, solidDilate: R.solidDilate, solidSmooth: R.solidSmooth, renderer: R.renderer, planes: R.planes };
+    R = loadRender(keep); lsSet('render', R); renderer.setPlanes(R.planes); buildAll(); dirty = camDirty = true;
+  });
+}
+
+// ------------------------------------------------------------------ Scene planes
+let selPlane = 'floor';
+function buildScene() {
+  const b = body('sec-scene');
+  b.append(el('div', 'note', 'Planes sit just outside the structure; walls hide when you orbit behind them. Mirror and metal finishes reflect in both renderers (roughness and shadows show in the path tracer).'));
+  const chips = el('div', 'planechips'); b.append(chips);
+  for (const [k, label] of PLANE_NAMES) {
+    const c = el('span', 'chip' + (k === selPlane ? ' sel' : '') + (R.planes[k].on ? '' : ' off'));
+    const sw = el('span', 'sw'); sw.style.background = R.planes[k].color; c.append(sw, document.createTextNode(label));
+    c.addEventListener('click', () => { selPlane = k; buildScene(); });
+    chips.append(c);
+  }
+  const cur = () => R.planes[selPlane];
+  const p = cur();
+  const top = el('div', 'btns'); b.append(top);
+  check(top, cur, 'on', 'Enabled', 'live', () => buildScene());
+  if (selPlane === 'floor') button(top, 'Floor + walls', () => { for (const [k] of PLANE_NAMES) R.planes[k].on = true; buildScene(); onChange('live'); }, 'Turn on all three planes');
+  slider(b, cur, 'gap', 'Gap', 0, 1, 0.005, 'live', { title: 'Distance from the structure (× its radius)' });
+  slider(b, cur, 'size', 'Size', 0.5, 12, 0.05, 'live', { title: 'Half-size (× structure radius)' });
+  select(b, cur, 'pattern', 'Pattern', PATTERNS, 'live', () => buildScene());
+  color(b, cur, 'color', p.pattern === 'solid' ? 'Colour' : 'Colour 1', 'live');
+  if (p.pattern !== 'solid') {
+    color(b, cur, 'color2', p.pattern === 'grid' ? 'Line colour' : 'Colour 2', 'live');
+    slider(b, cur, 'scale', 'Tiles across', 1, 80, 1, 'live', { int: true });
+  }
+  select(b, cur, 'finish', 'Finish', FINISHES, 'live', () => buildScene());
+  if (p.finish === 'mirror' || p.finish === 'metal') slider(b, cur, 'mirror', 'Reflectivity', 0, 1, 0.01, 'live');
+  if (p.finish !== 'matte') slider(b, cur, 'rough', 'Roughness', 0, 1, 0.01, 'live', { title: 'Blurry reflections (path tracer)' });
+}
+
+// ------------------------------------------------------------------ Solid
+let solidMesh = null, solidStale = false, solidBusy = false, solidWorker = null, solidInfo = '';
+function updateSolidStatus() {
+  const s = $('solidstatus'); if (!s) return;
+  s.innerHTML = solidBusy ? 'Building…' : !solidMesh ? 'Not built yet.' : `${fmtN(solidMesh.tris)} triangles · grid ${solidMesh.grid.join('×')} · ${solidMesh.ms} ms${solidStale ? ' · <span class="warn">out of date — rebuild</span>' : ''}`;
+  document.querySelectorAll('.needsolid').forEach(b => { b.disabled = !solidMesh || solidBusy; });
+}
+function solidDone(mesh) {
+  solidBusy = false; solidMesh = mesh; solidStale = false; solidSerial++;
+  renderer.setSolid(mesh);
+  if (!mesh.tris) flash('Nothing solid — raise resolution or Thicken');
+  R.viewSolid = true; lsSet('render', R); syncers.forEach(f => f());
+  updateSolidStatus(); updateStats(); requestRender();
+}
+async function buildSolidMesh() {
+  if (!result || !result.count || solidBusy) return;
+  solidBusy = true; updateSolidStatus();
+  const msg = { groups: result.groups.map(g => g.slice()), bounds: result.bounds, res: R.solidRes, dilate: R.solidDilate, smooth: R.solidSmooth, keepTiny: R.solidTiny, maxCells: coarse ? 16e6 : 48e6 };
+  const fallback = async () => {
+    try { const { buildSolid } = await import('./engine/solid.js'); solidDone(buildSolid(msg)); }
+    catch (e) { solidBusy = false; updateSolidStatus(); alert('Solid build failed: ' + e.message); }
+  };
+  try {
+    if (!solidWorker) solidWorker = new Worker(new URL('./engine/solid-worker.js', import.meta.url), { type: 'module' });
+    solidWorker.onmessage = e => { if (e.data.ok) solidDone(e.data.mesh); else { solidBusy = false; updateSolidStatus(); alert('Solid build failed: ' + e.data.error); } };
+    solidWorker.onerror = e => { e.preventDefault(); solidWorker = null; fallback(); };
+    solidWorker.postMessage(msg, msg.groups.map(g => g.buffer));
+  } catch (e) { solidWorker = null; fallback(); }
+}
+function buildSolidSec() {
+  const b = body('sec-solid');
+  b.append(el('div', 'note', 'Voxelizes the structure and extracts one closed surface — no overlapping shells, ready for slicing.'));
+  slider(b, R, 'solidRes', 'Resolution', 32, 320, 8, 'save', { int: true, title: 'Voxels along the longest side' });
+  slider(b, R, 'solidDilate', 'Thicken', 0, 4, 1, 'save', { int: true, title: 'Grow by whole voxels — joins dust and keeps thin parts printable' });
+  slider(b, R, 'solidSmooth', 'Smooth', 0, 3, 1, 'save', { int: true });
+  const c = el('div', 'btns'); b.append(c);
+  check(c, R, 'solidTiny', 'Keep parts smaller than a voxel', 'save');
+  const bt = el('div', 'btns'); b.append(bt);
+  button(bt, 'Build solid', buildSolidMesh).classList.add('primary');
+  check(bt, R, 'viewSolid', 'Show solid', 'live', () => updateStats());
+  const st2 = el('div', 'note'); st2.id = 'solidstatus'; b.append(st2);
+  const ex = el('div', 'btns'); b.append(ex);
+  button(ex, 'STL (solid)', () => {
+    if (!solidMesh) return;
+    const bb = result.bounds, e = Math.max(bb.max[0] - bb.min[0], bb.max[1] - bb.min[1], bb.max[2] - bb.min[2]) || 1;
+    download(exportMeshSTL(solidMesh, R.stlSize / e), `Syntaxis-${slug()}-solid-${stamp()}.stl`);
+  }).classList.add('needsolid');
+  button(ex, 'OBJ (solid)', () => { if (solidMesh) download(exportMeshOBJ(solidMesh, `Syntaxis-${slug()}-solid`), `Syntaxis-${slug()}-solid-${stamp()}.obj`); }).classList.add('needsolid');
+  b.append(el('div', 'note', 'STL size uses the “STL size (mm)” setting in Export. Parts thinner than ~2 voxels vanish when smoothing — raise Resolution or Thicken.'));
+  updateSolidStatus();
+}
+
+// ------------------------------------------------------------------ Export
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+const slug = () => (st.name || 'syntaxis').replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/\s+/g, '-') || 'syntaxis';
+const stamp = () => (window.SnickerUI ? SnickerUI.stamp() : String(Date.now()));
+
+function savePNG() {
+  const k = +R.pngScale || 1;
+  const ow = canvas.width, oh = canvas.height;
+  const lim = Math.min(renderer.maxTex, renderer.maxVP[0], renderer.maxVP[1]);
+  let w = Math.round(ow * k), h = Math.round(oh * k);
+  if (w > lim || h > lim) { const s = lim / Math.max(w, h); w = Math.floor(w * s); h = Math.floor(h * s); }
+  if (ptWanted() && ensurePT()) {
+    if (ptJob) return;
+    // progressive hi-res path-traced render; bands keep each GPU burst about the size of a view band
+    const viewBandH = Math.max(1, Math.round(oh * R.ptScale) / R.ptBands);
+    const T = pt.makeTarget(w, h); pt.resetTarget(T, Math.max(R.ptBands, Math.ceil(h / viewBandH)));
+    ptJob = { T, cam: ptCam(w / h), opts: renderOpts(), spp: R.ptExportSpp };
+    buildExport(); updateStats();
+    return;
+  }
+  if (flameActive()) {
+    // high-quality flame render at export size
+    const f = new Flame(); f.reset(w, h);
+    const it = makeChaosIterator(applied, { center: result.bounds.center, radius: result.bounds.radius, salt: 99 });
+    const cam = renderer.camera(w / h), target = w * h * (R.flameExportSpp || 40);
+    const t0 = performance.now();
+    while (f.samples < target && performance.now() - t0 < 60000) f.run(it, cam, flameOpts(), 1e9, Math.min(4e6, target - f.samples));
+    const pix = new Uint8ClampedArray(w * h * 4);
+    f.tone(pix, flameOpts(), hexToRgb(R.bgTop), hexToRgb(R.bgBot));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    c.getContext('2d').putImageData(new ImageData(pix, w, h), 0, 0);
+    c.toBlob(blob => { if (blob) download(blob, 'Syntaxis.png'); }, 'image/png');
+    return;
+  }
+  canvas.width = w; canvas.height = h;
+  const o = renderOpts(); o.hideOverlay = true;
+  if (w * h * (+o.ss || 1) ** 2 > lim * lim) o.ss = 1;
+  renderer.render(o);
+  canvas.toBlob(blob => { if (blob) download(blob, 'Syntaxis.png'); }, 'image/png');
+  canvas.width = ow; canvas.height = oh; dirty = camDirty = true;
+}
+function bigWarn(kind) {
+  const { tris } = countTris(result.groups, applied.detail);
+  if (tris > 3e6) return confirm(`This ${kind} will hold ${(tris / 1e6).toFixed(1)} M triangles and may take a while (and a lot of memory). Continue?`);
+  return true;
+}
+function buildExport() {
+  const b = body('sec-export');
+  b.append(el('div', 'sub2', 'Image'));
+  select(b, R, 'pngScale', 'PNG size', [[1, 'View size'], [2, '2× view'], [3, '3× view'], [4, '4× view']], 'save');
+  if (R.renderer === 'pt' && !(st.mode === 'chaos' && st.chaosRender === 'flame')) {
+    slider(b, R, 'ptExportSpp', 'Render samples', 8, 8192, 8, 'save', { int: true, title: 'Samples per pixel for the exported path-traced image' });
+    b.append(el('div', 'note', 'Path traced PNGs render progressively at the chosen size; the view shows progress. Esc cancels.'));
+  }
+  if (ptJob) { const cb2 = el('div', 'btns'); b.append(cb2); button(cb2, 'Cancel render', cancelPtJob); }
+  if (st.mode === 'chaos' && st.chaosRender === 'flame') slider(b, R, 'flameExportSpp', 'Flame quality', 8, 400, 1, 'save', { int: true, title: 'Samples per pixel for the exported flame image' });
+  const b1 = el('div', 'btns'); b.append(b1); button(b1, 'Save PNG', savePNG);
+  b.append(el('div', 'sub2', '3D model (instances)'));
+  const b2 = el('div', 'btns'); b.append(b2);
+  button(b2, 'OBJ + MTL', () => {
+    if (!result || !result.count || !bigWarn('OBJ')) return;
+    const name = `Syntaxis-${slug()}-${stamp()}`;
+    const { obj, mtl } = exportOBJ(result.groups, applied.detail, name);
+    download(obj, name + '.obj'); setTimeout(() => download(mtl, name + '.mtl'), 300);
+  }, 'Wavefront OBJ with vertex colours + an MTL file with one material per colour');
+  slider(b, R, 'stlSize', 'STL size (mm)', 10, 300, 1, 'save', { int: true, title: 'Longest side of the printed model' });
+  const b3 = el('div', 'btns'); b.append(b3);
+  button(b3, 'STL (instances)', () => {
+    if (!result || !result.count || !bigWarn('STL')) return;
+    const bb = result.bounds, ext = Math.max(bb.max[0] - bb.min[0], bb.max[1] - bb.min[1], bb.max[2] - bb.min[2]) || 1;
+    download(exportSTL(result.groups, applied.detail, R.stlSize / ext), `Syntaxis-${slug()}-${stamp()}.stl`);
+  }, 'Every primitive as its own shell. For one merged printable surface use the Solid tab.');
+  b.append(el('div', 'note', 'Instance STL keeps every primitive as its own overlapping shell. The <b>Solid</b> tab builds one watertight surface instead.'));
+  b.append(el('div', 'sub2', 'EisenScript'));
+  const b4 = el('div', 'btns'); b.append(b4);
+  const es = () => exportEisen(Object.assign({}, applied, { bg: R.bgBot }), 'v' + VERSION);
+  button(b4, 'Download .es', () => {
+    if (applied.mode === 'chaos') { alert('EisenScript export works for Tree and Graph modes — the chaos game has no Structure Synth equivalent.'); return; }
+    download(new Blob([es()], { type: 'text/plain' }), `Syntaxis-${slug()}.es`);
+  });
+  button(b4, 'Copy script', async () => {
+    if (applied.mode === 'chaos') { alert('EisenScript export works for Tree and Graph modes only.'); return; }
+    try { await navigator.clipboard.writeText(es()); flash('EisenScript copied'); } catch (e) { alert(es()); }
+  });
+  const b4b = el('div', 'btns'); b.append(b4b);
+  button(b4b, 'Import script…', () => openImport(), 'Paste EisenScript from Structure Synth / BrowserSynth');
+  button(b4b, 'Load .es', () => $('loades').click());
+  b.append(el('div', 'note', 'Paste into <a href="https://kronpano.github.io/BrowserSynth/" target="_blank" rel="noopener">BrowserSynth</a> or Structure Synth. Graph rules export as EisenScript rules (with maxdepth &gt; fallback). Inversions and a few Syntaxis-only features are listed in the script header.'));
+  b.append(el('div', 'sub2', 'Preset'));
+  const b5 = el('div', 'btns'); b.append(b5);
+  button(b5, 'Save .json', () => download(new Blob([JSON.stringify({ app: 'Syntaxis', version: VERSION, state: st, render: R }, null, 1)], { type: 'application/json' }), `Syntaxis-${slug()}.json`));
+  button(b5, 'Load .json', () => $('loadfile').click());
+  button(b5, 'Copy share link', async () => {
+    const url = location.href.split('#')[0] + '#s=' + btoa(unescape(encodeURIComponent(JSON.stringify(st))));
+    try { await navigator.clipboard.writeText(url); flash('Link copied'); } catch (e) { prompt('Share link', url); }
+  });
+}
+// ------------------------------------------------------------------ EisenScript import
+const colorCtx = document.createElement('canvas').getContext('2d');
+function cssColor(name) {
+  colorCtx.fillStyle = '#010203'; colorCtx.fillStyle = name;
+  const v = colorCtx.fillStyle;
+  if (v === '#010203' && name.toLowerCase() !== '#010203') return null;
+  if (v.startsWith('#')) return v;
+  const m = v.match(/[\d.]+/g); return m ? '#' + m.slice(0, 3).map(x => (+x | 0).toString(16).padStart(2, '0')).join('') : null;
+}
+function doImport(text) {
+  const r = importEisen(text, cssColor);
+  if (r.background) { R.bgTop = r.background; R.bgBot = r.background; lsSet('render', R); }
+  importNotes = r.notes;
+  loadState(r.state);
+  flash('EisenScript imported');
+  return r;
+}
+function openImport() {
+  const dlg = $('importdlg'); dlg.hidden = false; $('importerr').textContent = '';
+  setTimeout(() => $('importtext').focus(), 0);
+}
+$('importcancel').addEventListener('click', () => { $('importdlg').hidden = true; });
+$('importgo').addEventListener('click', () => {
+  try { doImport($('importtext').value); $('importdlg').hidden = true; lsSet('tab', 'sec-structure'); buildTabs(); }
+  catch (e) { $('importerr').textContent = e.message; }
+});
+$('loades').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  f.text().then(t => { try { doImport(t); } catch (err) { alert('Could not import: ' + err.message); } });
+  e.target.value = '';
+});
+
+$('loadfile').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  f.text().then(t => {
+    try {
+      const j = JSON.parse(t);
+      if (j.render) { R = Object.assign({}, RENDER_DEFAULT, j.render); lsSet('render', R); }
+      loadState(j.state || j);
+    } catch (err) { alert('Could not read that preset: ' + err.message); }
+  });
+  e.target.value = '';
+});
+
+let flashT = 0;
+function flash(msg) { const h = $('hint'); h.textContent = msg; clearTimeout(flashT); flashT = setTimeout(setHint, 1800); }
+function setHint() { $('hint').textContent = coarse ? 'drag orbit · pinch zoom · two fingers pan · double-tap fit' : 'drag orbit · right-drag / shift pan · wheel zoom · double-click fit'; }
+
+function buildAll() {
+  syncers.length = 0;
+  renderer.setPlanes(R.planes);
+  buildStructure(); buildRules(); buildMaps(); buildShape(); buildColour(); buildScene(); buildRender(); buildSolidSec(); buildExport();
+  buildTabs();
+}
+
+// ------------------------------------------------------------------ phone tabs
+const mq = matchMedia('(max-width: 760px), (max-height: 500px) and (orientation: landscape)');
+function buildTabs() {
+  const bar = $('tabbar'); bar.innerHTML = '';
+  const secs = [...document.querySelectorAll('#panel .sec')].filter(s => !s.hidden);
+  let cur = lsGet('tab', 'sec-structure');
+  if (!secs.find(s => s.id === cur)) cur = secs[0].id;
+  document.querySelectorAll('#panel .sec').forEach(s => s.classList.toggle('tabon', s.id === cur));
+  secs.forEach(s => {
+    const b = el('button', s.id === cur ? 'on' : '', s.querySelector('h2').textContent);
+    b.addEventListener('click', () => { lsSet('tab', s.id); buildTabs(); $('panel').scrollTop = 0; });
+    bar.append(b);
+  });
+}
+// Desktop: Structure/Rules/Maps live in the left panel. Phone: every section joins the one tab strip.
+const LEFT_IDS = ['sec-structure', 'sec-rules', 'sec-maps'];
+function placeSections() {
+  const panel = $('panel'), lp = $('leftpanel');
+  if (document.body.classList.contains('tabbed')) { const first = panel.firstElementChild; LEFT_IDS.forEach(id => panel.insertBefore($(id), first)); }
+  else LEFT_IDS.forEach(id => lp.append($(id)));
+}
+function applyTabbed() { document.body.classList.toggle('tabbed', mq.matches); placeSections(); buildTabs(); dirty = camDirty = true; }
+for (const [id, cls] of [['toggleL', 'hideL'], ['toggleR', 'hideR']]) {
+  if (lsGet(cls, false)) document.body.classList.add(cls);
+  $(id).addEventListener('click', () => { const on = document.body.classList.toggle(cls); lsSet(cls, on); dirty = camDirty = true; });
+}
+mq.addEventListener('change', applyTabbed);
+
+// ------------------------------------------------------------------ camera input
+const ptrs = new Map();
+let lastTap = 0, lastTapXY = [0, 0], tapHandledAt = 0, gesture = null;
+const moved = () => { dirty = camDirty = true; interacting = performance.now(); };
+function orbit(dx, dy) { const c = renderer.cam; c.yaw -= dx * 0.008; c.pitch = Math.max(-1.55, Math.min(1.55, c.pitch + dy * 0.008)); moved(); }
+function pan(dx, dy) {
+  const c = renderer.cam, h = canvas.clientHeight || 1;
+  const k = 2 * c.dist * Math.tan(c.fov * Math.PI / 360) / h;
+  const cy = Math.cos(c.yaw), sy = Math.sin(c.yaw), cp = Math.cos(c.pitch), sp = Math.sin(c.pitch);
+  const right = [cy, 0, -sy], up = [-sy * sp, cp, -cy * sp];
+  for (let i = 0; i < 3; i++) c.target[i] += (-dx * right[i] + dy * up[i]) * k;
+  moved();
+}
+function zoom(f) { renderer.cam.dist = Math.max(renderer.bounds.radius * 0.02, Math.min(renderer.bounds.radius * 40, renderer.cam.dist * f)); moved(); }
+function fitView() { renderer.fit(); dirty = camDirty = true; }
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', e => {
+  canvas.setPointerCapture(e.pointerId);
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (ptrs.size === 1) gesture = (e.button === 2 || e.shiftKey || e.button === 1) ? 'pan' : 'orbit';
+  if (ptrs.size === 2) gesture = 'two';
+  if (e.pointerType === 'touch' && ptrs.size === 1) {
+    const now = performance.now();
+    if (now - lastTap < 320 && Math.hypot(e.clientX - lastTapXY[0], e.clientY - lastTapXY[1]) < 30) { lastTap = 0; tapHandledAt = now; fitView(); }
+    else { lastTap = now; lastTapXY = [e.clientX, e.clientY]; }
+  }
+});
+canvas.addEventListener('pointermove', e => {
+  const p = ptrs.get(e.pointerId); if (!p) return;
+  if (ptrs.size === 1) {
+    const dx = e.clientX - p.x, dy = e.clientY - p.y;
+    if (gesture === 'pan') pan(dx, dy); else orbit(dx, dy);
+    p.x = e.clientX; p.y = e.clientY;
+  } else if (ptrs.size === 2) {
+    const [a, b] = [...ptrs.values()];
+    const d0 = Math.hypot(a.x - b.x, a.y - b.y), c0 = [(a.x + b.x) / 2, (a.y + b.y) / 2];
+    p.x = e.clientX; p.y = e.clientY;
+    const d1 = Math.hypot(a.x - b.x, a.y - b.y), c1 = [(a.x + b.x) / 2, (a.y + b.y) / 2];
+    if (d1 > 0 && d0 > 0) zoom(d0 / d1);
+    pan(c1[0] - c0[0], c1[1] - c0[1]);
+  }
+});
+const endPtr = e => { ptrs.delete(e.pointerId); if (ptrs.size === 1) gesture = 'orbit'; if (!ptrs.size) gesture = null; };
+canvas.addEventListener('pointerup', endPtr);
+canvas.addEventListener('pointercancel', endPtr);
+canvas.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
+canvas.addEventListener('dblclick', () => { if (performance.now() - tapHandledAt < 600) return; fitView(); });
+
+// ------------------------------------------------------------------ header + keys
+const cb = $('confirm'); cb.checked = confirmMode;
+cb.addEventListener('change', () => { confirmMode = cb.checked; lsSet('confirm', confirmMode); if (!confirmMode && pending) regen(false); });
+$('apply').addEventListener('click', () => regen(false));
+$('apply2').addEventListener('click', () => regen(false));
+$('undo').addEventListener('click', undo);
+$('redo').addEventListener('click', redo);
+document.addEventListener('keydown', e => {
+  const t = e.target, tag = t && t.tagName;
+  const typing = tag === 'TEXTAREA' || (tag === 'INPUT' && /^(text|number|search|url|email)$/.test(t.type)) || tag === 'SELECT';
+  if (e.key === 'Enter' && pending && !(tag === 'BUTTON' || typing) && $('importdlg').hidden) { e.preventDefault(); regen(false); return; }
+  if (e.key === 'Escape' && !$('importdlg').hidden) { $('importdlg').hidden = true; return; }
+  if (e.key === 'Escape' && ptJob) { cancelPtJob(); return; }
+  if ((e.ctrlKey || e.metaKey) && !typing) {
+    if (e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+    else if (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }
+  }
+});
+
+// ------------------------------------------------------------------ boot
+setHint();
+buildAll();
+applyTabbed();
+resize();
+regen(true);
+requestAnimationFrame(tick);
+window.__syntaxis = {
+  get st() { return st; }, get result() { return result; }, get flame() { return flame; }, get solid() { return solidMesh; },
+  renderer, loadState, regen, PRESETS, presetState, buildSolidMesh, doImport, R: () => R, get pt() { return pt; }, get ptJob() { return ptJob; }, savePNG,
+};

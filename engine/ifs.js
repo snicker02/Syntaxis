@@ -1,0 +1,421 @@
+// Syntaxis — IFS structure generator. MIT © 2026 Brad Stefanov (snicker02)
+//
+// Modes:
+//  • tree  — one rule calling itself through its maps (Structure Synth style).
+//  • graph — graph-directed IFS: several rules; every map calls a target rule. Rules can have a
+//            max depth with a fallback rule (EisenScript "rule A maxdepth N > B"), their own primitive,
+//            draw mode and entry colour.
+//  • chaos — random iteration (attractor), optional flame-style variations.
+// A rule either applies ALL its maps (branching IFS) or picks ONE map by weight per visit
+// (a Structure Synth ambiguous rule → random-walk chains: tentacles, vines, corkscrews).
+// Maps are affine ({x y z rx ry rz s}) or sphere inversions. With any inversion present the maps are
+// composed in world order (Möbius / Kleinian style) and an inversion is never applied twice in a row.
+// Max depth counts how many times a rule is active along the path (EisenScript stack semantics).
+//
+// Output: one Float32Array per primitive type, 16 floats per instance:
+//   [col0.xyz, r,  col1.xyz, g,  col2.xyz, b,  translation.xyz, level]
+
+import { affIdentity, affMul, affFromMap, affFromParams, affSize, hexToRgb, rgbToHsv, hsvToRgb, mulberry32 } from './math.js';
+import { PRIMS, PRIM_INDEX } from './meshes.js';
+
+export const VARIATIONS = ['linear', 'sinusoidal', 'spherical', 'swirl', 'bubble', 'horseshoe', 'polar', 'waves'];
+
+class Bucket {
+  constructor() { this.a = new Float32Array(16 * 1024); this.n = 0; }
+  push(M, r, g, b, lvl) {
+    if ((this.n + 1) * 16 > this.a.length) { const na = new Float32Array(this.a.length * 2); na.set(this.a); this.a = na; }
+    const o = this.n * 16, a = this.a;
+    a[o] = M[0]; a[o + 1] = M[1]; a[o + 2] = M[2]; a[o + 3] = r;
+    a[o + 4] = M[3]; a[o + 5] = M[4]; a[o + 6] = M[5]; a[o + 7] = g;
+    a[o + 8] = M[6]; a[o + 9] = M[7]; a[o + 10] = M[8]; a[o + 11] = b;
+    a[o + 12] = M[9]; a[o + 13] = M[10]; a[o + 14] = M[11]; a[o + 15] = lvl;
+    this.n++;
+  }
+  out() { return this.a.subarray(0, this.n * 16); }
+}
+
+const hsvOf = hex => rgbToHsv(...hexToRgb(hex || '#ffffff'));
+
+// The rule set the generator runs. Tree mode is a single self-calling rule.
+export function rulesFor(st) {
+  if (st.mode === 'graph' && st.rules && st.rules.length) return st.rules;
+  return [{
+    name: 'R1', maps: (st.maps || []).map(m => Object.assign({}, m, { target: 0 })),
+    draw: st.draw === 'all' ? 'always' : 'leaf', prim: 'inherit', maxDepth: 0, fallback: -1,
+    colorOn: false, color: '#ffffff', shapeScale: 1, shapeStretch: 1, pick: st.pick || 'all',
+  }];
+}
+export function usesInversion(st) {
+  const maps = st.mode === 'chaos' ? st.maps : rulesFor(st).flatMap(r => r.maps);
+  return maps.some(m => m.on && m.kind === 'invert');
+}
+
+// Start frames: copies i = 1..N get C^i (EisenScript "N * { T } R"); one copy = identity.
+export function startFrames(st) {
+  const copies = Math.max(1, Math.min(1000, (st.copies | 0) || 1));
+  const cm = st.copyMap || {};
+  const sc = cm.s ?? 1;
+  const C = affFromParams(+cm.tx || 0, +cm.ty || 0, +cm.tz || 0, +cm.rx || 0, +cm.ry || 0, +cm.rz || 0, sc, sc, sc);
+  const out = [];
+  const F = affIdentity(new Float64Array(12)), F2 = new Float64Array(12);
+  if (copies === 1) return [F];
+  for (let i = 0; i < copies; i++) { affMul(F, C, F2); F.set(F2); out.push(F.slice()); }
+  return out;
+}
+
+export function generate(st) {
+  const t0 = performance.now();
+  const buckets = PRIMS.map(() => new Bucket());
+  const res = { groups: null, count: 0, levels: 0, truncated: false, ms: 0, bounds: null, note: '' };
+  if (st.mode === 'chaos') {
+    if (!st.maps.some(m => m.on)) res.note = 'No maps enabled'; else chaos(st, buckets, res);
+  } else tree(st, buckets, res);
+  res.groups = buckets.map(b => b.out());
+  res.count = buckets.reduce((s, b) => s + b.n, 0);
+  res.bounds = st.mode === 'chaos' ? robustBounds(res.groups) : computeBounds(res.groups);
+  res.ms = performance.now() - t0;
+  return res;
+}
+
+// Image of the frame's sphere (centre M.t, radius ½·size) under inversion in sphere (c, R).
+// Exact for spheres; other primitives get the conformal orientation at the centre.
+export function invertFrame(M, cx, cy, cz, R, out) {
+  const rho = 0.5 * affSize(M);
+  const vx = M[9] - cx, vy = M[10] - cy, vz = M[11] - cz;
+  const d2 = vx * vx + vy * vy + vz * vz, den = d2 - rho * rho;
+  if (!(den > 1e-12)) return false; // the sphere contains the inversion centre → inside-out image
+  const k = R * R / den, d = Math.sqrt(d2);
+  let nx = 1, ny = 0, nz = 0; if (d > 1e-12) { nx = vx / d; ny = vy / d; nz = vz / d; }
+  for (let j = 0; j < 3; j++) {
+    const a = M[3 * j], b = M[3 * j + 1], c = M[3 * j + 2], dot = 2 * (a * nx + b * ny + c * nz);
+    out[3 * j] = k * (a - dot * nx); out[3 * j + 1] = k * (b - dot * ny); out[3 * j + 2] = k * (c - dot * nz);
+  }
+  out[9] = cx + k * vx; out[10] = cy + k * vy; out[11] = cz + k * vz;
+  return true;
+}
+
+// ---------------------------------------------------------------- tree / graph
+function tree(st, buckets, res) {
+  const rnd = mulberry32(st.seed * 2654435761 + 1);
+  const D = Math.max(0, Math.min(st.depth | 0, 1000));
+  const budget = Math.max(1, st.maxObjects | 0);
+  const minLevel = Math.max(0, st.minLevel | 0);
+  const baseHsv = hsvOf(st.base), endHsv = hsvOf(st.end);
+  const graph = st.mode === 'graph';
+  const world = usesInversion(st);
+  const jitR = +st.jitR || 0, jitS = +st.jitS || 0, minSize = +st.minSize || 0;
+  const ps = +st.primScale || 1, pa = +st.primAspect || 1;
+  const rootPrim = PRIM_INDEX[st.prim] ?? 0;
+  const mode = st.colorMode, blend = +st.blend;
+
+  let gid = 0;
+  const src = rulesFor(st);
+  const rules = src.map(r => {
+    const maps = r.maps.filter(m => m.on);
+    const ss = (+r.shapeScale || 1) * ps;
+    let tw = 0; const cum = maps.map(m => (tw += Math.max(0, +m.w || 0)));
+    return {
+      draw: r.draw || 'leaf',
+      prim: r.prim && r.prim !== 'inherit' ? PRIM_INDEX[r.prim] : -1,
+      maxDepth: Math.max(0, r.maxDepth | 0), fallback: r.fallback ?? -1,
+      enterHsv: r.colorOn ? hsvOf(r.color) : null,
+      PS: affFromParams(0, 0, 0, 0, 0, 0, ss, ss * pa * (+r.shapeStretch || 1), ss),
+      maps, mats: maps.map(m => affFromMap(m)), hsv: maps.map(m => hsvOf(m.color)), rgb: maps.map(m => hexToRgb(m.color || '#ffffff')),
+      mprim: maps.map(m => m.prim && m.prim !== 'inherit' ? PRIM_INDEX[m.prim] : -1),
+      gids: maps.map(() => gid++),
+      tgt: maps.map(m => (graph ? Math.min(src.length - 1, Math.max(0, m.target | 0)) : 0)),
+      one: r.pick === 'one' && maps.length > 0, cum, tw,
+      slot: -1,
+    };
+  });
+  // depth counters only for rules that have a max depth
+  let K = 0; rules.forEach(r => { if (r.maxDepth > 0) r.slot = K++; });
+  const KK = Math.max(1, K);
+  const sizeLimit = 1e4;
+
+  const rgb = [0, 0, 0], ca = [0, 0, 0], cb = [0, 0, 0];
+  const tmp = new Float64Array(12), jm = new Float64Array(12), em = new Float64Array(12);
+  const alloc = n => ({ M: new Float64Array(n * 12), C: new Float32Array(n * 3), P: new Uint8Array(n), R: new Uint16Array(n), CN: new Uint16Array(n * KK), LM: new Int32Array(n), n: 0 });
+
+  const starts = startFrames(st);
+  let cur = alloc(starts.length);
+  starts.forEach((F, i) => {
+    cur.M.set(F, i * 12); cur.C.set(rules[0].enterHsv || baseHsv, i * 3);
+    cur.P[i] = rootPrim; cur.R[i] = 0; cur.LM[i] = -1;
+    if (rules[0].slot >= 0) cur.CN[i * KK + rules[0].slot] = 1;
+  });
+  cur.n = starts.length;
+  let emitted = 0;
+
+  const emit = (i, rule, lvl) => {
+    if (emitted >= budget) return;
+    if (mode === 'depth') {
+      const t = D > 0 ? lvl / D : 0;
+      let dh = endHsv[0] - baseHsv[0];
+      if (st.hueLong) { if (dh >= 0) dh -= 360; } else { if (dh > 180) dh -= 360; if (dh < -180) dh += 360; }
+      hsvToRgb(baseHsv[0] + dh * t, baseHsv[1] + (endHsv[1] - baseHsv[1]) * t, baseHsv[2] + (endHsv[2] - baseHsv[2]) * t, rgb);
+    } else hsvToRgb(cur.C[i * 3], cur.C[i * 3 + 1], cur.C[i * 3 + 2], rgb);
+    const o = i * 12;
+    for (let k = 0; k < 12; k++) tmp[k] = cur.M[o + k];
+    affMul(tmp, rule.PS, em);
+    buckets[rule.prim >= 0 ? rule.prim : cur.P[i]].push(em, rgb[0], rgb[1], rgb[2], lvl);
+    emitted++;
+  };
+
+  // Resolve max depth / fallback for node i. Returns the rule index, or −1 if the node is dropped.
+  const resolve = i => {
+    let r = cur.R[i];
+    for (let g = 0; g < 16; g++) {
+      const R = rules[r];
+      if (R.slot < 0 || cur.CN[i * KK + R.slot] <= R.maxDepth) return r;
+      if (R.fallback < 0 || R.fallback >= rules.length) return -1;
+      r = R.fallback; cur.R[i] = r;
+      const eh = rules[r].enterHsv; if (eh) { cur.C[i * 3] = eh[0]; cur.C[i * 3 + 1] = eh[1]; cur.C[i * 3 + 2] = eh[2]; }
+    }
+    return -1;
+  };
+
+  for (let lvl = 0; lvl <= D; lvl++) {
+    const ri = new Int32Array(cur.n);
+    let projected = 0;
+    for (let i = 0; i < cur.n; i++) { ri[i] = resolve(i); if (ri[i] >= 0) projected += rules[ri[i]].one ? 1 : rules[ri[i]].maps.length; }
+    let stop = lvl === D;
+    if (!stop && emitted + cur.n + projected > budget) { stop = true; res.truncated = true; }
+    if (stop) {
+      for (let i = 0; i < cur.n; i++) {
+        if (ri[i] < 0) continue;
+        const R = rules[ri[i]];
+        if (R.draw === 'leaf' || (R.draw === 'always' && lvl >= minLevel)) emit(i, R, lvl);
+      }
+      res.levels = lvl;
+      return;
+    }
+    const nxt = alloc(Math.max(1, projected));
+    for (let i = 0; i < cur.n; i++) {
+      const r = ri[i]; if (r < 0) continue;
+      const R = rules[r], o = i * 12;
+      for (let k = 0; k < 12; k++) tmp[k] = cur.M[o + k];
+      const h = cur.C[i * 3], s = cur.C[i * 3 + 1], v = cur.C[i * 3 + 2];
+      let kids = 0;
+      let pickJ = -1;
+      if (R.one) {
+        if (R.tw <= 0) pickJ = Math.floor(rnd() * R.maps.length);
+        else { const x = rnd() * R.tw; pickJ = 0; while (pickJ < R.cum.length - 1 && R.cum[pickJ] < x) pickJ++; }
+      }
+      const jn = R.one ? 1 : R.maps.length;
+      for (let q = 0; q < jn; q++) {
+        const j = R.one ? pickJ : q;
+        const m = R.maps[j];
+        if (m.p < 1 && rnd() >= m.p) continue;
+        const isInv = m.kind === 'invert';
+        if (isInv && cur.LM[i] === R.gids[j]) continue; // inversion is an involution
+        const no = nxt.n * 12, out = nxt.M.subarray(no, no + 12);
+        if (isInv) {
+          if (!invertFrame(tmp, m.tx, m.ty, m.tz, Math.max(1e-6, +m.ir || 1), out)) continue;
+        } else {
+          let MM = R.mats[j];
+          if (jitR > 0 || jitS > 0) {
+            const js = 1 + (rnd() * 2 - 1) * jitS;
+            affFromParams(m.tx, m.ty, m.tz, m.rx + (rnd() * 2 - 1) * jitR, m.ry + (rnd() * 2 - 1) * jitR, m.rz + (rnd() * 2 - 1) * jitR,
+              m.sx * js, m.sy * js, m.sz * js, jm);
+            MM = jm;
+          }
+          if (world) affMul(MM, tmp, out); else affMul(tmp, MM, out);
+        }
+        const sz = affSize(out);
+        if (!(sz < sizeLimit) || !isFinite(out[9] + out[10] + out[11])) continue;
+        if (minSize > 0 && sz * ps < minSize) continue;
+        const c = nxt.n * 3, t = R.tgt[j];
+        const eh = graph && t !== r ? rules[t].enterHsv : null;
+        if (eh) { nxt.C[c] = eh[0]; nxt.C[c + 1] = eh[1]; nxt.C[c + 2] = eh[2]; }
+        else if (mode === 'map') {
+          hsvToRgb(h, s, v, ca); const mh = R.hsv[j]; hsvToRgb(mh[0], mh[1], mh[2], cb);
+          const hh = rgbToHsv(ca[0] + (cb[0] - ca[0]) * blend, ca[1] + (cb[1] - ca[1]) * blend, ca[2] + (cb[2] - ca[2]) * blend);
+          nxt.C[c] = hh[0]; nxt.C[c + 1] = hh[1]; nxt.C[c + 2] = hh[2];
+        } else if (m.setc) { // EisenScript "color X": set the colour, then this map's hue/sat/b
+          const mh = R.hsv[j];
+          nxt.C[c] = mh[0] + m.hue;
+          nxt.C[c + 1] = Math.min(1, Math.max(0, mh[1] * m.sat));
+          nxt.C[c + 2] = Math.min(1, Math.max(0, mh[2] * m.bri));
+        } else {
+          nxt.C[c] = h + m.hue;
+          nxt.C[c + 1] = Math.min(1, Math.max(0, s * m.sat));
+          nxt.C[c + 2] = Math.min(1, Math.max(0, v * m.bri));
+        }
+        // EisenScript "blend X k": each step move k of the way toward X in HSV, hue as a plain value
+        // (red → blue passes through yellow and green, as in Structure Synth)
+        const cbv = mode === 'hsv' && !eh ? (+m.cb || 0) : 0;
+        if (cbv > 0) {
+          const mh = R.hsv[j];
+          const hh = ((nxt.C[c] % 360) + 360) % 360;
+          nxt.C[c] = hh + (mh[0] - hh) * cbv;
+          nxt.C[c + 1] += (mh[1] - nxt.C[c + 1]) * cbv;
+          nxt.C[c + 2] += (mh[2] - nxt.C[c + 2]) * cbv;
+        }
+        nxt.P[nxt.n] = R.mprim[j] >= 0 ? R.mprim[j] : cur.P[i];
+        nxt.R[nxt.n] = t;
+        const cn = nxt.n * KK;
+        for (let k = 0; k < K; k++) nxt.CN[cn + k] = cur.CN[i * KK + k];
+        if (rules[t].slot >= 0) nxt.CN[cn + rules[t].slot] = Math.min(65535, nxt.CN[cn + rules[t].slot] + 1);
+        nxt.LM[nxt.n] = R.gids[j];
+        nxt.n++; kids++;
+      }
+      if (R.draw === 'always' ? lvl >= minLevel : R.draw === 'leaf' ? kids === 0 : false) emit(i, R, lvl);
+    }
+    if (nxt.n === 0) { res.levels = lvl; return; }
+    cur = nxt;
+  }
+}
+
+// ---------------------------------------------------------------- chaos
+function variation(name, x, y, z, out) {
+  const r2 = x * x + y * y + z * z + 1e-12;
+  switch (name) {
+    case 'sinusoidal': out[0] = Math.sin(x); out[1] = Math.sin(y); out[2] = Math.sin(z); break;
+    case 'spherical': out[0] = x / r2; out[1] = y / r2; out[2] = z / r2; break;
+    case 'swirl': { const s = Math.sin(r2), c = Math.cos(r2); out[0] = x * s - y * c; out[1] = x * c + y * s; out[2] = z; break; }
+    case 'bubble': { const k = 4 / (r2 + 4); out[0] = x * k; out[1] = y * k; out[2] = z * k; break; }
+    case 'horseshoe': { const r = Math.sqrt(x * x + y * y) + 1e-12; out[0] = (x - y) * (x + y) / r; out[1] = 2 * x * y / r; out[2] = z; break; }
+    case 'polar': { const r = Math.sqrt(x * x + z * z); out[0] = Math.atan2(z, x) / Math.PI; out[1] = y; out[2] = r - 1; break; }
+    case 'waves': out[0] = x + 0.3 * Math.sin(y * 3); out[1] = y + 0.3 * Math.sin(z * 3); out[2] = z + 0.3 * Math.sin(x * 3); break;
+    default: out[0] = x; out[1] = y; out[2] = z;
+  }
+  return out;
+}
+
+// Streaming chaos game. fill(n, out) writes up to n points as [x,y,z,r,g,b] and returns the count.
+// opts.center/radius enable the "gradient by radius" colouring on the fly.
+export function makeChaosIterator(st, opts = {}) {
+  const rnd = mulberry32((st.seed * 2654435761 + 7 + (opts.salt || 0)) >>> 0);
+  const maps = st.maps.filter(m => m.on);
+  const mats = maps.map(m => affFromMap(m));
+  const cols = maps.map(m => {
+    if (st.colorMode === 'hsv') {
+      const b = hsvOf(st.base);
+      return hsvToRgb(b[0] + m.hue * 4, Math.min(1, b[1] * m.sat), Math.min(1, b[2] * m.bri));
+    }
+    return hexToRgb(m.color || '#ffffff');
+  });
+  let tw = 0; const cum = maps.map(m => (tw += Math.max(0, m.w)));
+  const base = hexToRgb(st.base), end = hexToRgb(st.end);
+  const blend = Math.max(0.02, +st.blend);
+  const depthMode = st.colorMode === 'depth' && opts.radius;
+  const p = [rnd() - .5, rnd() - .5, rnd() - .5], q = [0, 0, 0], v = [0, 0, 0], c = base.slice();
+  let last = -1;
+  const pick = () => { const x = rnd() * tw; let j = 0; while (j < cum.length - 1 && cum[j] < x) j++; return j; };
+  const step = () => {
+    let j = pick();
+    if (maps[j].kind === 'invert' && j === last) for (let g = 0; g < 8 && j === last; g++) j = pick();
+    if (maps[j].kind === 'invert' && j === last) return false;
+    const m = maps[j];
+    if (m.kind === 'invert') {
+      const dx = p[0] - m.tx, dy = p[1] - m.ty, dz = p[2] - m.tz, d2 = dx * dx + dy * dy + dz * dz + 1e-18, k = (m.ir * m.ir) / d2;
+      p[0] = m.tx + dx * k; p[1] = m.ty + dy * k; p[2] = m.tz + dz * k;
+    } else {
+      const A = mats[j];
+      q[0] = A[0] * p[0] + A[3] * p[1] + A[6] * p[2] + A[9];
+      q[1] = A[1] * p[0] + A[4] * p[1] + A[7] * p[2] + A[10];
+      q[2] = A[2] * p[0] + A[5] * p[1] + A[8] * p[2] + A[11];
+      const va = m.vamt || 0;
+      if (va > 0 && m.vari && m.vari !== 'linear') {
+        variation(m.vari, q[0], q[1], q[2], v);
+        p[0] = q[0] + (v[0] - q[0]) * va; p[1] = q[1] + (v[1] - q[1]) * va; p[2] = q[2] + (v[2] - q[2]) * va;
+      } else { p[0] = q[0]; p[1] = q[1]; p[2] = q[2]; }
+    }
+    last = j;
+    if (!(Math.abs(p[0]) + Math.abs(p[1]) + Math.abs(p[2]) < 1e5)) { p[0] = rnd() - .5; p[1] = rnd() - .5; p[2] = rnd() - .5; last = -1; return false; }
+    const mc = cols[j];
+    c[0] += (mc[0] - c[0]) * blend; c[1] += (mc[1] - c[1]) * blend; c[2] += (mc[2] - c[2]) * blend;
+    return true;
+  };
+  if (!maps.length || tw <= 0) return { fill: () => 0, empty: true };
+  for (let i = 0; i < 40; i++) step();
+  return {
+    fill(n, out) {
+      let k = 0, guard = 0;
+      while (k < n && guard < n * 4) {
+        guard++;
+        if (!step()) continue;
+        const o = k * 6;
+        out[o] = p[0]; out[o + 1] = p[1]; out[o + 2] = p[2];
+        if (depthMode) {
+          const t = Math.min(1, Math.hypot(p[0] - opts.center[0], p[1] - opts.center[1], p[2] - opts.center[2]) / opts.radius);
+          out[o + 3] = base[0] + (end[0] - base[0]) * t; out[o + 4] = base[1] + (end[1] - base[1]) * t; out[o + 5] = base[2] + (end[2] - base[2]) * t;
+        } else { out[o + 3] = c[0]; out[o + 4] = c[1]; out[o + 5] = c[2]; }
+        k++;
+      }
+      return k;
+    },
+  };
+}
+
+function chaos(st, buckets, res) {
+  const N = Math.max(1, Math.min(st.chaosN | 0, 2000000));
+  const size = +st.chaosSize || 0.02;
+  const it = makeChaosIterator(st);
+  if (it.empty) { res.note = 'No map has weight'; return; }
+  const prim = PRIM_INDEX[st.prim] ?? 0;
+  const M = new Float64Array(12); M[0] = size; M[4] = size; M[8] = size;
+  const chunk = new Float32Array(6 * 20000);
+  const pts = st.colorMode === 'depth' ? new Float32Array(N * 3) : null;
+  let made = 0;
+  while (made < N) {
+    const k = it.fill(Math.min(20000, N - made), chunk);
+    if (!k) break;
+    for (let i = 0; i < k; i++) {
+      const o = i * 6;
+      M[9] = chunk[o]; M[10] = chunk[o + 1]; M[11] = chunk[o + 2];
+      if (pts) { pts[made * 3] = chunk[o]; pts[made * 3 + 1] = chunk[o + 1]; pts[made * 3 + 2] = chunk[o + 2]; }
+      buckets[prim].push(M, chunk[o + 3], chunk[o + 4], chunk[o + 5], 0);
+      made++;
+    }
+  }
+  if (pts && made) { // recolour by distance from the cloud's robust centre
+    const b = robustBounds([buckets[prim].out()]);
+    const base = hexToRgb(st.base), end = hexToRgb(st.end), a = buckets[prim].a;
+    for (let i = 0; i < made; i++) {
+      const t = Math.min(1, Math.hypot(pts[i * 3] - b.center[0], pts[i * 3 + 1] - b.center[1], pts[i * 3 + 2] - b.center[2]) / b.radius), o = i * 16;
+      a[o + 3] = base[0] + (end[0] - base[0]) * t; a[o + 7] = base[1] + (end[1] - base[1]) * t; a[o + 11] = base[2] + (end[2] - base[2]) * t;
+    }
+  }
+}
+
+// ---------------------------------------------------------------- bounds
+// Chaos clouds can fling a few points far away; frame the 99% core instead.
+export function robustBounds(groups) {
+  const xs = [], ys = [], zs = [];
+  let total = 0; for (const g of groups) total += g.length / 16;
+  const step = Math.max(1, Math.floor(total / 40000));
+  let k = 0, pad = 0;
+  for (const g of groups) for (let o = 0; o < g.length; o += 16, k++) {
+    if (k % step) continue;
+    xs.push(g[o + 12]); ys.push(g[o + 13]); zs.push(g[o + 14]);
+    pad = Math.max(pad, Math.abs(g[o]) + Math.abs(g[o + 5]) + Math.abs(g[o + 10]));
+  }
+  if (!xs.length) return computeBounds(groups);
+  const q = (a, f) => { a.sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.max(0, Math.floor(f * (a.length - 1))))]; };
+  const lo = [q(xs, .005), q(ys, .005), q(zs, .005)], hi = [q(xs, .995), q(ys, .995), q(zs, .995)];
+  for (let i = 0; i < 3; i++) { lo[i] -= pad / 2; hi[i] += pad / 2; }
+  const center = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
+  const radius = Math.max(1e-3, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2);
+  return { min: lo, max: hi, center, radius };
+}
+
+export function computeBounds(groups) {
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (const g of groups) {
+    for (let o = 0; o < g.length; o += 16) {
+      const ex = .5 * (Math.abs(g[o]) + Math.abs(g[o + 4]) + Math.abs(g[o + 8]));
+      const ey = .5 * (Math.abs(g[o + 1]) + Math.abs(g[o + 5]) + Math.abs(g[o + 9]));
+      const ez = .5 * (Math.abs(g[o + 2]) + Math.abs(g[o + 6]) + Math.abs(g[o + 10]));
+      const x = g[o + 12], y = g[o + 13], z = g[o + 14];
+      if (x - ex < x0) x0 = x - ex; if (x + ex > x1) x1 = x + ex;
+      if (y - ey < y0) y0 = y - ey; if (y + ey > y1) y1 = y + ey;
+      if (z - ez < z0) z0 = z - ez; if (z + ez > z1) z1 = z + ez;
+    }
+  }
+  if (!isFinite(x0)) return { min: [-1, -1, -1], max: [1, 1, 1], center: [0, 0, 0], radius: 1.7 };
+  const center = [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2];
+  const radius = Math.max(1e-3, Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2);
+  return { min: [x0, y0, z0], max: [x1, y1, z1], center, radius };
+}

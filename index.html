@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Syntaxis — IFS Structure Synth</title>
+<link rel="stylesheet" href="css/style.css?v=1.3.0">
+<meta name="application-name" content="Syntaxis">
+<script src="snicker-ui.js?v=1.0.1"></script>
+<!-- GoatCounter analytics (privacy-friendly, no cookies) -->
+<script data-goatcounter="https://snicker02.goatcounter.com/count"
+        async src="//gc.zgo.at/count.js"></script>
+</head>
+<body>
+<header id="top">
+  <b class="brand">Syntaxis</b><span class="ver">v1.3.0</span>
+  <span class="sub">IFS structure synth</span>
+  <span id="stats" class="stats">—</span>
+  <span class="grow"></span>
+  <label class="chk" title="Expensive changes wait for Apply (or Enter)"><input type="checkbox" id="confirm"> Confirm changes before applying</label>
+  <button id="apply" class="apply" hidden>Apply</button>
+  <button id="toggleL" class="ptoggle" title="Show/hide the left panel">◧</button>
+  <button id="toggleR" class="ptoggle" title="Show/hide the right panel">◨</button>
+  <button id="undo" title="Undo (Ctrl+Z)">↶</button>
+  <button id="redo" title="Redo (Ctrl+Y)">↷</button>
+  <span data-snicker-theme></span>
+</header>
+<div id="main">
+  <div id="leftside">
+    <div id="leftpanel">
+      <section class="sec" id="sec-structure"><h2>Structure</h2><div class="body"></div></section>
+      <section class="sec" id="sec-rules"><h2>Rules</h2><div class="body"></div></section>
+      <section class="sec" id="sec-maps"><h2>Maps</h2><div class="body"></div></section>
+    </div>
+  </div>
+  <div id="viewwrap">
+    <canvas id="view"></canvas>
+    <div id="hint" class="hint"></div>
+    <div id="err" class="err" hidden></div>
+    <button id="apply2" class="apply float" hidden>Apply</button>
+  </div>
+  <div id="side">
+    <div id="tabbar" class="tabstrip"></div>
+    <div id="panel">
+      <section class="sec" id="sec-shape"><h2>Shape</h2><div class="body"></div></section>
+      <section class="sec" id="sec-colour"><h2>Colour</h2><div class="body"></div></section>
+      <section class="sec" id="sec-scene"><h2>Scene</h2><div class="body"></div></section>
+      <section class="sec" id="sec-render"><h2>Render</h2><div class="body"></div></section>
+      <section class="sec" id="sec-solid"><h2>Solid</h2><div class="body"></div></section>
+      <section class="sec" id="sec-export"><h2>Export</h2><div class="body"></div></section>
+      <footer class="foot">Syntaxis v1.3.0 · MIT © 2026 Brad Stefanov (snicker02) · inspired by <a href="https://structuresynth.sourceforge.net/" target="_blank" rel="noopener">Structure Synth</a> &amp; <a href="https://github.com/kronpano/BrowserSynth" target="_blank" rel="noopener">BrowserSynth</a></footer>
+    </div>
+  </div>
+</div>
+<input type="file" id="loadfile" accept=".json,application/json" hidden>
+<input type="file" id="loades" accept=".es,.txt,text/plain" hidden>
+<div id="importdlg" class="modal" hidden>
+  <div class="modalbox">
+    <h3>Import EisenScript</h3>
+    <div class="note">Paste a Structure Synth / BrowserSynth script. Rules become graph rules; rules with several definitions become random choices by weight; “N * { … } R1” becomes start copies.</div>
+    <textarea id="importtext" spellcheck="false" placeholder="rule R1 {&#10;  { x 0.3 y 0.1 ry 12 rz 6 s 0.99 h 1 } R1&#10;  sphere&#10;}&#10;rule R1 {&#10;  { x 0.3 y 0.1 ry -12 rz -6 s 0.99 } R1 sphere&#10;}&#10;20 * { } R1"></textarea>
+    <div id="importerr" class="err2"></div>
+    <div class="btns"><button id="importgo" class="apply">Import</button><button id="importcancel">Cancel</button></div>
+  </div>
+</div>
+<script type="module" src="main.js?v=1.3.0"></script>
+</body>
+</html>

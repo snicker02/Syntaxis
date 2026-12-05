@@ -1,0 +1,166 @@
+# Syntaxis — IFS Structure Synth
+
+**Live:** https://snicker02.github.io/Syntaxis/
+
+A browser app in the spirit of [Structure Synth](https://structuresynth.sourceforge.net/) and
+[BrowserSynth](https://github.com/kronpano/BrowserSynth). Instead of writing EisenScript, you build the structure from
+an **Iterated Function System**: a set of affine maps that are applied over and over.
+
+A Structure Synth rule such as `rule R1 { { x 1 rz 10 s .5 } R1 }` is one affine map applied to itself.
+Syntaxis makes those maps the thing you edit directly.
+
+## Modes
+- **Graph IFS (multiple rules)**: a graph-directed IFS, the IFS form of a full EisenScript program.
+  Each rule has its own maps, and each map **calls a target rule**. Rules have a draw mode (leaves / always / never),
+  a primitive, a shape scale and Y stretch, an optional colour on entry, and a **max depth with a fallback rule**,
+  like EisenScript's `rule A maxdepth N > B`. Examples: trunk → branch → leaf trees, fern fronds, and a Menger ↔ Tetrix
+  alternating fractal.
+- **Tree recursion (Structure Synth style)**: every enabled map is applied to every node, level by level.
+  Choose *Leaves only* for classic fractals (Menger, Sierpinski) or *Every level* for growth forms
+  (spirals, trees, towers). A **Max objects** budget stops at the deepest level that fits. **Min size** prunes small branches.
+  Per-map **branch probability** and global **jitter** add Structure Synth–style randomness (seeded).
+- **Chaos game (attractor)**: random iteration by map weight, with optional flame-style variations
+  (sinusoidal, spherical, swirl, bubble, horseshoe, polar, waves). A small primitive is dropped at every hop.
+
+## Tentacles, vines and spirals (random-walk rules)
+A rule can apply **all** its maps (branching IFS) or pick **one map by weight** on each visit. Picking one is
+Structure Synth's *ambiguous rule*, where a rule has several definitions and one is chosen at random each time. Each
+chain then takes a random walk: two curl maps give tentacles, two maps with the same twist give corkscrews.
+**Start copies** (EisenScript `N * { T } R1`) start N chains, copy *i* getting the copy transform applied *i* times.
+Per-map **blend** (EisenScript `blend`, an HSV step toward the map colour each time) and **set colour**
+(`color`) round out the colour model. Presets: Tentacles, Corkscrews, Kelp Forest.
+
+## EisenScript import
+**Export → Import script…** (or **Load .es**) reads Structure Synth / BrowserSynth scripts:
+- rules with `w`, `maxdepth`/`md` and `> fallback`
+- ambiguous rules
+- `N * { … }` loops, including nested ones
+- transforms: `x y z rx ry rz s fx fy fz m`
+- colour: `hue/h sat b color blend`
+- primitives
+- `set maxdepth/maxobjects/minsize/seed/background`
+
+Each transform block is composed in order and decomposed exactly into `{ x y z rx ry rz s }`.
+Anything that can't be mapped is listed in a note on the Structure tab.
+
+## Sphere inversions (Möbius / Kleinian)
+Besides affine maps, any map can be a **sphere inversion** x → c + r²(x − c)/|x − c|². Spheres stay spheres
+(exactly), so tangent mirror configurations give pearl clusters and Kleinian limit sets. With inversions present,
+maps compose in world order and an inversion is never applied twice in a row (it would undo itself). This works
+in Tree, Graph and Chaos modes.
+
+## Maps
+Each map has translate, rotate (X·Y·Z) and scale (uniform or per axis; negative mirrors), in the EisenScript order
+`{ x y z rx ry rz s }`. Maps also carry colour settings (hue/sat/brightness shifts, or a map colour to blend toward),
+a primitive override and a branch probability (tree mode), or a weight and a variation (chaos mode).
+**Show maps in view** draws each map's unit-cube frame over the model, so you can see edits before you apply them.
+
+## Primitives
+Box, sphere, cylinder, cone, torus, tetrahedron, octahedron, icosahedron, frame (cube edges).
+Use **Shape scale** and **Shape stretch Y** to turn cylinders into branches or boxes into plates.
+
+## Layout
+On desktop, Structure, Rules and Maps sit in the left panel, and Shape, Colour, Scene, Render, Solid and Export in the right.
+◧ / ◨ in the header hide either panel. On phones every section joins one tab strip under the docked view.
+
+## Scene planes
+Floor, back wall and side wall each have:
+- on/off, gap and size (relative to the structure)
+- pattern (solid, checker, grid lines), with two colours and tiles across
+- finish (matte, glossy, metal, mirror), reflectivity and roughness
+
+Walls hide automatically when you orbit behind them. In the fast view, mirrors are true planar reflections, clipped to the
+mirror's rectangle. The path tracer adds rough reflections and shadows.
+
+## Path tracing
+Renderer → **Path traced** gives a progressive WebGL1 path tracer:
+- **Scene:** a BVH (binned SAH, built in a Web Worker) over every instance, with exact analytic intersections for all 10
+  primitives, or over the solid mesh's triangles when the solid is shown. The BVH is laid out stackless (miss links),
+  as GLSL ES 1.0 requires.
+- **Lighting:** sky light from the sky/ground colours, plus a soft sun with next-event estimation (sun softness sets the
+  shadow edge). The sun disc shows in mirrors.
+- **Structure finish:** matte, glossy, metal, mirror or glass (with roughness and IOR). Planes have their own finishes.
+- **Settings:** samples, bounces, exposure, depth of field (aperture + focus), firefly clamp, and resolution scale.
+- **GPU load:** the image is traced in bands, one per frame, so no single frame is heavy enough to trigger a driver timeout.
+- Orbiting shows the fast preview, and tracing restarts when you stop.
+- **Save PNG** renders a fresh hi-res image at the PNG size and *Render samples* (Esc cancels).
+
+New **Plate** primitive (a flat square) in Shape.
+
+## Rendering
+WebGL1 instanced rendering (hundreds of thousands of objects), hemisphere + key/fill lighting,
+screen-space ambient occlusion, fog, gradient background and supersampling.
+
+**Flame density (chaos mode):** renders the attractor like a 3D flame fractal. Points are projected through the camera
+into a float histogram and log-density tone mapped (brightness, gamma, vibrancy, depth fade). The image refines
+progressively while the view is still. PNG export re-renders at the export size and quality.
+
+## Solid (watertight mesh)
+Voxelizes the structure with exact inside tests for every primitive, optionally thickens (dilation) and smooths it,
+then extracts **one closed surface** with surface nets, in a Web Worker. You can view it, then export it as STL (Z-up, sized in mm)
+or OBJ with vertex colours. This solves the overlapping-shells problem for printing.
+
+## Export
+- **PNG** at 1–4× view size
+- **OBJ + MTL**: vertex colours plus one material per colour (Blender, MeshLab, external renderers)
+- **Solid STL / OBJ**: one watertight surface (see Solid)
+- **Instance STL**: binary, Z-up, scaled to a chosen size in mm, ready for slicing (parts overlap; slicers union them)
+- **EisenScript** (`.es`) for BrowserSynth / Structure Synth (tree and graph modes). Graphs are unrolled by level so
+  leaves, max depths and fallbacks match exactly. Object counts are checked against BrowserSynth's own compiler.
+  Syntaxis-only features (inversions, jitter) are listed in the script header.
+- **Preset JSON** save/load, and a **share link** that holds the whole structure in the URL
+
+## Controls
+Desktop: drag to orbit · right-drag or Shift-drag to pan · wheel to zoom · double-click to fit · Enter applies ·
+Ctrl+Z / Ctrl+Y for undo/redo.
+Touch: one finger orbits · pinch zooms · two fingers pan · double-tap fits.
+
+With **Confirm changes before applying** on (the default), structural edits wait for **Apply** (or Enter).
+Lighting and camera changes always apply live.
+
+## Files
+```
+index.html        page
+main.js           UI, input, undo, export wiring
+css/style.css
+engine/math.js     affine maths, colour, PRNG
+engine/ifs.js      tree / graph / chaos generators, sphere inversion
+engine/flame.js    progressive flame density renderer
+engine/solid.js    voxelizer + surface nets
+engine/solid-worker.js
+engine/meshes.js   primitive meshes
+engine/renderer.js WebGL1 instanced renderer + SSAO
+engine/export.js   OBJ/MTL, STL, EisenScript
+engine/presets.js  presets and randomiser
+engine/eisen-import.js  EisenScript → graph IFS importer
+engine/planes.js   scene planes
+engine/bvh.js      BVH builder (stackless layout)
+engine/pt-worker.js
+engine/pathtracer.js  WebGL1 progressive path tracer
+snicker-ui.js      shared themes + export naming
+```
+No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
+
+## Changelog
+- **1.3.0**:
+  - Two-panel desktop layout.
+  - Scene planes (floor/back/side) with patterns and finishes; planar mirror reflections in the fast view.
+  - Progressive path tracer (BVH worker, analytic primitives, solid-mesh triangles, sun + sky, matte/glossy/metal/mirror/glass, depth of field, hi-res renders).
+  - Plate primitive.
+- **1.2.0**:
+  - Random-walk rules (one map per visit by weight), start copies with a copy transform.
+  - Structure Synth–style blend / set-colour.
+  - EisenScript importer.
+  - Max depth now counts like EisenScript (times a rule is active along the path).
+  - Graph export is compact when exact and unrolled otherwise.
+  - New presets: Tentacles, Corkscrews, Kelp Forest.
+- **1.1.0**:
+  - Graph IFS mode (multiple rules, targets, max depth → fallback, per-rule primitive/shape/colour) with exact EisenScript export.
+  - Sphere-inversion maps (Möbius / Kleinian) in every mode.
+  - Solid tab: voxel → watertight mesh with STL/OBJ export.
+  - Flame density renderer for chaos mode.
+  - New presets: Tree with Leaves, Fern Fronds, Menger ↔ Tetrix, Kissing Pearls, Tetra Pearls, Kleinian Dust.
+- **1.0.0**: first release. Tree and chaos modes, 11 presets, SSAO renderer, PNG/OBJ/MTL/STL/EisenScript/JSON export.
+
+## License
+MIT © 2026 Brad Stefanov (snicker02)

@@ -1,0 +1,511 @@
+// Syntaxis — progressive WebGL1 path tracer. MIT © 2026 Brad Stefanov (snicker02)
+//
+// • Scene: BVH (stackless, miss links) over instanced primitives (analytic intersections in local
+//   space) or over the solid mesh's triangles, plus up to three scene planes.
+// • Lighting: sky (hemisphere colours) + soft sun with next-event estimation; sun disc seen in mirrors.
+// • Materials: matte, glossy, metal, mirror, glass for the structure; matte/glossy/metal/mirror planes.
+// • Thin-lens depth of field. Running-average accumulation in a float target, rendered in horizontal
+//   bands so one frame never asks the GPU for too much at once (avoids driver timeouts).
+
+import { compile, program, dirFrom } from './renderer.js';
+import { buildMesh, PLATE_T } from './meshes.js';
+import { hexToRgb } from './math.js';
+import { activePlanes, FINISH_ID, PATTERN_ID } from './planes.js';
+
+const TEXW = 2048;
+
+const PT_FS = `
+precision highp float;
+varying vec2 vUv;
+uniform sampler2D uNodes, uItems, uPrev;
+uniform vec2 uNodeDim, uItemDim, uRes;
+uniform float uHasScene, uMaxIt, uEps;
+uniform vec3 uEye, uFwd, uRight, uUp;
+uniform float uTanH, uAspect, uAperture, uFocus;
+uniform float uFrame, uN, uBandLo, uBandHi, uBounces, uClamp;
+uniform vec3 uSun, uSunCol, uSkyTop, uSkyBot, uBgTop, uBgBot;
+uniform float uSunCos, uSunRad, uBgSky;
+uniform float uMatFinish, uMatRough, uMatIor;
+uniform vec4 uPoly[32];
+uniform vec3 uPC[3], uPN[3], uPU[3], uPV[3], uPCol1[3], uPCol2[3];
+uniform vec4 uPH[3]; // hu, hv, on, cell
+uniform vec4 uPM[3]; // pattern, finish, rough, mirror strength
+
+vec3 hs;
+float rnd(){ hs.z += 1.0; vec3 p3 = fract(hs * vec3(.1031,.1030,.0973)); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+
+vec4 tx(sampler2D t, vec2 dim, float i){ float y = floor((i + 0.5) / dim.x); float x = i - y * dim.x; return texture2D(t, (vec2(x, y) + 0.5) / dim); }
+vec3 safeInv(vec3 d){ return 1.0 / mix(d, vec3(1e-20), step(abs(d), vec3(1e-20))); }
+
+float hitBoxL(vec3 ro, vec3 rd, vec3 c, vec3 h, out vec3 n){
+  vec3 inv = safeInv(rd);
+  vec3 t0 = (c - h - ro) * inv, t1 = (c + h - ro) * inv;
+  vec3 a = min(t0, t1), b = max(t0, t1);
+  float tn = max(max(a.x, a.y), a.z), tf = min(min(b.x, b.y), b.z);
+  if (tn > tf || tf < uEps) return -1.0;
+  float t = tn > uEps ? tn : tf;
+  vec3 p = (ro + rd * t - c) / h, q = abs(p);
+  n = q.x > q.y && q.x > q.z ? vec3(sign(p.x), 0.0, 0.0) : (q.y > q.z ? vec3(0.0, sign(p.y), 0.0) : vec3(0.0, 0.0, sign(p.z)));
+  return t;
+}
+float quadRoot(float a, float b, float c, float lo, float hi, out float t2){ // a t² + 2b t + c
+  t2 = -1.0;
+  float d = b * b - a * c;
+  if (d < 0.0 || abs(a) < 1e-20) return -1.0;
+  d = sqrt(d);
+  float r0 = (-b - d) / a, r1 = (-b + d) / a;
+  if (r0 > r1) { float s = r0; r0 = r1; r1 = s; }
+  t2 = r1;
+  return r0;
+}
+// intersection with a unit primitive in local space; returns t (same parameter as the world ray) and local normal
+float hitPrim(float id, vec3 ro, vec3 rd, out vec3 n){
+  n = vec3(0.0, 1.0, 0.0);
+  if (id < 0.5) return hitBoxL(ro, rd, vec3(0.0), vec3(0.5), n);
+  if (id < 1.5) { // sphere
+    float t2; float t = quadRoot(dot(rd, rd), dot(ro, rd), dot(ro, ro) - 0.25, 0.0, 0.0, t2);
+    if (t < uEps) t = t2;
+    if (t < uEps) return -1.0;
+    n = (ro + rd * t) * 2.0; return t;
+  }
+  if (id < 2.5 || (id > 2.5 && id < 3.5)) { // cylinder (2) / cone (3)
+    bool cone = id > 2.5;
+    float best = -1.0; vec3 bn = n;
+    float a, b, c;
+    if (!cone) { a = rd.x*rd.x + rd.z*rd.z; b = ro.x*rd.x + ro.z*rd.z; c = ro.x*ro.x + ro.z*ro.z - 0.25; }
+    else { float k2 = 0.25; float hy = 0.5 - ro.y; a = rd.x*rd.x + rd.z*rd.z - k2*rd.y*rd.y; b = ro.x*rd.x + ro.z*rd.z + k2*hy*rd.y; c = ro.x*ro.x + ro.z*ro.z - k2*hy*hy; }
+    float t2; float t1 = quadRoot(a, b, c, 0.0, 0.0, t2);
+    for (int k = 0; k < 2; k++) {
+      float t = k == 0 ? t1 : t2;
+      if (t > uEps && (best < 0.0 || t < best)) {
+        vec3 p = ro + rd * t;
+        if (abs(p.y) <= 0.5) { best = t; bn = cone ? vec3(p.x, 0.25 * (0.5 - p.y), p.z) : vec3(p.x, 0.0, p.z); }
+      }
+    }
+    for (int k = 0; k < 2; k++) { // caps (cone: base only)
+      float y = k == 0 ? -0.5 : 0.5;
+      if (cone && k == 1) continue;
+      if (abs(rd.y) > 1e-20) {
+        float t = (y - ro.y) / rd.y;
+        vec3 p = ro + rd * t;
+        if (t > uEps && (best < 0.0 || t < best) && p.x*p.x + p.z*p.z <= 0.25) { best = t; bn = vec3(0.0, y * 2.0, 0.0); }
+      }
+    }
+    n = bn; return best;
+  }
+  if (id < 4.5) { // torus: sphere tracing inside its box
+    vec3 bnn; float tb = hitBoxL(ro, rd, vec3(0.0), vec3(0.5, 0.15, 0.5), bnn);
+    if (tb < 0.0) return -1.0;
+    float L = length(rd); vec3 d = rd / L;
+    vec3 inv = safeInv(rd);
+    vec3 a0 = (vec3(-0.5,-0.15,-0.5) - ro) * inv, a1 = (vec3(0.5,0.15,0.5) - ro) * inv;
+    vec3 mn = min(a0, a1), mx = max(a0, a1);
+    float s = max(max(max(mn.x, mn.y), mn.z), uEps) * L, se = min(min(mx.x, mx.y), mx.z) * L;
+    for (int i = 0; i < 64; i++) {
+      vec3 p = ro + d * s;
+      float dist = length(vec2(length(p.xz) - 0.35, p.y)) - 0.15;
+      if (dist < 1e-4) { vec2 q = normalize(p.xz) * 0.35; n = p - vec3(q.x, 0.0, q.y); return s / L; }
+      s += dist;
+      if (s > se) break;
+    }
+    return -1.0;
+  }
+  if (id < 7.5) { // tetra 5, octa 6, icosa 7: convex polyhedra
+    float lo = id < 5.5 ? 0.0 : (id < 6.5 ? 4.0 : 12.0), hi = id < 5.5 ? 4.0 : (id < 6.5 ? 12.0 : 32.0);
+    float tE = -1e30, tX = 1e30; vec3 nE = n, nX = n;
+    for (int i = 0; i < 32; i++) {
+      float fi = float(i);
+      if (fi < lo || fi >= hi) continue;
+      vec4 P = uPoly[i];
+      float den = dot(P.xyz, rd), num = P.w - dot(P.xyz, ro);
+      if (abs(den) < 1e-20) { if (num < 0.0) return -1.0; continue; }
+      float t = num / den;
+      if (den < 0.0) { if (t > tE) { tE = t; nE = P.xyz; } }
+      else { if (t < tX) { tX = t; nX = P.xyz; } }
+    }
+    if (tE > tX || tX < uEps) return -1.0;
+    if (tE > uEps) { n = nE; return tE; }
+    n = nX; return tX;
+  }
+  if (id < 8.5) { // frame: 12 bars
+    float w = 0.06, best = -1.0; vec3 bn = n;
+    for (int i = 0; i < 12; i++) {
+      float ax = floor(float(i) / 4.0), k = mod(float(i), 4.0);
+      float s1 = mod(k, 2.0) < 0.5 ? -1.0 : 1.0, s2 = k < 1.5 ? -1.0 : 1.0;
+      float e = 0.5 - w * 0.5;
+      vec3 c, h;
+      if (ax < 0.5) { c = vec3(0.0, s1 * e, s2 * e); h = vec3(0.5, w * 0.5, w * 0.5); }
+      else if (ax < 1.5) { c = vec3(s1 * e, 0.0, s2 * e); h = vec3(w * 0.5, 0.5 - w, w * 0.5); }
+      else { c = vec3(s1 * e, s2 * e, 0.0); h = vec3(w * 0.5, w * 0.5, 0.5 - w); }
+      vec3 nn; float t = hitBoxL(ro, rd, c, h, nn);
+      if (t > 0.0 && (best < 0.0 || t < best)) { best = t; bn = nn; }
+    }
+    n = bn; return best;
+  }
+  return hitBoxL(ro, rd, vec3(0.0), vec3(0.5, ${(PLATE_T / 2).toFixed(4)}, 0.5), n); // plate
+}
+
+// Scene hit. kind: 0 none, 1 structure, 2 plane. Returns t.
+float trace(vec3 ro, vec3 rd, float tmax, bool anyHit, out vec3 nW, out vec3 col, out float kind, out float pid){
+  float best = tmax; kind = 0.0; pid = 0.0; nW = vec3(0.0, 1.0, 0.0); col = vec3(1.0);
+  for (int i = 0; i < 3; i++) {
+    if (uPH[i].z < 0.5) continue;
+    float den = dot(uPN[i], rd);
+    if (den >= -1e-9) continue; // one-sided: only from the front
+    float t = dot(uPN[i], uPC[i] - ro) / den;
+    if (t <= uEps || t >= best) continue;
+    vec3 q = ro + rd * t - uPC[i];
+    if (abs(dot(q, uPU[i])) > uPH[i].x || abs(dot(q, uPV[i])) > uPH[i].y) continue;
+    best = t; kind = 2.0; pid = float(i); nW = uPN[i];
+    if (anyHit) return t;
+  }
+  if (uHasScene > 0.5) {
+    vec3 inv = safeInv(rd);
+    float node = 0.0;
+    for (int it = 0; it < 8192; it++) {
+      if (node < 0.0 || float(it) >= uMaxIt) break;
+      vec4 a = tx(uNodes, uNodeDim, node * 2.0), b = tx(uNodes, uNodeDim, node * 2.0 + 1.0);
+      vec3 t0 = (a.xyz - ro) * inv, t1 = (b.xyz - ro) * inv;
+      vec3 mn = min(t0, t1), mx = max(t0, t1);
+      float tn = max(max(mn.x, mn.y), mn.z), tf = min(min(mx.x, mx.y), mx.z);
+      if (tn <= tf && tf > 0.0 && tn < best) {
+        if (b.w >= 0.0) {
+          float id = b.w * 4.0;
+          vec4 r0 = tx(uItems, uItemDim, id), r1 = tx(uItems, uItemDim, id + 1.0), r2 = tx(uItems, uItemDim, id + 2.0), cc = tx(uItems, uItemDim, id + 3.0);
+          float t = -1.0; vec3 nl;
+          if (cc.w > 99.0) { // triangle (world space)
+            vec3 e1 = r1.xyz - r0.xyz, e2 = r2.xyz - r0.xyz, pv = cross(rd, e2);
+            float det = dot(e1, pv);
+            if (abs(det) > 1e-20) {
+              float id2 = 1.0 / det; vec3 tv = ro - r0.xyz;
+              float u = dot(tv, pv) * id2;
+              vec3 qv = cross(tv, e1);
+              float v = dot(rd, qv) * id2;
+              float tt = dot(e2, qv) * id2;
+              if (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && tt > uEps) { t = tt; nl = cross(e1, e2); }
+            }
+            if (t > 0.0 && t < best) { best = t; kind = 1.0; col = cc.rgb; nW = nl; if (anyHit) return t; }
+          } else {
+            vec3 lo = vec3(dot(r0.xyz, ro) + r0.w, dot(r1.xyz, ro) + r1.w, dot(r2.xyz, ro) + r2.w);
+            vec3 ld = vec3(dot(r0.xyz, rd), dot(r1.xyz, rd), dot(r2.xyz, rd));
+            t = hitPrim(cc.w, lo, ld, nl);
+            if (t > 0.0 && t < best) {
+              best = t; kind = 1.0; col = cc.rgb;
+              nW = nl.x * r0.xyz + nl.y * r1.xyz + nl.z * r2.xyz; // inverse-transpose
+              if (anyHit) return t;
+            }
+          }
+          node = a.w;
+        } else node += 1.0;
+      } else node = a.w;
+    }
+  }
+  return best;
+}
+
+vec3 sky(vec3 d){ return mix(uSkyBot, uSkyTop, clamp(d.y * 0.5 + 0.5, 0.0, 1.0)); }
+vec3 cosHemi(vec3 n){
+  float r1 = rnd() * 6.2831853, r2 = rnd(), r = sqrt(r2);
+  vec3 t = normalize(abs(n.x) > 0.5 ? cross(n, vec3(0.0, 1.0, 0.0)) : cross(n, vec3(1.0, 0.0, 0.0)));
+  vec3 b = cross(n, t);
+  return normalize(t * cos(r1) * r + b * sin(r1) * r + n * sqrt(1.0 - r2));
+}
+vec3 inSphere(){ float z = rnd() * 2.0 - 1.0, a = rnd() * 6.2831853, r = sqrt(max(0.0, 1.0 - z*z)); return vec3(r * cos(a), r * sin(a), z) * pow(rnd(), 0.3333); }
+vec3 glossDir(vec3 r, vec3 n, float rough){ vec3 d = normalize(r + inSphere() * rough); return dot(d, n) > 0.0 ? d : r; }
+vec3 sunDir(){ // uniform in the sun's cone
+  float cz = 1.0 - rnd() * (1.0 - uSunCos), a = rnd() * 6.2831853, s = sqrt(max(0.0, 1.0 - cz*cz));
+  vec3 t = normalize(abs(uSun.y) < 0.99 ? cross(uSun, vec3(0.0, 1.0, 0.0)) : cross(uSun, vec3(1.0, 0.0, 0.0)));
+  vec3 b = cross(uSun, t);
+  return normalize(t * cos(a) * s + b * sin(a) * s + uSun * cz);
+}
+vec3 invTone(vec3 c){ vec3 s = pow(c, vec3(2.2)); return s / max(vec3(1e-4), 1.0 - 0.12 * s); }
+
+void main(){
+  vec4 prev = texture2D(uPrev, vUv);
+  if (gl_FragCoord.y < uBandLo || gl_FragCoord.y >= uBandHi) { gl_FragColor = prev; return; }
+  hs = vec3(gl_FragCoord.xy, uFrame * 13.7 + 1.0);
+  vec2 px = (gl_FragCoord.xy + vec2(rnd(), rnd()) - 0.5) / uRes * 2.0 - 1.0;
+  vec3 dir = normalize(uFwd + uRight * px.x * uTanH * uAspect + uUp * px.y * uTanH);
+  vec3 ro = uEye, rd = dir;
+  if (uAperture > 0.0) {
+    float a = rnd() * 6.2831853, r = sqrt(rnd()) * uAperture;
+    vec3 fp = uEye + dir * (uFocus / dot(dir, uFwd));
+    ro = uEye + (uRight * cos(a) + uUp * sin(a)) * r;
+    rd = normalize(fp - ro);
+  }
+  vec3 acc = vec3(0.0), thr = vec3(1.0);
+  bool spec = true;   // camera ray or a pure specular chain from it: the sun disc is visible
+  bool diffuse = false; // after a diffuse bounce the sun is reached only by next-event estimation (no caustic fireflies)
+  for (int bnc = 0; bnc < 12; bnc++) {
+    if (float(bnc) >= uBounces) break;
+    vec3 nW, col; float kind, pid;
+    float t = trace(ro, rd, 1e30, false, nW, col, kind, pid);
+    if (kind < 0.5) {
+      if (bnc == 0 && uBgSky < 0.5) acc += thr * invTone(mix(uBgBot, uBgTop, gl_FragCoord.y / uRes.y));
+      else {
+        acc += thr * sky(rd);
+        if (spec && dot(rd, uSun) > uSunCos) acc += thr * uSunCol * uSunRad;
+      }
+      break;
+    }
+    vec3 p = ro + rd * t;
+    vec3 n = normalize(nW);
+    float finish = uMatFinish, rough = uMatRough, mstr = 1.0;
+    vec3 alb;
+    if (kind > 1.5) {
+      vec4 H = vec4(0.0), Mm = vec4(0.0); vec3 c1 = vec3(1.0), c2 = vec3(1.0), C = vec3(0.0), U = vec3(1.0, 0.0, 0.0), V = vec3(0.0, 0.0, 1.0);
+      for (int i = 0; i < 3; i++) if (float(i) == pid) { H = uPH[i]; Mm = uPM[i]; c1 = uPCol1[i]; c2 = uPCol2[i]; C = uPC[i]; U = uPU[i]; V = uPV[i]; }
+      vec2 g = vec2(dot(p - C, U), dot(p - C, V)) / H.w;
+      vec3 c = c1;
+      if (Mm.x > 0.5 && Mm.x < 1.5) { vec2 f = floor(g); c = mod(f.x + f.y, 2.0) < 0.5 ? c1 : c2; }
+      else if (Mm.x > 1.5) { vec2 f = abs(fract(g) - 0.5); c = 0.5 - max(f.x, f.y) < 0.04 ? c2 : c1; }
+      alb = pow(c, vec3(2.2)); finish = Mm.y; rough = Mm.z; mstr = Mm.w;
+    } else alb = pow(clamp(col, 0.0, 1.0), vec3(2.2));
+    bool inside = dot(n, rd) > 0.0;
+    vec3 nf = inside ? -n : n; // facing the incoming ray
+    if (finish > 3.5 && kind < 1.5) { // glass
+      float eta = inside ? uMatIor : 1.0 / uMatIor;
+      float cosi = -dot(rd, nf);
+      float k = 1.0 - eta * eta * (1.0 - cosi * cosi);
+      float F0 = (1.0 - uMatIor) / (1.0 + uMatIor); F0 *= F0;
+      float F = F0 + (1.0 - F0) * pow(1.0 - cosi, 5.0);
+      if (k < 0.0 || rnd() < F) { rd = glossDir(reflect(rd, nf), nf, rough * 0.3); ro = p + nf * uEps * 2.0; }
+      else { rd = normalize(eta * rd + (eta * cosi - sqrt(k)) * nf); ro = p - nf * uEps * 2.0; if (!inside) thr *= alb; }
+      spec = !diffuse;
+      continue;
+    }
+    ro = p + nf * uEps * 2.0;
+    float pSpec = finish > 2.5 ? mstr : (finish > 1.5 ? 1.0 : (finish > 0.5 ? 0.04 + 0.96 * pow(1.0 - max(0.0, -dot(rd, nf)), 5.0) : 0.0));
+    if (rnd() < pSpec) { // specular lobe
+      vec3 r = reflect(rd, nf);
+      rd = finish > 2.5 ? glossDir(r, nf, rough * 0.15) : glossDir(r, nf, rough);
+      if (finish > 1.5 && finish < 2.5) thr *= alb;         // metal tints
+      else if (finish > 2.5) thr *= mix(vec3(0.92), alb, 0.25);
+      spec = !diffuse;
+    } else { // diffuse with sun next-event estimation
+      vec3 L = sunDir();
+      float ndl = dot(nf, L);
+      if (ndl > 0.0) {
+        vec3 dn, dc; float dk, dp;
+        trace(ro, L, 1e30, true, dn, dc, dk, dp);
+        if (dk < 0.5) acc += thr * alb * uSunCol * ndl;
+      }
+      rd = cosHemi(nf);
+      thr *= alb;
+      spec = false; diffuse = true;
+    }
+    if (bnc >= 3) { float q = max(thr.r, max(thr.g, thr.b)); if (rnd() > q) break; thr /= max(q, 1e-3); }
+  }
+  acc = min(acc, vec3(uClamp));
+  if (acc.x != acc.x || acc.y != acc.y || acc.z != acc.z) acc = vec3(0.0);
+  gl_FragColor = vec4(mix(prev.rgb, acc, 1.0 / (uN + 1.0)), 1.0);
+}`;
+
+const SHOW_FS = `
+precision highp float;
+varying vec2 vUv;
+uniform sampler2D uAcc; uniform float uExp;
+void main(){
+  vec3 c = texture2D(uAcc, vUv).rgb * uExp;
+  c = pow(c / (1.0 + c * 0.12), vec3(1.0 / 2.2));
+  gl_FragColor = vec4(c, 1.0);
+}`;
+
+const QUAD_VS = `attribute vec2 aP; varying vec2 vUv; void main(){ vUv=aP*0.5+0.5; gl_Position=vec4(aP,0.0,1.0); }`;
+
+function polyPlanes() {
+  const out = [];
+  for (const id of ['tetra', 'octa', 'icosa']) {
+    const m = buildMesh(id, 8), P = [];
+    for (let t = 0; t < m.idx.length; t += 3) {
+      const a = m.idx[t], b = m.idx[t + 1], c = m.idx[t + 2];
+      const A = [m.pos[a * 3], m.pos[a * 3 + 1], m.pos[a * 3 + 2]], B = [m.pos[b * 3], m.pos[b * 3 + 1], m.pos[b * 3 + 2]], C = [m.pos[c * 3], m.pos[c * 3 + 1], m.pos[c * 3 + 2]];
+      let nx = (B[1] - A[1]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[1] - A[1]);
+      let ny = (B[2] - A[2]) * (C[0] - A[0]) - (B[0] - A[0]) * (C[2] - A[2]);
+      let nz = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]);
+      const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+      let d = nx * A[0] + ny * A[1] + nz * A[2];
+      if (d < 0) { nx = -nx; ny = -ny; nz = -nz; d = -d; }
+      if (!P.some(p => Math.abs(p[0] - nx) + Math.abs(p[1] - ny) + Math.abs(p[2] - nz) < 1e-4)) P.push([nx, ny, nz, d]);
+    }
+    out.push(...P);
+  }
+  if (out.length !== 32) throw new Error('polyhedron planes: expected 32, got ' + out.length);
+  return new Float32Array(out.flat());
+}
+
+export class PathTracer {
+  constructor(renderer) {
+    this.r = renderer; const gl = this.gl = renderer.gl;
+    this.ok = false; this.reason = '';
+    const ft = gl.getExtension('OES_texture_float');
+    if (!ft) { this.reason = 'This browser lacks float textures (OES_texture_float).'; return; }
+    gl.getExtension('WEBGL_color_buffer_float'); gl.getExtension('EXT_color_buffer_half_float');
+    const hf = gl.getExtension('OES_texture_half_float');
+    // pick a renderable accumulation format
+    this.accType = null;
+    for (const type of [gl.FLOAT, hf && hf.HALF_FLOAT_OES]) {
+      if (!type) continue;
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 4, 4, 0, gl.RGBA, type, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      const okk = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(f); gl.deleteTexture(t);
+      if (okk) { this.accType = type; break; }
+    }
+    if (!this.accType) { this.reason = 'This GPU cannot render to float textures.'; return; }
+    try {
+      this.pt = program(gl, QUAD_VS, PT_FS, ['aP']);
+      this.show = program(gl, QUAD_VS, SHOW_FS, ['aP']);
+    } catch (e) { this.reason = e.message; return; }
+    this.poly = polyPlanes();
+    this.nodesTex = null; this.itemsTex = null; this.nNodes = 0; this.nItems = 0;
+    this.view = null; this.job = null;
+    this.frame = 0;
+    this.ok = true;
+  }
+
+  dataTex(data, texels) {
+    const gl = this.gl;
+    const h = Math.max(1, Math.ceil(texels / TEXW));
+    const buf = new Float32Array(TEXW * h * 4); buf.set(data.subarray(0, Math.min(data.length, buf.length)));
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, TEXW, h, 0, gl.RGBA, gl.FLOAT, buf);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return { t, dim: [TEXW, h] };
+  }
+
+  setScene(d) {
+    const gl = this.gl;
+    if (this.nodesTex) { gl.deleteTexture(this.nodesTex.t); gl.deleteTexture(this.itemsTex.t); }
+    const rows = Math.ceil(Math.max(d.nNodes * 2, d.nItems * 4) / TEXW);
+    if (rows > this.r.maxTex) throw new Error('Scene too large for this GPU’s textures.');
+    this.nodesTex = this.dataTex(d.nodes, Math.max(1, d.nNodes) * 2);
+    this.itemsTex = this.dataTex(d.items, Math.max(1, d.nItems) * 4);
+    this.nNodes = d.nNodes; this.nItems = d.nItems;
+    this.resetAll();
+  }
+
+  makeTarget(w, h) {
+    const gl = this.gl;
+    const mk = () => {
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, this.accType, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return { t, f };
+    };
+    return { w, h, a: mk(), b: mk(), band: 0, bands: 1, counts: null, spp: 0 };
+  }
+  freeTarget(T) {
+    if (!T) return; const gl = this.gl;
+    for (const x of [T.a, T.b]) { gl.deleteTexture(x.t); gl.deleteFramebuffer(x.f); }
+  }
+  resetTarget(T, bands) {
+    const gl = this.gl;
+    T.bands = Math.max(1, bands | 0); T.band = 0; T.counts = new Float32Array(T.bands); T.spp = 0;
+    for (const x of [T.a, T.b]) { gl.bindFramebuffer(gl.FRAMEBUFFER, x.f); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+  ensureView(w, h, bands) {
+    if (!this.view || this.view.w !== w || this.view.h !== h) { this.freeTarget(this.view); this.view = this.makeTarget(w, h); this.resetTarget(this.view, bands); }
+    else if (this.view.bands !== bands) this.resetTarget(this.view, bands);
+    return this.view;
+  }
+  resetAll() { if (this.view) this.resetTarget(this.view, this.view.bands); }
+
+  // Render one band into target T.
+  step(T, cam, o, bounds, planes) {
+    const gl = this.gl, P = this.pt, u = P.u;
+    const bandH = Math.ceil(T.h / T.bands), b = T.band;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.b.f); gl.viewport(0, 0, T.w, T.h);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+    gl.useProgram(P.p);
+    this.r.bindQuad();
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.a.t); gl.uniform1i(u.uPrev, 0);
+    const has = this.nItems > 0 && this.nodesTex;
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, has ? this.nodesTex.t : T.a.t); gl.uniform1i(u.uNodes, 1);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, has ? this.itemsTex.t : T.a.t); gl.uniform1i(u.uItems, 2);
+    gl.uniform2fv(u.uNodeDim, has ? this.nodesTex.dim : [1, 1]); gl.uniform2fv(u.uItemDim, has ? this.itemsTex.dim : [1, 1]);
+    gl.uniform1f(u.uHasScene, has ? 1 : 0);
+    gl.uniform2f(u.uRes, T.w, T.h);
+    gl.uniform1f(u.uMaxIt, o.ptMaxIt || 4000);
+    gl.uniform1f(u.uEps, bounds.radius * 2e-5);
+    gl.uniform3fv(u.uEye, cam.eye); gl.uniform3fv(u.uFwd, cam.fwd); gl.uniform3fv(u.uRight, cam.right); gl.uniform3fv(u.uUp, cam.up);
+    gl.uniform1f(u.uTanH, cam.tanH); gl.uniform1f(u.uAspect, cam.aspect);
+    gl.uniform1f(u.uAperture, (o.ptAperture || 0) * bounds.radius * 0.1);
+    gl.uniform1f(u.uFocus, cam.focus);
+    gl.uniform1f(u.uFrame, (this.frame++ % 100000) + Math.random());
+    gl.uniform1f(u.uN, T.counts[b]);
+    gl.uniform1f(u.uBandLo, b * bandH); gl.uniform1f(u.uBandHi, Math.min(T.h, (b + 1) * bandH));
+    gl.uniform1f(u.uBounces, o.ptBounces || 4); gl.uniform1f(u.uClamp, o.ptClamp || 20);
+    const L = dirFrom(o.az ?? 40, o.el ?? 50);
+    gl.uniform3fv(u.uSun, L);
+    const key = o.key ?? 1;
+    gl.uniform3fv(u.uSunCol, [key * 1.0, key * 0.97, key * 0.92].map(x => x * (o.ptSun ?? 1)));
+    const ang = Math.max(0.2, o.ptSoft ?? 3) * Math.PI / 180;
+    const cosA = Math.cos(ang);
+    gl.uniform1f(u.uSunCos, cosA);
+    gl.uniform1f(u.uSunRad, Math.PI / (2 * Math.PI * (1 - cosA))); // E = π·key spread over the disc
+    const amb = (o.amb ?? 0.5) * (o.ptSky ?? 1);
+    // same radiance scale as the raster view's hemisphere light (colours × ambient)
+    gl.uniform3fv(u.uSkyTop, hexToRgb(o.sky || '#cfd9ff').map(x => x * amb));
+    gl.uniform3fv(u.uSkyBot, hexToRgb(o.ground || '#5d4c3d').map(x => x * amb));
+    gl.uniform3fv(u.uBgTop, hexToRgb(o.bgTop || '#2b2f38')); gl.uniform3fv(u.uBgBot, hexToRgb(o.bgBot || '#0c0d11'));
+    gl.uniform1f(u.uBgSky, o.ptBgSky ? 1 : 0);
+    gl.uniform1f(u.uMatFinish, FINISH_ID[o.ptFinish || 'matte'] ?? 0); gl.uniform1f(u.uMatRough, o.ptRough ?? 0.3); gl.uniform1f(u.uMatIor, o.ptIor ?? 1.5);
+    gl.uniform4fv(u.uPoly, this.poly);
+    const act = planes ? activePlanes(planes, bounds, cam.eye) : [];
+    const PC = [], PN = [], PU = [], PV = [], C1 = [], C2 = [], PH = [], PM = [];
+    for (let i = 0; i < 3; i++) {
+      const g = act[i];
+      if (!g) { PC.push(0, 0, 0); PN.push(0, 1, 0); PU.push(1, 0, 0); PV.push(0, 0, 1); C1.push(1, 1, 1); C2.push(1, 1, 1); PH.push(1, 1, 0, 1); PM.push(0, 0, 0, 0); continue; }
+      const p = g.p;
+      PC.push(...g.c); PN.push(...g.n); PU.push(...g.u); PV.push(...g.v); C1.push(...hexToRgb(p.color)); C2.push(...hexToRgb(p.color2));
+      PH.push(g.hu, g.hv, 1, Math.max(1e-6, 2 * g.hu / Math.max(1, p.scale)));
+      PM.push(PATTERN_ID[p.pattern] || 0, FINISH_ID[p.finish] || 0, p.rough ?? 0.2, p.mirror ?? 0.8);
+    }
+    gl.uniform3fv(u.uPC, PC); gl.uniform3fv(u.uPN, PN); gl.uniform3fv(u.uPU, PU); gl.uniform3fv(u.uPV, PV);
+    gl.uniform3fv(u.uPCol1, C1); gl.uniform3fv(u.uPCol2, C2); gl.uniform4fv(u.uPH, PH); gl.uniform4fv(u.uPM, PM);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const s = T.a; T.a = T.b; T.b = s;
+    T.counts[b]++;
+    T.band = (b + 1) % T.bands;
+    if (T.band === 0) T.spp++;
+  }
+
+  // Tone-map target T onto the current framebuffer (canvas or an RGBA8 target).
+  present(T, exposure, w, h) {
+    const gl = this.gl, S = this.show;
+    gl.viewport(0, 0, w, h);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+    gl.useProgram(S.p);
+    this.r.bindQuad();
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.a.t); gl.uniform1i(S.u.uAcc, 0);
+    gl.uniform1f(S.u.uExp, exposure ?? 1);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  // Read a finished target as RGBA8 pixels (row 0 = bottom).
+  readPixels(T, exposure) {
+    const gl = this.gl;
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, T.w, T.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    this.present(T, exposure, T.w, T.h);
+    const px = new Uint8Array(T.w * T.h * 4);
+    gl.readPixels(0, 0, T.w, T.h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(f); gl.deleteTexture(t);
+    return px;
+  }
+}
