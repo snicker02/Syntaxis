@@ -77,11 +77,11 @@ Box, sphere, cylinder, cone, torus, tetrahedron, octahedron, icosahedron, frame 
 Use **Shape scale** and **Shape stretch Y** to turn cylinders into branches or boxes into plates.
 
 ## Layout
-On desktop, Structure, Rules and Maps sit in the left panel, and Shape, Colour, Scene, Render, Solid and Export in the right.
+On desktop, Shape, Colour, Scene, Render, Solid and Export sit in the left panel, and Structure, Rules, Maps and Script in the right.
 ◧ / ◨ in the header hide either panel. On phones every section joins one tab strip under the docked view.
 
 ## Script
-The **Script** tab (left panel) shows the whole structure as text. Editing it updates the controls, and changing the
+The **Script** tab (right panel) shows the whole structure as text. Editing it updates the controls, and changing the
 controls updates the text. With **Live** on, valid edits apply when you pause typing; otherwise use **Apply** or Ctrl+Enter.
 Errors point to the line. Example:
 ```
@@ -277,6 +277,7 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.8.1**: the side panels swap places on desktop: Shape … Export on the left, Structure … Script on the right.
 - **1.8.0**: Campfire's snapping **grid** in the triangle editor. **Iris** gradients for depth colouring, plus a new flame-style
   **Gradient by map** colour mode. **⇄ Shelf** button for the shared image shelf.
 - **1.7.0**: Campfire-style **triangle editor** for maps (XY / YZ / ZX planes; Move / Rotate / Scale drag modes, right-drag

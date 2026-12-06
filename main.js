@@ -16,7 +16,7 @@ import { drawRuleGraph } from './ui/graphview.js';
 import { PathTracer } from './engine/pathtracer.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.8.0';
+const VERSION = '1.8.1';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -1436,7 +1436,7 @@ function buildTabs() {
     bar.append(b);
   });
 }
-// Desktop: Structure/Rules/Maps live in the left panel. Phone: every section joins the one tab strip.
+// Desktop: Structure/Rules/Maps/Script live in the right panel (#leftside, placed right by CSS order). Phone: every section joins the one tab strip.
 const LEFT_IDS = ['sec-structure', 'sec-rules', 'sec-maps', 'sec-script'];
 function placeSections() {
   const panel = $('panel'), lp = $('leftpanel');
