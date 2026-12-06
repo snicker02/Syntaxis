@@ -17,7 +17,7 @@ import { drawRuleGraph } from './ui/graphview.js';
 import { PathTracer } from './engine/pathtracer.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.10.0';
+const VERSION = '1.10.1';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -33,7 +33,7 @@ const RENDER_DEFAULT = {
   flameBright: 1.2, flameGamma: 2.4, flameVib: 1, flameFade: 0.6, flameSpp: coarse ? 20 : 48, flameExportSpp: 40,
   solidRes: 128, solidDilate: 1, solidSmooth: 1, solidTiny: true, viewSolid: true,
   renderer: 'raster', planes: planeDefaults(), shapeMat: {}, lights: [], showLights: true, lightGap: 0.15,
-  ptFinish: 'matte', ptRough: 0.3, ptIor: 1.5, ptBounces: 5, ptSpp: 256, ptSun: 1, ptSoft: 3, ptSky: 1, ptExposure: 1,
+  ptFinish: 'matte', ptRough: 0.3, ptIor: 1.5, ptShine: 0.04, ptBounces: 5, ptSpp: 256, ptSun: 1, ptSoft: 3, ptSky: 1, ptExposure: 1,
   ptAperture: 0, ptFocus: 1, ptFocusPt: null, ptFocusMark: true, ptBgSky: false, ptBands: coarse ? 8 : 4, ptScale: coarse ? 0.5 : 1, ptClamp: 20, ptMaxIt: 4000, ptExportSpp: 256,
 };
 function loadRender(saved) {
@@ -885,7 +885,8 @@ function buildShape() {
   if (st.mode === 'graph') b.append(el('div', 'note', 'Rules can override the primitive and multiply scale/stretch (Rules tab).'));
   b.append(el('div', 'sub2', 'Materials'));
   select(b, R, 'ptFinish', 'Default', [...FINISHES, ['glass', 'Glass']], 'live', () => buildShape(), { title: 'Finish for everything without its own material' });
-  slider(b, R, 'ptRough', 'Roughness', 0, 1, 0.01, 'live', { title: 'Glossy / metal / mirror / glass blur' });
+  slider(b, R, 'ptRough', 'Roughness', 0, 1, 0.01, 'live', { title: 'Glossy / metal / mirror / glass blur — lower is shinier, with tighter highlights' });
+  slider(b, R, 'ptShine', 'Glossy shine', 0, 1, 0.01, 'live', { title: 'Path tracer: how much a Glossy surface reflects head-on (0.04 is a plastic or painted coat; edges always reflect more)' });
   slider(b, R, 'ptIor', 'Glass IOR', 1, 2.5, 0.01, 'live');
   // per-shape table: only shapes the current structure uses
   const used = usedShapes(); usedShapesKey = used.join(',');
@@ -1091,7 +1092,7 @@ function buildLights(b) {
   const row = el('div', 'btns'); b.append(row);
   check(row, cur, 'on', 'On', 'live', () => buildScene());
   check(row, cur, 'bulb', 'Show bulb', 'live');
-  row.lastChild.title = 'Path tracer: the bulb is visible to the camera and in mirrors';
+  row.lastChild.title = 'Path tracer: the camera sees the bulb itself. Hidden or not, the light still lights the scene, shows in sharp reflections and makes highlights on glossy and metal surfaces';
   color(b, cur, 'color', 'Colour', 'live', () => buildScene());
   slider(b, cur, 'power', 'Strength', 0, 12, 0.05, 'live');
   slider(b, cur, 'reach', 'Reach', 0.05, 6, 0.01, 'live', { title: 'Distance (× structure radius) over which the light stays near full strength; beyond it, it fades with the square of the distance' });
