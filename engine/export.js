@@ -166,8 +166,11 @@ export function exportMeshOBJ(mesh, name) {
 const trOf = (m, st) => {
   const t = [];
   if (m.tx) t.push('x ' + f(m.tx)); if (m.ty) t.push('y ' + f(m.ty)); if (m.tz) t.push('z ' + f(m.tz));
-  if (m.rx) t.push('rx ' + f(m.rx)); if (m.ry) t.push('ry ' + f(m.ry)); if (m.rz) t.push('rz ' + f(m.rz));
-  if (m.sx === m.sy && m.sy === m.sz) { if (m.sx !== 1) t.push('s ' + f(m.sx)); } else t.push(`s ${f(m.sx)} ${f(m.sy)} ${f(m.sz)}`);
+  if (m.mat && m.mat.length === 9) { const M = m.mat; t.push('m ' + [0, 1, 2].map(i => `${f(M[i])} ${f(M[3 + i])} ${f(M[6 + i])}`).join(' ')); }
+  else {
+    if (m.rx) t.push('rx ' + f(m.rx)); if (m.ry) t.push('ry ' + f(m.ry)); if (m.rz) t.push('rz ' + f(m.rz));
+    if (m.sx === m.sy && m.sy === m.sz) { if (m.sx !== 1) t.push('s ' + f(m.sx)); } else t.push(`s ${f(m.sx)} ${f(m.sy)} ${f(m.sz)}`);
+  }
   if (!st) return t.join(' ');
   if (st.colorMode === 'hsv') {
     if (m.setc) t.push('color ' + m.color);
@@ -194,6 +197,7 @@ function commonNotes(st, maps) {
   if (st.minLevel > 0) notes.push('"draw from level" is not exported');
   if (st.jitR > 0 || st.jitS > 0) notes.push('jitter is not exported');
   if (maps.some(m => m.prim && m.prim !== 'inherit')) notes.push('per-map primitive overrides are not exported');
+  if (maps.some(m => m.kind !== 'invert' && m.mat)) notes.push('sheared maps are written as "m" matrices: Structure Synth multiplies them in; BrowserSynth replaces the whole current matrix with them (its own bug), so those parts land in the wrong place there');
   if (maps.some(m => m.kind !== 'invert' && m.vamt > 0 && m.vari && m.vari !== 'linear')) notes.push('flame-style variations (bends) have no EisenScript equivalent; the maps were exported unbent');
   if (maps.some(m => m.kind === 'invert')) notes.push('sphere-inversion maps have no EisenScript equivalent and were left out');
   if (st.colorMode === 'depth') notes.push('depth gradient colouring is approximated with hue steps');

@@ -46,8 +46,50 @@ export function affFromParams(tx, ty, tz, rx, ry, rz, sx, sy, sz, out = new Floa
   return out;
 }
 
+// A map's own matrix (m.mat: 9 numbers, column-major linear part) replaces rotate·scale when present. It holds
+// what { rx ry rz s } can't: shear, from dragging a triangle corner or an EisenScript "m" transform.
 export function affFromMap(m, out) {
+  if (m.mat && m.mat.length === 9) {
+    out = out || new Float64Array(12);
+    for (let i = 0; i < 9; i++) out[i] = +m.mat[i] || 0;
+    out[9] = +m.tx || 0; out[10] = +m.ty || 0; out[11] = +m.tz || 0;
+    return out;
+  }
   return affFromParams(m.tx, m.ty, m.tz, m.rx, m.ry, m.rz, m.sx, m.sy, m.sz, out);
+}
+
+// Linear part (9, column-major) → Rx·Ry·Rz·S. exact = the columns are orthogonal (no shear), so params reproduce it.
+export function decomposeLinear(L, tol = 1e-6) {
+  const a = [L[0], L[1], L[2]], b = [L[3], L[4], L[5]], c = [L[6], L[7], L[8]];
+  let sx = Math.hypot(...a), sy = Math.hypot(...b), sz = Math.hypot(...c);
+  const n = (v, l) => (l > 1e-12 ? v.map(x => x / l) : v);
+  let A = n(a, sx), B = n(b, sy), C = n(c, sz);
+  const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+  const exact = sx > 1e-9 && sy > 1e-9 && sz > 1e-9 && Math.abs(dot(A, B)) < tol && Math.abs(dot(A, C)) < tol && Math.abs(dot(B, C)) < tol;
+  const det = A[0] * (B[1] * C[2] - B[2] * C[1]) - A[1] * (B[0] * C[2] - B[2] * C[0]) + A[2] * (B[0] * C[1] - B[1] * C[0]);
+  if (det < 0) { sx = -sx; A = A.map(x => -x); }
+  const R = (i, j) => [A, B, C][j][i];
+  const by = Math.asin(Math.max(-1, Math.min(1, R(0, 2))));
+  let ax, cz;
+  if (Math.abs(Math.cos(by)) > 1e-6) { ax = Math.atan2(-R(1, 2), R(2, 2)); cz = Math.atan2(-R(0, 1), R(0, 0)); }
+  else { cz = 0; ax = Math.atan2(R(2, 1), R(1, 1)); }
+  return { rx: ax / DEG, ry: by / DEG, rz: cz / DEG, sx, sy, sz, exact };
+}
+
+// Set a map's linear part: back to { rx ry rz s } when that is exact, otherwise kept as m.mat.
+export function setMapLinear(m, L) {
+  const d = decomposeLinear(L);
+  const r = (v, k) => +v.toFixed(k);
+  if (d.exact) {
+    delete m.mat;
+    m.rx = r(d.rx, 6); m.ry = r(d.ry, 6); m.rz = r(d.rz, 6);
+    m.sx = r(d.sx, 8); m.sy = r(d.sy, 8); m.sz = r(d.sz, 8);
+    m.lock = Math.abs(m.sx - m.sy) < 1e-9 && Math.abs(m.sy - m.sz) < 1e-9;
+  } else {
+    m.mat = Array.from(L, v => r(v, 6));
+    m.rx = m.ry = m.rz = 0; m.sx = m.sy = m.sz = 1; m.lock = false;
+  }
+  return m;
 }
 
 export function affApply(A, x, y, z, out) {
