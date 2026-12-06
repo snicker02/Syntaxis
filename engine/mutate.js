@@ -2,11 +2,12 @@
 import { M } from './presets.js';
 import { PRIMS } from './meshes.js';
 import { VARIATIONS } from './ifs.js';
+import { affFromParams } from './math.js';
 
 const clone = o => JSON.parse(JSON.stringify(o));
 
 // Identity "hop" maps (graph plumbing like Block → SplitX) are left alone so the structure's logic survives.
-const isHop = m => m.kind !== 'invert' && !m.tx && !m.ty && !m.tz && !m.rx && !m.ry && !m.rz && m.sx === 1 && m.sy === 1 && m.sz === 1;
+const isHop = m => m.kind !== 'invert' && !m.mat && !m.tx && !m.ty && !m.tz && !m.rx && !m.ry && !m.rz && m.sx === 1 && m.sy === 1 && m.sz === 1;
 
 // strength: 0.5 subtle, 1 medium, 2 wild
 export function mutate(st0, strength, rnd) {
@@ -25,6 +26,11 @@ export function mutate(st0, strength, rnd) {
         m.ir = Math.max(0.05, m.ir * Math.exp(g() * 0.05 * k));
       } else {
         m.tx += g() * 0.06 * k; m.ty += g() * 0.06 * k; m.tz += g() * 0.06 * k;
+        if (m.mat) { // own (sheared) matrix: turn and rescale it a little as a whole
+          const Q = affFromParams(0, 0, 0, g() * 8 * k, g() * 8 * k, g() * 8 * k, 1, 1, 1), sc = Math.exp(g() * 0.05 * k), L = m.mat, o = [];
+          for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) o.push(+((Q[r] * L[3 * c] + Q[3 + r] * L[3 * c + 1] + Q[6 + r] * L[3 * c + 2]) * sc).toFixed(6));
+          m.mat = o;
+        } else {
         m.rx += g() * 8 * k; m.ry += g() * 8 * k; m.rz += g() * 8 * k;
         if (chance(0.06 * k)) { const a = ['rx', 'ry', 'rz'][Math.floor(rnd() * 3)]; m[a] = -m[a]; }
         if (m.lock !== false && chance(1 - 0.25 * k)) {
@@ -32,6 +38,7 @@ export function mutate(st0, strength, rnd) {
         } else { m.sx *= Math.exp(g() * 0.06 * k); m.sy *= Math.exp(g() * 0.06 * k); m.sz *= Math.exp(g() * 0.06 * k); m.lock = false; }
         // keep branching maps contractive so the structure doesn't explode
         for (const a of ['sx', 'sy', 'sz']) if (Math.abs(m[a]) > 1.02) m[a] = Math.sign(m[a]) * 1.02;
+        }
         // flame-style variations: nudge an existing bend; medium/wild may add or swap one
         if (m.vamt > 0 && m.vari !== 'linear') m.vamt = +Math.min(1, Math.max(0, m.vamt + g() * 0.1 * k)).toFixed(3);
         if (k >= 1 && chance(0.08 * k)) { m.vari = VARIATIONS[1 + Math.floor(rnd() * (VARIATIONS.length - 1))]; if (!(m.vamt > 0)) m.vamt = +(0.15 + 0.25 * rnd()).toFixed(3); }

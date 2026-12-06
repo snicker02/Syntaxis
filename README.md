@@ -97,6 +97,24 @@ rule Balcony draw always prim plate material glass color #cfeef2 { }
 The full syntax sheet is under the editor. It's an EisenScript-like dialect that can hold everything Syntaxis stores;
 real EisenScript still goes through **Import script**.
 
+## Triangle editor (Maps tab)
+Campfire's affine triangles, in 3D. Each map of the current rule is a triangle in one plane (**XY** front, **YZ** side,
+**ZX** top). **O** is where the map puts the parent's centre. The two other corners are O plus the map's first and
+second axes: the images of the parent's unit axes. The dashed square is the parent box, the dashed triangle is the
+identity, and the faint quads show where each child box lands.
+- **Corners:** dragging O moves the origin only, and X / Y reshape that axis.
+- **Inside a triangle:** a drag does whatever the **Move / Rotate / Scale** buttons are set to. The right mouse button
+  always rotates about O. Rotation turns the whole child about the plane's normal; scale is uniform.
+- **Wheel:** over the selected triangle it scales; elsewhere it zooms. Drag empty space to pan. On touch, pinch zooms
+  and two fingers pan. Double-click or double-tap fits the view.
+- **Buttons:** ⟲ 15°, ⟳ 15°, ×1.1, ×0.9, Flip H, Flip V and Reset, plus number fields for the two axes and O.
+- **Shear:** a corner dragged off square shears the map. Plain move / rotate / scale results go back into the usual
+  `{ x y z rx ry rz s }` fields. A real shear is kept exactly as the map's own matrix, marked `M1*` in the editor, with
+  the rotate and scale sliders replaced by **Remove shear**. The script writes it as `m a b c d e f g h i` (row by row,
+  as EisenScript), EisenScript export writes `m`, and EisenScript import keeps sheared transforms exactly
+  instead of approximating them. BrowserSynth's own `m` replaces the whole current matrix (a BrowserSynth bug), so sheared
+  maps only export correctly to Structure Synth; the export says so.
+
 ## Flame-style variations in every mode
 A map with a variation is `V ∘ A`: the affine transform, then a nonlinear warp, blended by **Var. amount**
 (0 = plain affine). It is the same map the chaos game iterates, so a Tree or Graph structure and the chaos-game
@@ -236,6 +254,8 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.7.0**: Campfire-style **triangle editor** for maps (XY / YZ / ZX planes; Move / Rotate / Scale drag modes, right-drag
+  rotate, wheel scale, corner reshaping). Exact **shear** as a map matrix (`m` in the script and in EisenScript import and export).
 - **1.6.2**: five more starter presets: Simple Ring, Spiral, Slices, Branch and Triangle.
 - **1.6.1**: **Techno City** preset: a self-similar greeble city (tower tiles, terraces, combs, pipe fields, plazas).
 - **1.6.0**: flame-style variations work in Tree and Graph mode as well as the chaos game, composed exactly per

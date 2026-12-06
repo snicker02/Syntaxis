@@ -127,3 +127,18 @@ details.syntax pre { background: #121318; border: 1px solid #2a2c33; border-radi
 .rgraph-host svg { display: block; margin: 0 auto; user-select: none; }
 .graphbox { width: min(1200px, 100%); }
 .blockpick { width: 100%; }
+
+/* triangle editor (Maps) */
+details.tribox { margin: 6px 0 8px; border: 1px solid #2c2f38; border-radius: 8px; padding: 4px 6px 6px; background: #17191e; }
+details.tribox > summary { cursor: pointer; color: #b4a98f; font-size: 11px; text-transform: uppercase; letter-spacing: 1px; padding: 3px 0; }
+.tribar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; }
+.seg { display: inline-flex; border: 1px solid #3a3e48; border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; margin: 0; padding: 3px 8px; background: #22252c; }
+.seg button + button { border-left: 1px solid #3a3e48; }
+.seg button.on { background: #3a3222; color: #f1c27a; }
+canvas.tricanvas { display: block; width: 100%; aspect-ratio: 1 / .85; max-height: 380px; background: #101216; border-radius: 6px; touch-action: none; cursor: crosshair; }
+.trihint { color: #7d828c; font-size: 10.5px; margin: 3px 0 2px; }
+.btns.small button { padding: 2px 7px; font-size: 11.5px; }
+.affine { display: grid; grid-template-columns: 26px 1fr 1fr; gap: 3px 6px; align-items: center; margin-top: 4px; }
+.affine .h { color: #9aa0ab; font-size: 11px; text-align: center; }
+.affine input[type=number] { width: 100%; padding: 2px 4px; }

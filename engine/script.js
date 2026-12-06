@@ -42,8 +42,13 @@ function trBlock(m, opts) {
   if (m.kind === 'invert') t.push(`invert ${fmt(m.tx)} ${fmt(m.ty)} ${fmt(m.tz)} ${fmt(m.ir)}`);
   else {
     if (m.tx) t.push('x ' + fmt(m.tx)); if (m.ty) t.push('y ' + fmt(m.ty)); if (m.tz) t.push('z ' + fmt(m.tz));
-    if (m.rx) t.push('rx ' + fmt(m.rx)); if (m.ry) t.push('ry ' + fmt(m.ry)); if (m.rz) t.push('rz ' + fmt(m.rz));
-    if (m.sx === m.sy && m.sy === m.sz) t.push('s ' + fmt(m.sx)); else t.push(`s ${fmt(m.sx)} ${fmt(m.sy)} ${fmt(m.sz)}`);
+    if (m.mat && m.mat.length === 9) { // own matrix, row by row (as EisenScript's "m")
+      const M = m.mat, row = i => `${fmt(M[i])} ${fmt(M[3 + i])} ${fmt(M[6 + i])}`;
+      t.push(`m ${row(0)}  ${row(1)}  ${row(2)}`);
+    } else {
+      if (m.rx) t.push('rx ' + fmt(m.rx)); if (m.ry) t.push('ry ' + fmt(m.ry)); if (m.rz) t.push('rz ' + fmt(m.rz));
+      if (m.sx === m.sy && m.sy === m.sz) t.push('s ' + fmt(m.sx)); else t.push(`s ${fmt(m.sx)} ${fmt(m.sy)} ${fmt(m.sz)}`);
+    }
   }
   if (m.hue) t.push('hue ' + fmt(m.hue));
   if (m.sat !== 1) t.push('sat ' + fmt(m.sat));
@@ -165,6 +170,12 @@ export function parse(src, prev) {
           if (isNum(peek()) && isNum(peek(1))) { m.sx = a; m.sy = num('s'); m.sz = num('s'); } else { m.sx = m.sy = m.sz = a; }
           m.lock = m.sx === m.sy && m.sy === m.sz; spatial = true; break;
         }
+        case 'm': {
+          if (!allowVar) fail('copytransform: a matrix "m" is not allowed here', l);
+          const v = []; for (let i = 0; i < 9; i++) v.push(num('m (9 numbers, row by row)'));
+          m.mat = [v[0], v[3], v[6], v[1], v[4], v[7], v[2], v[5], v[8]]; // stored column by column
+          m.rx = m.ry = m.rz = 0; m.sx = m.sy = m.sz = 1; m.lock = false; spatial = true; break;
+        }
         case 'invert': m.kind = 'invert'; m.tx = num('invert x'); m.ty = num('invert y'); m.tz = num('invert z'); m.ir = num('invert radius'); if (m.ir <= 0) fail('invert radius must be > 0', l); break;
         case 'hue': case 'h': m.hue = num('hue'); break;
         case 'sat': m.sat = num('sat'); break;
@@ -174,12 +185,12 @@ export function parse(src, prev) {
         case 'mapcolor': m.color = hex('mapcolor'); break;
         case 'var': {
           const v = word('var', VARIATIONS); m.vari = v; m.vamt = num('var amount');
-          if (!allowVar) fail('"var" only works in chaos mode', l);
+          if (!allowVar) fail('"var" is not allowed in copytransform', l);
           break;
         }
         default:
           if (/^[A-Z_]/.test(raw) || l !== lineOf()) fail(`"${raw}" inside { } — is a "}" missing before the rule name?`, l);
-          fail(`unknown transform "${raw}" (use x y z rx ry rz s, invert, hue sat b color blend mapcolor, var)`, l);
+          fail(`unknown transform "${raw}" (use x y z rx ry rz s, m, invert, hue sat b color blend mapcolor, var)`, l);
       }
     }
     next(); // '}'
@@ -307,6 +318,7 @@ rule Name [pick one] [draw leaf|always|never] [prim plate]
 }
 
 transform:  x y z  rx ry rz  s k  |  s kx ky kz  |  invert x y z r
+            m a b c  d e f  g h i   (matrix row by row, replaces rx ry rz s; shear from the triangles)
 colour:     hue 10   sat 1.1   b .95   color #hex   blend #hex .02
             mapcolor #hex      var twist .5   (bend)
 w = weight (pick one / chaos)   p = branch probability   off = disabled`;

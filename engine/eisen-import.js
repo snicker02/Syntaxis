@@ -8,6 +8,7 @@
 // { x y z rx ry rz s } form (exact for rotations, uniform scales and scales applied last).
 
 import { MAP_DEFAULT, RULE_DEFAULT, STATE_DEFAULT } from './presets.js';
+import { setMapLinear } from './math.js';
 
 const PRIM_MAP = {
   box: 'box', sphere: 'sphere', cylinder: 'cylinder', cone: 'cone', torus: 'torus', grid: 'frame',
@@ -183,9 +184,10 @@ export function importEisen(src, colorOf) {
   };
   const toMap = (fr, target, w = 1) => {
     const d = decompose(fr.M);
-    if (!d.exact) notes.add('a non-uniform scale before a rotation was approximated');
     const m = Object.assign({}, MAP_DEFAULT, d, { lock: d.sx === d.sy && d.sy === d.sz, target, w, hue: fr.hue, sat: fr.sat, bri: fr.bri });
     delete m.exact;
+    // shear (a non-uniform scale before a rotation, or an "m" matrix) is kept exactly as the map's own matrix
+    if (!d.exact) { setMapLinear(m, fr.M.slice(0, 9)); notes.add('a sheared transform was kept as a matrix (m)'); }
     if (fr.color) { m.color = fr.color; m.setc = true; if (fr.blendColor) notes.add('a block with both color and blend keeps the color'); }
     else if (fr.blendColor) { m.color = fr.blendColor; m.cb = fr.cb; }
     return m;

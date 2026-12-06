@@ -184,7 +184,7 @@ function tree(st, buckets, res) {
   const sizeLimit = 1e4;
 
   const rgb = [0, 0, 0], ca = [0, 0, 0], cb = [0, 0, 0];
-  const tmp = new Float64Array(12), jm = new Float64Array(12), em = new Float64Array(12);
+  const tmp = new Float64Array(12), jm = new Float64Array(12), jm2 = new Float64Array(12), em = new Float64Array(12);
   const alloc = n => {
     const o = { M: new Float64Array(n * 12), C: new Float32Array(n * 3), P: new Uint8Array(n), MT: new Uint8Array(n), R: new Uint16Array(n), CN: new Uint16Array(n * KK), LM: new Int32Array(n), n: 0 };
     if (chain) { o.A = new Float64Array(n * 12); o.VI = new Uint8Array(n); o.VA = new Float32Array(n); o.PI = new Int32Array(n); o.LIN = new Uint8Array(n); }
@@ -296,7 +296,10 @@ function tree(st, buckets, res) {
           let MM = R.mats[j];
           if (jitR > 0 || jitS > 0) {
             const js = 1 + (rnd() * 2 - 1) * jitS;
-            affFromParams(m.tx, m.ty, m.tz, m.rx + (rnd() * 2 - 1) * jitR, m.ry + (rnd() * 2 - 1) * jitR, m.rz + (rnd() * 2 - 1) * jitR,
+            if (m.mat) { // own matrix: jitter as a small rotation·scale applied before it
+              affFromParams(0, 0, 0, (rnd() * 2 - 1) * jitR, (rnd() * 2 - 1) * jitR, (rnd() * 2 - 1) * jitR, js, js, js, jm2);
+              affMul(R.mats[j], jm2, jm);
+            } else affFromParams(m.tx, m.ty, m.tz, m.rx + (rnd() * 2 - 1) * jitR, m.ry + (rnd() * 2 - 1) * jitR, m.rz + (rnd() * 2 - 1) * jitR,
               m.sx * js, m.sy * js, m.sz * js, jm);
             MM = jm;
           }

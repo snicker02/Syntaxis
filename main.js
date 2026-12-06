@@ -4,7 +4,8 @@ import { generate, VARIATIONS, makeChaosIterator, usesInversion, MATERIALS } fro
 import { PRIMS } from './engine/meshes.js';
 import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps } from './engine/presets.js';
 import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMeshOBJ } from './engine/export.js';
-import { mulberry32, hexToRgb } from './engine/math.js';
+import { mulberry32, hexToRgb, affFromMap, decomposeLinear } from './engine/math.js';
+import { TriEditor, triState, PLANES } from './ui/triangles.js';
 import { Flame } from './engine/flame.js';
 import { importEisen } from './engine/eisen-import.js';
 import { serialize as scriptOf, parse as parseScript, SYNTAX_HELP } from './engine/script.js';
@@ -14,7 +15,7 @@ import { drawRuleGraph } from './ui/graphview.js';
 import { PathTracer } from './engine/pathtracer.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.6.2';
+const VERSION = '1.7.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -378,7 +379,7 @@ function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.
 const syncers = [];
 function onChange(kind) {
   if (kind === 'live') { lsSet('render', R); ptReset = true; requestRender(); }
-  else if (kind === 'map') { renderer.setMapOverlay(curMaps(), sel); requestRender(); requestRegen(); refreshChips(); syncScript(); refreshGraph(); }
+  else if (kind === 'map') { renderer.setMapOverlay(curMaps(), sel); requestRender(); requestRegen(); refreshChips(); syncScript(); refreshGraph(); if (triEd) { triEd.draw(); refreshTriFields(); } }
   else if (kind === 'regen') { requestRegen(); syncScript(); refreshGraph(); }
   else if (kind === 'save') lsSet('render', R);
 }
@@ -638,6 +639,80 @@ function refreshChips() {
     chipsBox.append(c);
   });
 }
+// ------------------------------------------------------------------ triangle editor (Campfire-style)
+// One persistent box, moved into the Maps panel on every rebuild, so a drag is never cut off by a rebuild.
+let triEd = null, triBox = null, triFields = null, triRows = [], triMapsRef = null, triHadMat = null, triNeedRebuild = false;
+function triSelect(i) {
+  sel = i; refreshChips(); renderer.setMapOverlay(curMaps(), sel); requestRender();
+  triEd.draw(); triNeedRebuild = true; // the rest of the panel follows when the pointer is released
+}
+function triChanged(final) {
+  syncers.forEach(f => f()); onChange('map');
+  if (final) { const m = curMaps()[sel]; if (!!(m && m.mat) !== triHadMat) buildMaps(); }
+}
+function refreshTriFields() {
+  const m = curMaps()[sel];
+  if (!triFields || !m || m.kind === 'invert') return;
+  const A = affFromMap(m);
+  for (const [inp, get] of triRows) if (document.activeElement !== inp) inp.value = (+get(A)).toFixed(4);
+}
+function buildTriFields() {
+  triFields.innerHTML = ''; triRows = [];
+  const m = curMaps()[sel];
+  if (!m || m.kind === 'invert') { triFields.append(el('div', 'note', m ? 'Inversions show as dashed circles; edit them with the sliders.' : '')); return; }
+  const [a, bb] = PLANES[triState.plane], an = 'xyz'[a], bn = 'xyz'[bb];
+  triFields.append(el('span'), el('span', 'h', an), el('span', 'h', bn));
+  const rows = [[an.toUpperCase(), A => A[3 * a + a], A => A[3 * a + bb], (L, t, v, w) => { L[3 * a + a] = v; L[3 * a + bb] = w; }],
+    [bn.toUpperCase(), A => A[3 * bb + a], A => A[3 * bb + bb], (L, t, v, w) => { L[3 * bb + a] = v; L[3 * bb + bb] = w; }],
+    ['O', A => A[9 + a], A => A[9 + bb], (L, t, v, w) => { t[a] = v; t[bb] = w; }]];
+  for (const [lab, g1, g2, put] of rows) {
+    triFields.append(el('span', 'h', lab));
+    const ins = [g1, g2].map(g => { const inp = el('input'); inp.type = 'number'; inp.step = 0.01; triFields.append(inp); triRows.push([inp, g]); return inp; });
+    for (const inp of ins) inp.addEventListener('change', () => {
+      const v = parseFloat(ins[0].value), w = parseFloat(ins[1].value);
+      if (!isFinite(v) || !isFinite(w)) return;
+      const B = triEd.base(sel); put(B.L, B.t, v, w); triEd.apply(sel, B.L, B.t); triEd.draw(); triChanged(true);
+    });
+  }
+  refreshTriFields();
+}
+function mountTriBox(parent) {
+  if (!triBox) {
+    triBox = document.createElement('details'); triBox.className = 'tribox'; triBox.open = lsGet('triOpen', true);
+    const sum = document.createElement('summary'); sum.textContent = 'Triangles'; triBox.append(sum);
+    const bar = el('div', 'tribar');
+    const seg = (items, key, after) => {
+      const sp = el('span', 'seg');
+      for (const [v, l, t] of items) {
+        const bt = el('button', triState[key] === v ? 'on' : null, l); if (t) bt.title = t;
+        bt.addEventListener('click', () => { triState[key] = v; sp.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === bt)); if (after) after(); });
+        sp.append(bt);
+      }
+      return sp;
+    };
+    bar.append(seg([['XY', 'XY', 'Front: x right, y up'], ['YZ', 'YZ', 'Side: y right, z up'], ['ZX', 'ZX', 'Top: x right, z up']], 'plane', () => { triEd.fit(); buildTriFields(); }));
+    bar.append(seg([['move', 'Move'], ['rotate', 'Rotate'], ['scale', 'Scale']], 'mode'));
+    button(bar, 'Fit', () => triEd.fit(), 'Fit all triangles in view (or double-click)');
+    triBox.append(bar);
+    const cv = el('canvas', 'tricanvas'); triBox.append(cv);
+    triBox.append(el('div', 'trihint', coarse
+      ? 'drag corners / inside · two fingers pan · pinch zoom · double-tap fits'
+      : 'corners reshape (O moves the origin) · inside: drag mode · right-drag rotates · wheel on the selected one scales · drag empty space pans · wheel zooms · double-click fits'));
+    const ops = el('div', 'btns small');
+    for (const [o, l, t] of [['rotL', '⟲ 15°'], ['rotR', '⟳ 15°'], ['up', '×1.1'], ['down', '×0.9'], ['flipX', 'Flip H', 'Mirror the first axis'], ['flipY', 'Flip V', 'Mirror the second axis'], ['reset', 'Reset', 'Identity: no move, rotation or scale']]) button(ops, l, () => triEd.op(o), t);
+    triBox.append(ops);
+    triFields = el('div', 'affine'); triBox.append(triFields);
+    triBox.addEventListener('toggle', () => { lsSet('triOpen', triBox.open); if (triBox.open) { triState.fitted = false; triEd.resize(); } });
+    parent.append(triBox);
+    triEd = new TriEditor(cv, { maps: () => curMaps(), sel: () => sel, select: triSelect, mapOf: i => curMaps()[i], changed: triChanged,
+      idle: () => { if (triNeedRebuild) { triNeedRebuild = false; buildMaps(); } } });
+  } else parent.append(triBox);
+  const maps = curMaps(), m = maps[sel];
+  triHadMat = !!(m && m.mat);
+  if (maps !== triMapsRef) { triMapsRef = maps; if (triBox.open) triEd.fit(); } // another rule or a new structure
+  else triEd.draw();
+  buildTriFields();
+}
 function buildMaps() {
   const b = body('sec-maps');
   const maps = curMaps();
@@ -666,6 +741,7 @@ function buildMaps() {
   }, 'Randomize this map');
   const ov = el('div', 'btns'); b.append(ov);
   check(ov, R, 'showMaps', 'Show maps in view', 'live', () => renderer.setMapOverlay(curMaps(), sel));
+  mountTriBox(b);
   if (!maps.length) { b.append(el('div', 'note', 'This rule has no maps — it only draws (a terminal rule).')); return; }
   const cur = () => curMaps()[sel];
   const inv = cur().kind === 'invert';
@@ -681,12 +757,26 @@ function buildMaps() {
     slider(b, cur, 'ir', 'Radius', 0.01, 4, 0.005, 'map');
     b.append(el('div', 'note', 'x → c + r²(x − c)/|x − c|². Everything outside the mirror is folded inside it; spheres stay spheres. Shapes that contain the centre are skipped.'));
   } else {
+    const hasMat = !!cur().mat;
     const top2 = el('div', 'btns'); b.append(top2);
-    check(top2, cur, 'lock', 'Uniform scale', 'none', v => { if (v) { const mm = cur(); mm.sy = mm.sz = mm.sx; syncers.forEach(f => f()); onChange('map'); } });
+    if (!hasMat) check(top2, cur, 'lock', 'Uniform scale', 'none', v => { if (v) { const mm = cur(); mm.sy = mm.sz = mm.sx; syncers.forEach(f => f()); onChange('map'); } });
     b.append(el('div', 'sub2', 'Translate'));
-    slider(b, cur, 'tx', 'X', -2, 2, 0.005, 'map');
-    slider(b, cur, 'ty', 'Y', -2, 2, 0.005, 'map');
-    slider(b, cur, 'tz', 'Z', -2, 2, 0.005, 'map');
+    slider(b, cur, 'tx', 'X', -2, 2, 0.005, 'map', { after: () => triEd && triEd.draw() });
+    slider(b, cur, 'ty', 'Y', -2, 2, 0.005, 'map', { after: () => triEd && triEd.draw() });
+    slider(b, cur, 'tz', 'Z', -2, 2, 0.005, 'map', { after: () => triEd && triEd.draw() });
+    if (hasMat) {
+      b.append(el('div', 'sub2', 'Own matrix (shear)'));
+      const M9 = cur().mat, fx = v => (+v).toFixed(3);
+      b.append(el('div', 'note', `This map is sheared (a triangle corner was dragged off square, or the script has an <b>m</b> matrix), so it keeps its own matrix and the rotate/scale sliders are off:<br><code>${[0, 1, 2].map(i => `${fx(M9[i])} ${fx(M9[3 + i])} ${fx(M9[6 + i])}`).join('<br>')}</code>`));
+      const rb = el('div', 'btns'); b.append(rb);
+      button(rb, 'Remove shear', () => {
+        const mm = cur(), d = decomposeLinear(mm.mat);
+        delete mm.mat;
+        Object.assign(mm, { rx: +d.rx.toFixed(3), ry: +d.ry.toFixed(3), rz: +d.rz.toFixed(3), sx: +d.sx.toFixed(5), sy: +d.sy.toFixed(5), sz: +d.sz.toFixed(5) });
+        mm.lock = mm.sx === mm.sy && mm.sy === mm.sz;
+        buildMaps(); onChange('map');
+      }, 'Back to translate · rotate · scale: keeps each axis’s length and the nearest rotation');
+    } else {
     b.append(el('div', 'sub2', 'Rotate (°)'));
     slider(b, cur, 'rx', 'X', -180, 180, 0.5, 'map');
     slider(b, cur, 'ry', 'Y', -180, 180, 0.5, 'map');
@@ -697,6 +787,7 @@ function buildMaps() {
     slider(b, cur, 'sy', 'Y', -1.2, 1.2, 0.0025, 'map', { after: lockAfter });
     slider(b, cur, 'sz', 'Z', -1.2, 1.2, 0.0025, 'map', { after: lockAfter });
     b.append(el('div', 'note', 'Order: translate · rotate X·Y·Z · scale — exactly EisenScript’s { x y z rx ry rz s }. Negative scale mirrors.'));
+    }
   }
   b.append(el('div', 'sub2', st.mode === 'chaos' ? 'Iteration' : 'Branching'));
   if (st.mode !== 'chaos') {
@@ -1353,6 +1444,7 @@ applyTabbed();
 resize();
 regen(true);
 requestAnimationFrame(tick);
+window.__triPts = i => { const T = triEd.tri(curMaps()[i]); return { O: triEd.w2s(...T.O), X: triEd.w2s(...T.X), Y: triEd.w2s(...T.Y) }; };
 window.__syntaxis = {
   get st() { return st; }, get result() { return result; }, get flame() { return flame; }, get solid() { return solidMesh; },
   renderer, loadState, regen, PRESETS, presetState, buildSolidMesh, doImport, R: () => R, get pt() { return pt; }, get ptJob() { return ptJob; }, savePNG,
