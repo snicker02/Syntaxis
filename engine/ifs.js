@@ -100,6 +100,34 @@ export function invertFrame(M, cx, cy, cz, R, out) {
   return true;
 }
 
+// ---------------------------------------------------------------- gradients
+// st.grad = { name, stops: [[t, '#rrggbb'], …] } (an Iris gradient as its fewest stops, linear in sRGB) or null.
+// gradLut(st, fallback): 256 RGB triples 0..1 — the Iris gradient, or start→end in RGB when fallback and none is set.
+export function gradLut(st, fallback = true) {
+  let stops = st.grad && Array.isArray(st.grad.stops) && st.grad.stops.length ? st.grad.stops : null;
+  if (!stops) { if (!fallback) return null; stops = [[0, st.base], [1, st.end]]; }
+  stops = stops.map(([t, c]) => [Math.min(1, Math.max(0, +t || 0)), hexToRgb(c)]).sort((a, b) => a[0] - b[0]);
+  const lut = new Float32Array(256 * 3);
+  for (let i = 0; i < 256; i++) {
+    const t = i / 255;
+    let k = 0; while (k < stops.length - 1 && stops[k + 1][0] < t) k++;
+    const [t0, c0] = stops[k], [t1, c1] = stops[Math.min(k + 1, stops.length - 1)];
+    const u = t1 > t0 ? Math.min(1, Math.max(0, (t - t0) / (t1 - t0))) : 0;
+    for (let j = 0; j < 3; j++) lut[i * 3 + j] = t <= stops[0][0] ? stops[0][1][j] : t >= stops[stops.length - 1][0] ? stops[stops.length - 1][1][j] : c0[j] + (c1[j] - c0[j]) * u;
+  }
+  return lut;
+}
+export function lutAt(lut, t, out) {
+  const x = Math.min(255, Math.max(0, t * 255)), i = Math.floor(x), f = x - i, j = Math.min(255, i + 1);
+  out[0] = lut[i * 3] + (lut[j * 3] - lut[i * 3]) * f;
+  out[1] = lut[i * 3 + 1] + (lut[j * 3 + 1] - lut[i * 3 + 1]) * f;
+  out[2] = lut[i * 3 + 2] + (lut[j * 3 + 2] - lut[i * 3 + 2]) * f;
+  return out;
+}
+// "Gradient by map" (flame-style): each enabled map of a rule sits at an even spot along the gradient; every
+// step moves a node's colour coordinate that fraction of the way toward the map's spot (Colour speed = blend).
+const mapSpots = maps => maps.map((m, i) => (maps.length > 1 ? i / (maps.length - 1) : 0.5));
+
 // ---------------------------------------------------------------- variations on frames
 // g(q) = q + a·(V(q) − q). A frame (origin pt, axes J as 3 columns) is pushed through g:
 // the origin moves exactly and the axes take g's Jacobian (central differences), so each shape is
@@ -152,6 +180,7 @@ function tree(st, buckets, res) {
   const ps = +st.primScale || 1, pa = +st.primAspect || 1;
   const rootPrim = PRIM_INDEX[st.prim] ?? 0;
   const mode = st.colorMode, blend = +st.blend;
+  const lut = mode === 'index' ? gradLut(st) : mode === 'depth' ? gradLut(st, false) : null;
   const plateIdx = PRIM_INDEX.plate, plateAbs = Math.max(0, +st.plateAbs || 0);
 
   let gid = 0;
@@ -170,6 +199,7 @@ function tree(st, buckets, res) {
       mprim: maps.map(m => m.prim && m.prim !== 'inherit' ? PRIM_INDEX[m.prim] : -1),
       gids: maps.map(() => gid++),
       vid: maps.map(m => (m.kind !== 'invert' && m.vamt > 0 ? VARI_ID[m.vari] || 0 : 0)), vamt: maps.map(m => Math.min(1, Math.max(0, +m.vamt || 0))),
+      spot: mapSpots(maps),
       tgt: maps.map(m => (graph ? Math.min(src.length - 1, Math.max(0, m.target | 0)) : 0)),
       one: r.pick === 'one' && maps.length > 0, cum, tw,
       mat: MAT_CODE[r.material] || 0, mmat: maps.map(m => MAT_CODE[m.material] || 0),
@@ -207,7 +237,7 @@ function tree(st, buckets, res) {
   const starts = startFrames(st);
   let cur = alloc(starts.length);
   starts.forEach((F, i) => {
-    cur.M.set(F, i * 12); cur.C.set(rules[0].enterHsv || baseHsv, i * 3);
+    cur.M.set(F, i * 12); cur.C.set(mode === 'index' ? [0.5, 0, 0] : rules[0].enterHsv || baseHsv, i * 3);
     cur.P[i] = rootPrim; cur.R[i] = 0; cur.LM[i] = -1;
     if (rules[0].slot >= 0) cur.CN[i * KK + rules[0].slot] = 1;
   });
@@ -217,7 +247,9 @@ function tree(st, buckets, res) {
 
   const emit = (i, rule, lvl) => {
     if (emitted >= budget) return;
-    if (mode === 'depth') {
+    if (mode === 'index') lutAt(lut, cur.C[i * 3], rgb);
+    else if (mode === 'depth' && lut) lutAt(lut, D > 0 ? lvl / D : 0, rgb);
+    else if (mode === 'depth') {
       const t = D > 0 ? lvl / D : 0;
       let dh = endHsv[0] - baseHsv[0];
       if (st.hueLong) { if (dh >= 0) dh -= 360; } else { if (dh > 180) dh -= 360; if (dh < -180) dh += 360; }
@@ -250,7 +282,7 @@ function tree(st, buckets, res) {
       if (R.slot < 0 || cur.CN[i * KK + R.slot] <= R.maxDepth) return r;
       if (R.fallback < 0 || R.fallback >= rules.length) return -1;
       r = R.fallback; cur.R[i] = r;
-      const eh = rules[r].enterHsv; if (eh) { cur.C[i * 3] = eh[0]; cur.C[i * 3 + 1] = eh[1]; cur.C[i * 3 + 2] = eh[2]; }
+      const eh = mode === 'index' ? null : rules[r].enterHsv; if (eh) { cur.C[i * 3] = eh[0]; cur.C[i * 3 + 1] = eh[1]; cur.C[i * 3 + 2] = eh[2]; }
     }
     return -1;
   };
@@ -322,8 +354,9 @@ function tree(st, buckets, res) {
         if (!(sz < sizeLimit) || !isFinite(out[9] + out[10] + out[11])) continue;
         if (minSize > 0 && sz * ps < minSize) continue;
         const c = nxt.n * 3, t = R.tgt[j];
-        const eh = graph && t !== r ? rules[t].enterHsv : null;
-        if (eh) { nxt.C[c] = eh[0]; nxt.C[c + 1] = eh[1]; nxt.C[c + 2] = eh[2]; }
+        const eh = graph && t !== r && mode !== 'index' ? rules[t].enterHsv : null;
+        if (mode === 'index') { nxt.C[c] = h + (R.spot[j] - h) * blend; nxt.C[c + 1] = 0; nxt.C[c + 2] = 0; }
+        else if (eh) { nxt.C[c] = eh[0]; nxt.C[c + 1] = eh[1]; nxt.C[c + 2] = eh[2]; }
         else if (mode === 'map') {
           hsvToRgb(h, s, v, ca); const mh = R.hsv[j]; hsvToRgb(mh[0], mh[1], mh[2], cb);
           const hh = rgbToHsv(ca[0] + (cb[0] - ca[0]) * blend, ca[1] + (cb[1] - ca[1]) * blend, ca[2] + (cb[2] - ca[2]) * blend);
@@ -402,6 +435,8 @@ export function makeChaosIterator(st, opts = {}) {
   const base = hexToRgb(st.base), end = hexToRgb(st.end);
   const blend = Math.max(0.02, +st.blend);
   const depthMode = st.colorMode === 'depth' && opts.radius;
+  const indexMode = st.colorMode === 'index', lut = indexMode || depthMode ? gradLut(st) : null, spots = mapSpots(maps);
+  let ci = 0.5; const lc = [0, 0, 0];
   const p = [rnd() - .5, rnd() - .5, rnd() - .5], q = [0, 0, 0], v = [0, 0, 0], c = base.slice();
   let last = -1;
   const pick = () => { const x = rnd() * tw; let j = 0; while (j < cum.length - 1 && cum[j] < x) j++; return j; };
@@ -426,6 +461,7 @@ export function makeChaosIterator(st, opts = {}) {
     }
     last = j;
     if (!(Math.abs(p[0]) + Math.abs(p[1]) + Math.abs(p[2]) < 1e5)) { p[0] = rnd() - .5; p[1] = rnd() - .5; p[2] = rnd() - .5; last = -1; return false; }
+    if (indexMode) { ci += (spots[j] - ci) * blend; return true; }
     const mc = cols[j];
     c[0] += (mc[0] - c[0]) * blend; c[1] += (mc[1] - c[1]) * blend; c[2] += (mc[2] - c[2]) * blend;
     return true;
@@ -440,9 +476,10 @@ export function makeChaosIterator(st, opts = {}) {
         if (!step()) continue;
         const o = k * 6;
         out[o] = p[0]; out[o + 1] = p[1]; out[o + 2] = p[2];
-        if (depthMode) {
+        if (indexMode) { lutAt(lut, ci, lc); out[o + 3] = lc[0]; out[o + 4] = lc[1]; out[o + 5] = lc[2]; }
+        else if (depthMode) {
           const t = Math.min(1, Math.hypot(p[0] - opts.center[0], p[1] - opts.center[1], p[2] - opts.center[2]) / opts.radius);
-          out[o + 3] = base[0] + (end[0] - base[0]) * t; out[o + 4] = base[1] + (end[1] - base[1]) * t; out[o + 5] = base[2] + (end[2] - base[2]) * t;
+          lutAt(lut, t, lc); out[o + 3] = lc[0]; out[o + 4] = lc[1]; out[o + 5] = lc[2];
         } else { out[o + 3] = c[0]; out[o + 4] = c[1]; out[o + 5] = c[2]; }
         k++;
       }
@@ -474,10 +511,10 @@ function chaos(st, buckets, res) {
   }
   if (pts && made) { // recolour by distance from the cloud's robust centre
     const b = robustBounds([buckets[prim].out()]);
-    const base = hexToRgb(st.base), end = hexToRgb(st.end), a = buckets[prim].a;
+    const lut = gradLut(st), a = buckets[prim].a, lc = [0, 0, 0];
     for (let i = 0; i < made; i++) {
       const t = Math.min(1, Math.hypot(pts[i * 3] - b.center[0], pts[i * 3 + 1] - b.center[1], pts[i * 3 + 2] - b.center[2]) / b.radius), o = i * 16;
-      a[o + 3] = base[0] + (end[0] - base[0]) * t; a[o + 7] = base[1] + (end[1] - base[1]) * t; a[o + 11] = base[2] + (end[2] - base[2]) * t;
+      lutAt(lut, t, lc); a[o + 3] = lc[0]; a[o + 7] = lc[1]; a[o + 11] = lc[2];
     }
   }
 }

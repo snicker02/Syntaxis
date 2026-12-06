@@ -2,7 +2,7 @@
 // MIT © 2026 Brad Stefanov (snicker02)
 
 import { PRIMS, buildMesh, PLATE_T } from './meshes.js';
-import { rulesFor } from './ifs.js';
+import { rulesFor, gradLut, lutAt } from './ifs.js';
 
 const f = v => (Math.abs(v) < 5e-7 ? '0' : (+(+v).toFixed(5)).toString());
 
@@ -178,6 +178,11 @@ const trOf = (m, st) => {
     if (m.cb > 0) t.push(`blend ${m.color} ${f(m.cb)}`);
   } else if (st.colorMode === 'map') t.push(`blend ${m.color} ${f(st.blend)}`);
   else if (st.colorMode === 'depth') t.push('hue ' + f(depthHueStep(st)));
+  else if (st.colorMode === 'index') { // flame-style: blend toward the gradient colour at this map's spot
+    const r = rulesFor(st).find(r => r.maps.includes(m)), on = r ? r.maps.filter(x => x.on) : [m], i = on.indexOf(m);
+    const c = lutAt(gradLut(st), on.length > 1 ? i / (on.length - 1) : 0.5, [0, 0, 0]);
+    t.push(`blend #${c.map(v => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0')).join('')} ${f(st.blend)}`);
+  }
   return t.join(' ');
 };
 const startLine = (st, color, name) => {
@@ -200,7 +205,8 @@ function commonNotes(st, maps) {
   if (maps.some(m => m.kind !== 'invert' && m.mat)) notes.push('sheared maps are written as "m" matrices: Structure Synth multiplies them in; BrowserSynth replaces the whole current matrix with them (its own bug), so those parts land in the wrong place there');
   if (maps.some(m => m.kind !== 'invert' && m.vamt > 0 && m.vari && m.vari !== 'linear')) notes.push('flame-style variations (bends) have no EisenScript equivalent; the maps were exported unbent');
   if (maps.some(m => m.kind === 'invert')) notes.push('sphere-inversion maps have no EisenScript equivalent and were left out');
-  if (st.colorMode === 'depth') notes.push('depth gradient colouring is approximated with hue steps');
+  if (st.colorMode === 'depth') notes.push('depth gradient colouring is approximated with hue steps' + (st.grad ? ' between the start and end colours (the Iris gradient is not carried over)' : ''));
+  if (st.colorMode === 'index') notes.push('gradient-by-map colouring is approximated by blending toward each map’s gradient colour');
   if (maps.some(m => m.material && m.material !== 'inherit') || (st.rules || []).some(r => r.material && r.material !== 'inherit')) notes.push('materials (glass, metal…) are Syntaxis render settings and are not exported');
   return notes;
 }

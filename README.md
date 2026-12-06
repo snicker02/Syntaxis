@@ -115,6 +115,29 @@ identity, and the faint quads show where each child box lands.
   instead of approximating them. BrowserSynth's own `m` replaces the whole current matrix (a BrowserSynth bug), so sheared
   maps only export correctly to Structure Synth; the export says so.
 
+### Grid (triangle editor)
+The grid under the triangles is Campfire's (`ui/grid.js`): square, dots, triangular, isometric, hexagonal, polar,
+log-polar and sunflower spirals, with size, subdivisions, spokes, angle and opacity. With **Snap** on:
+- **Corners and moves:** a dragged corner, or the whole triangle by its O corner, is pulled to the grid's nodes and lines.
+- **Rotate and scale:** rotation snaps to the grid's angles, and scaling snaps to its spacing.
+- **Alt** drags freely.
+
+The grid is an editor aid saved in the browser, not in the structure.
+
+## Gradients (Iris)
+**Colour → Gradient by depth** and the new **Gradient by map (flame-style)** can use a gradient from **Iris**, the
+shared snicker02 gradient library (your saved gradients plus its community collections):
+- **Picking:** use **Iris…** or 🎲. **Save to Iris** puts the current gradient into your library, **Two colours** goes back to start → end, and **Reverse** flips it.
+- **Storage:** the pick is stored in the structure as its fewest stops (`set gradient "Name" 0 #hex … 1 #hex` in the script), so it
+  travels with share links, undo and the script.
+- **Gradient by map:** each map owns an even spot along the gradient, and every copy drifts toward the spots of the maps that
+  made it, by **Colour speed** (flame colouring). It works in tree, graph and chaos modes, including the flame density render.
+  EisenScript export approximates it with a blend toward each map's gradient colour.
+
+## Shelf
+**⇄ Shelf** (header) puts the current view on the shared snicker02 image shelf: the raster, path-traced or flame image, whichever is
+showing. From there it can go to any other shelf app. Images stay in your browser.
+
 ## Flame-style variations in every mode
 A map with a variation is `V ∘ A`: the affine transform, then a nonlinear warp, blended by **Var. amount**
 (0 = plain affine). It is the same map the chaos game iterates, so a Tree or Graph structure and the chaos-game
@@ -254,6 +277,8 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.8.0**: Campfire's snapping **grid** in the triangle editor. **Iris** gradients for depth colouring, plus a new flame-style
+  **Gradient by map** colour mode. **⇄ Shelf** button for the shared image shelf.
 - **1.7.0**: Campfire-style **triangle editor** for maps (XY / YZ / ZX planes; Move / Rotate / Scale drag modes, right-drag
   rotate, wheel scale, corner reshaping). Exact **shear** as a map matrix (`m` in the script and in EisenScript import and export).
 - **1.6.2**: five more starter presets: Simple Ring, Spiral, Slices, Branch and Triangle.

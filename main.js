@@ -1,11 +1,12 @@
 // Syntaxis — IFS structure synth. MIT © 2026 Brad Stefanov (snicker02)
 import { Renderer } from './engine/renderer.js';
-import { generate, VARIATIONS, makeChaosIterator, usesInversion, MATERIALS } from './engine/ifs.js';
+import { generate, VARIATIONS, makeChaosIterator, usesInversion, MATERIALS, gradLut } from './engine/ifs.js';
 import { PRIMS } from './engine/meshes.js';
 import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps } from './engine/presets.js';
 import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMeshOBJ } from './engine/export.js';
 import { mulberry32, hexToRgb, affFromMap, decomposeLinear } from './engine/math.js';
 import { TriEditor, triState, PLANES } from './ui/triangles.js';
+import { GRID_TYPES, GRID_DEFAULTS, GRID_USES } from './ui/grid.js';
 import { Flame } from './engine/flame.js';
 import { importEisen } from './engine/eisen-import.js';
 import { serialize as scriptOf, parse as parseScript, SYNTAX_HELP } from './engine/script.js';
@@ -15,7 +16,7 @@ import { drawRuleGraph } from './ui/graphview.js';
 import { PathTracer } from './engine/pathtracer.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.7.0';
+const VERSION = '1.8.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -272,6 +273,15 @@ function ptRun() {
     if (!stepped || performance.now() - ptStatT > 250 || T.spp >= R.ptSpp) { ptStatT = performance.now(); updateStats(); }
   }
 }
+// Draw what the view shows, without overlays, so the canvas can be read in the same task (no preserveDrawingBuffer).
+function renderNow() {
+  if (flameActive() && flamePix && flamePix.length === canvas.width * canvas.height * 4) renderer.drawImage(flamePix, canvas.width, canvas.height, R);
+  else if (ptWanted() && pt && pt.ok && ptSceneReady()) {
+    const T = pt.ensureView(Math.max(1, Math.round(canvas.width * R.ptScale)), Math.max(1, Math.round(canvas.height * R.ptScale)), R.ptBands);
+    if (T.spp > 0) pt.present(T, R.ptExposure, canvas.width, canvas.height); else { const o = renderOpts(); o.hideOverlay = true; renderer.render(o); }
+  } else { const o = renderOpts(); o.hideOverlay = true; renderer.render(o); }
+  dirty = true;
+}
 function finishPtJob() {
   const J = ptJob; ptJob = null;
   const px = pt.readPixels(J.T, R.ptExposure);
@@ -430,12 +440,12 @@ function check(parent, obj, key, label, kind, after) {
   syncers.push(() => { c.checked = !!get()[key]; });
   return lab;
 }
-function color(parent, obj, key, label, kind) {
+function color(parent, obj, key, label, kind, after) {
   const row = el('div', 'row wide'); row.append(el('span', 'lab', label));
   const c = el('input'); c.type = 'color';
   const get = getter(obj);
   c.value = get()[key];
-  c.addEventListener('input', () => { get()[key] = c.value; onChange(kind); });
+  c.addEventListener('input', () => { get()[key] = c.value; if (after) after(c.value); onChange(kind); });
   row.append(c); parent.append(row);
   syncers.push(() => { c.value = get()[key]; });
   return row;
@@ -641,6 +651,26 @@ function refreshChips() {
 }
 // ------------------------------------------------------------------ triangle editor (Campfire-style)
 // One persistent box, moved into the Maps panel on every rebuild, so a drag is never cut off by a rebuild.
+// the editing grid (Campfire's): an editor setting kept in the browser, not in the structure
+const triGrid = Object.assign({}, GRID_DEFAULTS, lsGet('triGrid', {}));
+let triGridBox = null;
+function buildTriGrid() {
+  const box = triGridBox; box.innerHTML = '';
+  const G = triGrid, upd = () => { lsSet('triGrid', G); triEd.draw(); };
+  const top = el('div', 'btns'); box.append(top);
+  check(top, G, 'on', 'Grid', 'none', () => { upd(); buildTriGrid(); });
+  check(top, G, 'snap', 'Snap', 'none', () => { upd(); buildTriGrid(); });
+  top.lastChild.title = 'Dragged corners (or the whole triangle, by its O corner) snap to the grid; rotating snaps to its angles, scaling to its spacing. Hold Alt to drag freely.';
+  if (!G.on) return;
+  select(box, G, 'type', 'Grid type', GRID_TYPES.filter(t => t[0] !== 'golden'), 'none', () => { upd(); buildTriGrid(); });
+  const uses = k => GRID_USES[k].includes(G.type), after = { after: upd };
+  if (uses('size')) slider(box, G, 'size', 'Grid size', 0.05, 4, 0.05, 'none', after);
+  if (uses('sub')) slider(box, G, 'sub', 'Subdivisions', 1, 10, 1, 'none', { int: true, after: upd });
+  if (uses('spokes')) slider(box, G, 'spokes', 'Spokes', 4, 72, 1, 'none', { int: true, after: upd });
+  if (uses('angle')) slider(box, G, 'angle', 'Grid angle°', -180, 180, 1, 'none', after);
+  slider(box, G, 'opacity', 'Grid opacity', 0.05, 1, 0.01, 'none', after);
+  if (G.snap) slider(box, G, 'strength', 'Snap strength', 0, 1, 0.01, 'none', after);
+}
 let triEd = null, triBox = null, triFields = null, triRows = [], triMapsRef = null, triHadMat = null, triNeedRebuild = false;
 function triSelect(i) {
   sel = i; refreshChips(); renderer.setMapOverlay(curMaps(), sel); requestRender();
@@ -697,15 +727,17 @@ function mountTriBox(parent) {
     const cv = el('canvas', 'tricanvas'); triBox.append(cv);
     triBox.append(el('div', 'trihint', coarse
       ? 'drag corners / inside · two fingers pan · pinch zoom · double-tap fits'
-      : 'corners reshape (O moves the origin) · inside: drag mode · right-drag rotates · wheel on the selected one scales · drag empty space pans · wheel zooms · double-click fits'));
+      : 'corners reshape (O moves the origin) · inside: drag mode · right-drag rotates · wheel on the selected one scales · drag empty space pans · wheel zooms · double-click fits · Alt: no snapping'));
     const ops = el('div', 'btns small');
     for (const [o, l, t] of [['rotL', '⟲ 15°'], ['rotR', '⟳ 15°'], ['up', '×1.1'], ['down', '×0.9'], ['flipX', 'Flip H', 'Mirror the first axis'], ['flipY', 'Flip V', 'Mirror the second axis'], ['reset', 'Reset', 'Identity: no move, rotation or scale']]) button(ops, l, () => triEd.op(o), t);
     triBox.append(ops);
     triFields = el('div', 'affine'); triBox.append(triFields);
+    triGridBox = el('div', 'trigrid'); triBox.append(triGridBox);
     triBox.addEventListener('toggle', () => { lsSet('triOpen', triBox.open); if (triBox.open) { triState.fitted = false; triEd.resize(); } });
     parent.append(triBox);
     triEd = new TriEditor(cv, { maps: () => curMaps(), sel: () => sel, select: triSelect, mapOf: i => curMaps()[i], changed: triChanged,
-      idle: () => { if (triNeedRebuild) { triNeedRebuild = false; buildMaps(); } } });
+      idle: () => { if (triNeedRebuild) { triNeedRebuild = false; buildMaps(); } }, grid: () => triGrid });
+    buildTriGrid();
   } else parent.append(triBox);
   const maps = curMaps(), m = maps[sel];
   triHadMat = !!(m && m.mat);
@@ -846,11 +878,60 @@ function buildShape() {
 
 function buildColour() {
   const b = body('sec-colour');
-  select(b, st, 'colorMode', 'Colour mode', [['hsv', 'Hue/sat/bright shifts per map'], ['map', 'Blend toward map colours'], ['depth', st.mode === 'chaos' ? 'Gradient by radius' : 'Gradient by depth']], 'regen', () => buildColour());
-  color(b, st, 'base', st.colorMode === 'depth' ? 'Start colour' : 'Base colour', 'regen');
-  if (st.colorMode === 'depth') { color(b, st, 'end', 'End colour', 'regen'); if (st.mode !== 'chaos') check(b, st, 'hueLong', 'Long way round the hue wheel', 'regen'); }
+  select(b, st, 'colorMode', 'Colour mode', [['hsv', 'Hue/sat/bright shifts per map'], ['map', 'Blend toward map colours'], ['depth', st.mode === 'chaos' ? 'Gradient by radius' : 'Gradient by depth'], ['index', 'Gradient by map (flame-style)']], 'regen', () => buildColour());
+  const gradMode = st.colorMode === 'depth' || st.colorMode === 'index';
+  if (gradMode) buildGradient(b);
+  if (!gradMode || !st.grad) {
+    color(b, st, 'base', gradMode ? 'Start colour' : 'Base colour', 'regen', () => gradMode && drawGradStrip());
+    if (gradMode) { color(b, st, 'end', 'End colour', 'regen', () => drawGradStrip()); if (st.colorMode === 'depth' && st.mode !== 'chaos') check(b, st, 'hueLong', 'Long way round the hue wheel', 'regen'); }
+  }
   if (st.colorMode === 'map') slider(b, st, 'blend', 'Blend', 0, 1, 0.01, 'regen');
+  if (st.colorMode === 'index') {
+    slider(b, st, 'blend', 'Colour speed', 0.02, 1, 0.01, 'regen', { title: 'How far each step moves a copy’s colour toward its map’s spot on the gradient (flames call it colour speed)' });
+    b.append(el('div', 'note', 'Each map owns an even spot along the gradient (M1 at the start, the last map at the end); every copy drifts toward the spots of the maps that made it, as flame colouring does.' + (st.mode === 'graph' ? ' Rule colours are not used in this mode.' : '')));
+  }
   b.append(el('div', 'note', st.mode === 'chaos' && st.colorMode === 'hsv' ? 'Chaos mode: each map’s colour is the base colour pushed by its hue/sat/bright settings.' : st.mode === 'graph' ? 'Rules can also set a colour on entry (Rules tab).' : 'Per-map colour settings live in the Maps tab.'));
+}
+
+// Iris: the shared snicker02 gradient library (snicker02.github.io/shared/gradients.js). A pick is stored in the
+// structure as its fewest stops (st.grad), so it travels with the script, share links and undo.
+let gradStrip = null;
+function drawGradStrip() {
+  if (!gradStrip) return;
+  const lut = gradLut(st), g = gradStrip.getContext('2d'), w = gradStrip.width = 256, h = gradStrip.height = 1;
+  const id = g.createImageData(w, h);
+  for (let i = 0; i < 256; i++) id.data.set([lut[i * 3] * 255, lut[i * 3 + 1] * 255, lut[i * 3 + 2] * 255, 255], i * 4);
+  g.putImageData(id, 0, 0);
+}
+function buildGradient(b) {
+  b.append(el('div', 'sub2', 'Gradient'));
+  gradStrip = el('canvas', 'gradstrip'); b.append(gradStrip); drawGradStrip();
+  b.append(el('div', 'note', st.grad ? `Iris: <b>${String(st.grad.name || 'gradient').replace(/</g, '&lt;')}</b>` : 'Two colours (start → end). Pick an Iris gradient for more.'));
+  const row = el('div', 'btns'); b.append(row);
+  const SG = window.SnickerGradients;
+  if (SG && SG.buttons) {
+    const [pick, rand] = SG.buttons({
+      title: 'Gradient for this structure',
+      onPick: (rec, how) => {
+        const stops = SG.stops(rec, 24).map(x => [+(+x.t).toFixed(4), x.c.toLowerCase()]);
+        st.grad = { name: String(rec.name || 'gradient').replace(/_/g, ' '), stops };
+        buildColour(); onChange('regen');
+        flash(`${how === 'random' ? '🎲 ' : ''}${rec.name}${rec.collection ? ' — ' + rec.collection : ''}`);
+      },
+      onError: e => flash(e.message),
+    });
+    row.append(pick, rand);
+    button(row, 'Save to Iris', () => {
+      try {
+        const lut = gradLut(st), cols = [];
+        for (let i = 0; i < 256; i++) cols.push([Math.round(lut[i * 3] * 255), Math.round(lut[i * 3 + 1] * 255), Math.round(lut[i * 3 + 2] * 255)]);
+        const r = SG.saveLut(`Syntaxis · ${st.grad ? st.grad.name : st.name || 'gradient'}`, cols, ['syntaxis']);
+        flash(`Saved “${r.name}” to your Iris library`);
+      } catch (e) { flash(e.message); }
+    }, 'Put this gradient in your shared Iris gradient library');
+  } else b.append(el('div', 'note', 'The Iris gradient library loads from snicker02.github.io; it isn’t reachable here.'));
+  if (st.grad) button(row, 'Two colours', () => { st.grad = null; buildColour(); onChange('regen'); }, 'Back to start → end colours');
+  if (st.grad) button(row, 'Reverse', () => { st.grad.stops = st.grad.stops.map(([t, c]) => [+(1 - t).toFixed(4), c]).reverse(); buildColour(); onChange('regen'); });
 }
 
 // ------------------------------------------------------------------ Render
@@ -1321,6 +1402,16 @@ function adoptVariation(i) {
 }
 $('varbtn').addEventListener('click', openVariations);
 $('resetall').addEventListener('click', resetDefaults);
+// shared image shelf (snicker02.github.io/shared/bridge.js): "Save current" takes the current view as a PNG
+// (the path-traced or flame image when that's what's showing). Syntaxis doesn't take images in.
+if (window.SnickerShelf) {
+  const bs = $('shelfbtn'); bs.hidden = false;
+  window.SnickerShelf.mount({
+    app: 'Syntaxis', button: bs,
+    getImage: () => new Promise((res, rej) => { renderNow(); canvas.toBlob(b => (b ? res(b) : rej(new Error('encode failed'))), 'image/png'); }),
+    getMeta: () => ({ name: slug() + '.png' }),
+  });
+}
 $('varbreed').addEventListener('click', () => { if (!thumbBusy) breed(varBase || clone(st)); });
 $('varclose').addEventListener('click', () => { $('vardlg').hidden = true; });
 

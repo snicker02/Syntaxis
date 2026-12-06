@@ -33,7 +33,7 @@ const SETS = [
   ['prim', 'prim', 'word'], ['shapescale', 'primScale', 'num'], ['stretch', 'primAspect', 'num'], ['platethick', 'plateAbs', 'num'], ['detail', 'detail', 'int'],
   ['colormode', 'colorMode', 'word'], ['base', 'base', 'color'], ['end', 'end', 'color'], ['blend', 'blend', 'num'], ['huelong', 'hueLong', 'bool'],
 ];
-const WORDS = { mode: ['tree', 'graph', 'chaos'], draw: ['leaves', 'all'], pick: ['all', 'one'], chaosRender: ['prims', 'flame'], prim: PRIM_IDS, colorMode: ['hsv', 'map', 'depth'] };
+const WORDS = { mode: ['tree', 'graph', 'chaos'], draw: ['leaves', 'all'], pick: ['all', 'one'], chaosRender: ['prims', 'flame'], prim: PRIM_IDS, colorMode: ['hsv', 'map', 'depth', 'index'] };
 const ALWAYS = new Set(['mode', 'depth', 'seed', 'prim', 'colorMode', 'base']);
 
 // ------------------------------------------------------------------ serialize
@@ -84,6 +84,7 @@ export function serialize(st) {
     L.push(`set ${k} ${kind === 'num' ? fmt(v) : kind === 'bool' ? (v ? 'true' : 'false') : v}`);
   }
   if (st.jitR || st.jitS) L.push(`set jitter ${fmt(st.jitR || 0)} ${fmt(st.jitS || 0)}`);
+  if (st.grad && st.grad.stops && st.grad.stops.length) L.push(`set gradient "${String(st.grad.name || 'gradient').replace(/"/g, "'")}" ${st.grad.stops.map(([t, c]) => `${fmt(t)} ${c}`).join('  ')}`);
   if ((st.copies | 0) > 1) {
     const c = st.copyMap || {};
     L.push(`set copytransform { ${trBlock(Object.assign({}, MAP_DEFAULT, { tx: c.tx || 0, ty: c.ty || 0, tz: c.tz || 0, rx: c.rx || 0, ry: c.ry || 0, rz: c.rz || 0, sx: c.s ?? 1, sy: c.s ?? 1, sz: c.s ?? 1, color: '#ffffff' }))} }`);
@@ -208,6 +209,15 @@ export function parse(src, prev) {
       } else if (t === 'set') {
         const key = (next() || '').toLowerCase();
         if (key === 'jitter') { st.jitR = num('jitter rotation'); st.jitS = num('jitter scale'); continue; }
+        if (key === 'gradient') { // set gradient "name" t #hex t #hex …   (an Iris gradient as stops)
+          let name = 'gradient';
+          if (peek() && String(peek()).startsWith('"')) name = next().slice(1, -1);
+          const stops = [];
+          while (isNum(peek())) stops.push([num('gradient position'), hex('gradient colour')]);
+          if (stops.length < 2) fail('set gradient: needs at least two "position #colour" pairs', l);
+          st.grad = { name, stops };
+          continue;
+        }
         if (key === 'copytransform') {
           if (next() !== '{') fail('copytransform: expected "{"', l);
           const m = Object.assign({}, MAP_DEFAULT, { sx: 1, sy: 1, sz: 1 });
@@ -309,7 +319,8 @@ set draw leaves | all   (tree)    set pick all | one   (tree)
 set maxobjects 200000   set minsize 0.01   set jitter 10 0.05
 set copies 20   set copytransform { ry 18 }
 set prim box    set shapescale 1   set stretch 1   set platethick 0.01
-set colormode hsv | map | depth   set base #e8e4da   set end #3a7bd5
+set colormode hsv | map | depth | index   set base #e8e4da   set end #3a7bd5
+set gradient "Name" 0 #000000  0.5 #ff8800  1 #ffffff   (Iris gradient for depth / index colouring)
 
 rule Name [pick one] [draw leaf|always|never] [prim plate]
           [material glass] [maxdepth 8 > Other] [color #hex]
