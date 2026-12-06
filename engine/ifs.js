@@ -17,14 +17,14 @@
 
 import { affIdentity, affMul, affFromMap, affFromParams, affSize, hexToRgb, rgbToHsv, hsvToRgb, mulberry32 } from './math.js';
 import { PRIMS, PRIM_INDEX, PLATE_T } from './meshes.js';
+import { compileVar } from './variations.js';
 
 // Material codes stored in each instance's last slot (0 = default: shape table / global finish).
 export const MATERIALS = [['inherit', 'Default'], ['matte', 'Matte'], ['glossy', 'Glossy'], ['metal', 'Metal'], ['mirror', 'Mirror'], ['glass', 'Glass']];
 export const MAT_CODE = { inherit: 0, matte: 1, glossy: 2, metal: 3, mirror: 4, glass: 5 };
 
-export const VARIATIONS = ['linear', 'sinusoidal', 'spherical', 'swirl', 'bubble', 'horseshoe', 'polar', 'waves', 'twist', 'bend', 'taper'];
-const VARI_ID = Object.fromEntries(VARIATIONS.map((v, i) => [v, i]));
-export const usesVariations = st => (st.mode === 'chaos' ? st.maps : rulesFor(st).flatMap(r => r.maps)).some(m => m.on && m.kind !== 'invert' && m.vamt > 0 && VARI_ID[m.vari] > 0);
+export { VARIATIONS, VARS, VAR_BY_ID, varParams } from './variations.js';
+export const usesVariations = st => (st.mode === 'chaos' ? st.maps : rulesFor(st).flatMap(r => r.maps)).some(m => m.on && compileVar(m));
 
 class Bucket {
   constructor() { this.a = new Float32Array(16 * 1024); this.n = 0; }
@@ -133,7 +133,8 @@ const mapSpots = maps => maps.map((m, i) => (maps.length > 1 ? i / (maps.length 
 // the origin moves exactly and the axes take g's Jacobian (central differences), so each shape is
 // the local linearisation of the bend — many small pieces add up to a curved structure.
 const _v0 = [0, 0, 0], _vp = [0, 0, 0], _vm = [0, 0, 0], _Jg = new Float64Array(9), _Jt = new Float64Array(9);
-function varStep(name, a, pt, J) {
+function varStep(V, a, pt, J) { // V = { f, p } from compileVar
+  const variation = (_n, x, y, z, out) => V.f(x, y, z, V.p, out), name = null;
   const x = pt[0], y = pt[1], z = pt[2];
   const h = 1e-4 * (1 + Math.abs(x) + Math.abs(y) + Math.abs(z));
   for (let k = 0; k < 3; k++) {
@@ -164,6 +165,7 @@ function affApply(A, o, pt, J) {
 
 // ---------------------------------------------------------------- tree / graph
 function tree(st, buckets, res) {
+  const vslots = [null]; // compiled variations of this run (index 0 = none)
   const rnd = mulberry32(st.seed * 2654435761 + 1);
   const D = Math.max(0, Math.min(st.depth | 0, 1000));
   const budget = Math.max(1, st.maxObjects | 0);
@@ -198,7 +200,7 @@ function tree(st, buckets, res) {
       maps, mats: maps.map(m => affFromMap(m)), hsv: maps.map(m => hsvOf(m.color)), rgb: maps.map(m => hexToRgb(m.color || '#ffffff')),
       mprim: maps.map(m => m.prim && m.prim !== 'inherit' ? PRIM_INDEX[m.prim] : -1),
       gids: maps.map(() => gid++),
-      vid: maps.map(m => (m.kind !== 'invert' && m.vamt > 0 ? VARI_ID[m.vari] || 0 : 0)), vamt: maps.map(m => Math.min(1, Math.max(0, +m.vamt || 0))),
+      vid: maps.map(m => { const c = compileVar(m); if (!c) return 0; vslots.push(c); return vslots.length - 1; }), vamt: maps.map(m => Math.min(1, Math.max(0, +m.vamt || 0))),
       spot: mapSpots(maps),
       tgt: maps.map(m => (graph ? Math.min(src.length - 1, Math.max(0, m.target | 0)) : 0)),
       one: r.pick === 'one' && maps.length > 0, cum, tw,
@@ -217,7 +219,7 @@ function tree(st, buckets, res) {
   const tmp = new Float64Array(12), jm = new Float64Array(12), jm2 = new Float64Array(12), em = new Float64Array(12);
   const alloc = n => {
     const o = { M: new Float64Array(n * 12), C: new Float32Array(n * 3), P: new Uint8Array(n), MT: new Uint8Array(n), R: new Uint16Array(n), CN: new Uint16Array(n * KK), LM: new Int32Array(n), n: 0 };
-    if (chain) { o.A = new Float64Array(n * 12); o.VI = new Uint8Array(n); o.VA = new Float32Array(n); o.PI = new Int32Array(n); o.LIN = new Uint8Array(n); }
+    if (chain) { o.A = new Float64Array(n * 12); o.VI = new Uint16Array(n); o.VA = new Float32Array(n); o.PI = new Int32Array(n); o.LIN = new Uint8Array(n); }
     return o;
   };
   // Frame of node n on level lv (chain mode): its own map, then its ancestors' maps, then an affine ancestor's frame.
@@ -227,7 +229,7 @@ function tree(st, buckets, res) {
     for (;;) {
       if (L.LIN[n]) { affApply(L.M, n * 12, cpt, cJ); break; }
       affApply(L.A, n * 12, cpt, cJ);
-      if (L.VI[n]) varStep(VARIATIONS[L.VI[n]], L.VA[n], cpt, cJ);
+      if (L.VI[n]) varStep(vslots[L.VI[n]], L.VA[n], cpt, cJ);
       n = L.PI[n]; L = hist[--lv];
     }
     for (let k = 0; k < 9; k++) out[k] = cJ[k];
@@ -345,7 +347,7 @@ function tree(st, buckets, res) {
             affMul(MM, tmp, out);
             if (vi) { // world order: bend the finished frame in world space
               cpt[0] = out[9]; cpt[1] = out[10]; cpt[2] = out[11]; for (let k = 0; k < 9; k++) cJ[k] = out[k];
-              varStep(VARIATIONS[vi], R.vamt[j], cpt, cJ);
+              varStep(vslots[vi], R.vamt[j], cpt, cJ);
               for (let k = 0; k < 9; k++) out[k] = cJ[k]; out[9] = cpt[0]; out[10] = cpt[1]; out[11] = cpt[2];
             }
           } else affMul(tmp, MM, out);
@@ -399,31 +401,13 @@ function tree(st, buckets, res) {
 }
 
 // ---------------------------------------------------------------- chaos
-function variation(name, x, y, z, out) {
-  const r2 = x * x + y * y + z * z + 1e-12;
-  switch (name) {
-    case 'sinusoidal': out[0] = Math.sin(x); out[1] = Math.sin(y); out[2] = Math.sin(z); break;
-    case 'spherical': out[0] = x / r2; out[1] = y / r2; out[2] = z / r2; break;
-    case 'swirl': { const s = Math.sin(r2), c = Math.cos(r2); out[0] = x * s - y * c; out[1] = x * c + y * s; out[2] = z; break; }
-    case 'bubble': { const k = 4 / (r2 + 4); out[0] = x * k; out[1] = y * k; out[2] = z * k; break; }
-    case 'horseshoe': { const r = Math.sqrt(x * x + y * y) + 1e-12; out[0] = (x - y) * (x + y) / r; out[1] = 2 * x * y / r; out[2] = z; break; }
-    case 'polar': { const r = Math.sqrt(x * x + z * z); out[0] = Math.atan2(z, x) / Math.PI; out[1] = y; out[2] = r - 1; break; }
-    case 'waves': out[0] = x + 0.3 * Math.sin(y * 3); out[1] = y + 0.3 * Math.sin(z * 3); out[2] = z + 0.3 * Math.sin(x * 3); break;
-    // structure-friendly bends: twist about Y, bend X upward around a centre at (0, 1), taper X/Z along Y
-    case 'twist': { const a = y * 1.5, c = Math.cos(a), s = Math.sin(a); out[0] = x * c - z * s; out[1] = y; out[2] = x * s + z * c; break; }
-    case 'bend': { const s = Math.sin(x), c = Math.cos(x), r = 1 - y; out[0] = s * r; out[1] = 1 - c * r; out[2] = z; break; }
-    case 'taper': { const k = Math.max(0.05, 1 - 0.5 * y); out[0] = x * k; out[1] = y; out[2] = z * k; break; }
-    default: out[0] = x; out[1] = y; out[2] = z;
-  }
-  return out;
-}
-
 // Streaming chaos game. fill(n, out) writes up to n points as [x,y,z,r,g,b] and returns the count.
 // opts.center/radius enable the "gradient by radius" colouring on the fly.
 export function makeChaosIterator(st, opts = {}) {
   const rnd = mulberry32((st.seed * 2654435761 + 7 + (opts.salt || 0)) >>> 0);
   const maps = st.maps.filter(m => m.on);
   const mats = maps.map(m => affFromMap(m));
+  const vcomp = maps.map(m => compileVar(m));
   const cols = maps.map(m => {
     if (st.colorMode === 'hsv') {
       const b = hsvOf(st.base);
@@ -453,9 +437,9 @@ export function makeChaosIterator(st, opts = {}) {
       q[0] = A[0] * p[0] + A[3] * p[1] + A[6] * p[2] + A[9];
       q[1] = A[1] * p[0] + A[4] * p[1] + A[7] * p[2] + A[10];
       q[2] = A[2] * p[0] + A[5] * p[1] + A[8] * p[2] + A[11];
-      const va = m.vamt || 0;
-      if (va > 0 && m.vari && m.vari !== 'linear') {
-        variation(m.vari, q[0], q[1], q[2], v);
+      const va = m.vamt || 0, vc = vcomp[j];
+      if (vc) {
+        vc.f(q[0], q[1], q[2], vc.p, v);
         p[0] = q[0] + (v[0] - q[0]) * va; p[1] = q[1] + (v[1] - q[1]) * va; p[2] = q[2] + (v[2] - q[2]) * va;
       } else { p[0] = q[0]; p[1] = q[1]; p[2] = q[2]; }
     }

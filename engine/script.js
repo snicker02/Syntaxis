@@ -16,7 +16,7 @@
 
 import { STATE_DEFAULT, MAP_DEFAULT, RULE_DEFAULT } from './presets.js';
 import { PRIMS } from './meshes.js';
-import { VARIATIONS } from './ifs.js';
+import { VARIATIONS, VAR_BY_ID } from './ifs.js';
 
 const PRIM_IDS = PRIMS.map(p => p.id);
 const MATS = ['inherit', 'matte', 'glossy', 'metal', 'mirror', 'glass'];
@@ -56,7 +56,10 @@ function trBlock(m, opts) {
   if (m.setc) t.push('color ' + m.color);
   if (m.cb > 0) t.push(`blend ${m.color} ${fmt(m.cb)}`);
   if (!m.setc && !(m.cb > 0) && m.color && m.color.toLowerCase() !== '#ffffff') t.push('mapcolor ' + m.color);
-  if ((m.vari && m.vari !== 'linear') || m.vamt) t.push(`var ${m.vari || 'linear'} ${fmt(m.vamt || 0)}`);
+  if ((m.vari && m.vari !== 'linear') || m.vamt) {
+    const V = VAR_BY_ID[m.vari], ps = V && m.vp ? V.params.filter(pd => typeof m.vp[pd.k] === 'number').map(pd => ` ${pd.k} ${fmt(m.vp[pd.k])}`).join('') : '';
+    t.push(`var ${m.vari || 'linear'} ${fmt(m.vamt || 0)}${ps}`);
+  }
   return t.join(' ');
 }
 function mapLine(m, target, weighted) {
@@ -187,11 +190,19 @@ export function parse(src, prev) {
         case 'var': {
           const v = word('var', VARIATIONS); m.vari = v; m.vamt = num('var amount');
           if (!allowVar) fail('"var" is not allowed in copytransform', l);
+          // optional parameters: var waves 0.4 ampx 0.5 freqx 6 …
+          const keys = VAR_BY_ID[v].params.map(pd => pd.k);
+          delete m.vp;
+          while (peek() != null && keys.includes(String(peek()).toLowerCase())) { const k = String(next()).toLowerCase(); (m.vp || (m.vp = {}))[k] = num(`${v} ${k}`); }
           break;
         }
-        default:
+        default: {
+          // a parameter of this map's variation, anywhere in the braces: { var waves .4 b .9 freqz 7 }
+          const V = m.vari && VAR_BY_ID[m.vari], key = String(raw).toLowerCase();
+          if (allowVar && V && V.params.some(pd => pd.k === key)) { (m.vp || (m.vp = {}))[key] = num(`${m.vari} ${key}`); break; }
           if (/^[A-Z_]/.test(raw) || l !== lineOf()) fail(`"${raw}" inside { } — is a "}" missing before the rule name?`, l);
           fail(`unknown transform "${raw}" (use x y z rx ry rz s, m, invert, hue sat b color blend mapcolor, var)`, l);
+        }
       }
     }
     next(); // '}'
@@ -331,5 +342,5 @@ rule Name [pick one] [draw leaf|always|never] [prim plate]
 transform:  x y z  rx ry rz  s k  |  s kx ky kz  |  invert x y z r
             m a b c  d e f  g h i   (matrix row by row, replaces rx ry rz s; shear from the triangles)
 colour:     hue 10   sat 1.1   b .95   color #hex   blend #hex .02
-            mapcolor #hex      var twist .5   (bend)
+            mapcolor #hex      var twist .5   (bend)   var waves .4 ampx .5 freqx 6   (with parameters)
 w = weight (pick one / chaos)   p = branch probability   off = disabled`;
