@@ -176,7 +176,10 @@ float lin(float d){ float z=d*2.0-1.0; return 2.0*uNear*uFar/(uFar+uNear - z*(uF
 void main(){
   vec3 bg = mix(uBgBot, uBgTop, vUv.y);
   float d = texture2D(uDepth, vUv).r;
-  if (d >= 1.0) { gl_FragColor = vec4(bg,1.0); return; }
+  if (d >= 1.0) { // no depth: background, under any glass drawn here (colour premultiplied by its coverage)
+    vec4 g = texture2D(uCol, vUv);
+    gl_FragColor = vec4(g.rgb + bg * (1.0 - g.a), 1.0); return;
+  }
   vec3 c = texture2D(uCol, vUv).rgb;
   float zc = lin(d);
   if (uUseAO > 0.5) {
@@ -433,7 +436,8 @@ export class Renderer {
     this.ensureFB(fw, fh);
     if (!this.fb.ok) return this.renderDirect(ctx, W, H);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb.scene); gl.viewport(0, 0, fw, fh);
-    gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    // alpha 0 = nothing drawn; glass adds coverage there without writing depth (see COMP_FS)
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     ctx.fogCol = [0, 0, 0]; ctx.fog = 0; ctx.compFog = true;
     this.drawWorld(ctx);
 
@@ -587,7 +591,9 @@ export class Renderer {
     const gl = this.gl;
     this.drawStructurePass(ctx, Rm, clip, 0);
     if (ctx.o.anyGlass) {
-      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+      gl.enable(gl.BLEND); gl.depthMask(false);
+      // colour: over; alpha: coverage, so glass with nothing behind it keeps its share for the background
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       this.drawStructurePass(ctx, Rm, clip, 1);
       gl.depthMask(true); gl.disable(gl.BLEND);
     }

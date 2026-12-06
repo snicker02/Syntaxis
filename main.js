@@ -17,7 +17,7 @@ import { drawRuleGraph } from './ui/graphview.js';
 import { PathTracer } from './engine/pathtracer.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.11.0';
+const VERSION = '1.11.1';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -563,7 +563,7 @@ function buildStructure() {
     slider(b, st, 'chaosN', 'Points', 1000, 1000000, 1000, 'regen', { int: true, title: 'Primitives placed (the flame renderer keeps iterating on its own)' });
     slider(b, st, 'chaosSize', 'Point size', 0.001, 0.2, 0.001, 'regen');
     slider(b, st, 'seed', 'Seed', 1, 9999, 1, 'regen', { int: true });
-    select(b, st, 'chaosRender', 'Render as', [['prims', 'Primitives (solid)'], ['flame', 'Flame density (glow)']], 'none', () => { buildRender(); buildTabs(); regen(false); });
+    select(b, st, 'chaosRender', 'Render as', [['prims', 'Primitives (solid)'], ['flame', 'Flame density (glow)']], 'none', () => { buildRender(); buildMaps(); buildTabs(); regen(false); });
     b.append(el('div', 'note', 'Random iteration: maps are picked by weight and may be bent by a flame-style variation. Flame density renders the attractor progressively, like a 3D flame fractal.'));
   }
   if (usesInversion(st)) b.append(el('div', 'note', 'Sphere inversions present: maps compose in world (Möbius) order and an inversion is never applied twice in a row.'));
@@ -844,6 +844,7 @@ function buildMaps() {
     select(b, cur, 'material', 'Material', MATERIALS, 'map', null, { title: 'Material from this branch on (until another map or rule sets one)' });
   } else {
     slider(b, cur, 'w', 'Weight', 0, 1, 0.005, 'map', { title: 'How often the chaos game picks this map' });
+    if (st.chaosRender !== 'flame') select(b, cur, 'material', 'Material', MATERIALS, 'map', null, { title: 'Points take the material of the last map that set one (Inherit keeps the previous), as they take colour; wins over the shape table and Default' });
   }
   if (!inv) {
     b.append(el('div', 'sub2', 'Variation (bend)'));

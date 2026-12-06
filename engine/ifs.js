@@ -408,6 +408,9 @@ export function makeChaosIterator(st, opts = {}) {
   const maps = st.maps.filter(m => m.on);
   const mats = maps.map(m => affFromMap(m));
   const vcomp = maps.map(m => compileVar(m));
+  // material: each point carries the material of the last map that set one ('inherit' keeps it), like its colour
+  const mcode = maps.map(m => MAT_CODE[m.material] || 0);
+  let curMat = 0;
   const cols = maps.map(m => {
     if (st.colorMode === 'hsv') {
       const b = hsvOf(st.base);
@@ -444,6 +447,7 @@ export function makeChaosIterator(st, opts = {}) {
       } else { p[0] = q[0]; p[1] = q[1]; p[2] = q[2]; }
     }
     last = j;
+    if (mcode[j]) curMat = mcode[j];
     if (!(Math.abs(p[0]) + Math.abs(p[1]) + Math.abs(p[2]) < 1e5)) { p[0] = rnd() - .5; p[1] = rnd() - .5; p[2] = rnd() - .5; last = -1; return false; }
     if (indexMode) { ci += (spots[j] - ci) * blend; return true; }
     const mc = cols[j];
@@ -453,7 +457,8 @@ export function makeChaosIterator(st, opts = {}) {
   if (!maps.length || tw <= 0) return { fill: () => 0, empty: true };
   for (let i = 0; i < 40; i++) step();
   return {
-    fill(n, out) {
+    // out: 6 floats per point (xyz, rgb); mats (optional): the material code per point
+    fill(n, out, mats) {
       let k = 0, guard = 0;
       while (k < n && guard < n * 4) {
         guard++;
@@ -465,6 +470,7 @@ export function makeChaosIterator(st, opts = {}) {
           const t = Math.min(1, Math.hypot(p[0] - opts.center[0], p[1] - opts.center[1], p[2] - opts.center[2]) / opts.radius);
           lutAt(lut, t, lc); out[o + 3] = lc[0]; out[o + 4] = lc[1]; out[o + 5] = lc[2];
         } else { out[o + 3] = c[0]; out[o + 4] = c[1]; out[o + 5] = c[2]; }
+        if (mats) mats[k] = curMat;
         k++;
       }
       return k;
@@ -479,17 +485,17 @@ function chaos(st, buckets, res) {
   if (it.empty) { res.note = 'No map has weight'; return; }
   const prim = PRIM_INDEX[st.prim] ?? 0;
   const M = new Float64Array(12); M[0] = size; M[4] = size; M[8] = size;
-  const chunk = new Float32Array(6 * 20000);
+  const chunk = new Float32Array(6 * 20000), cmat = new Uint8Array(20000);
   const pts = st.colorMode === 'depth' ? new Float32Array(N * 3) : null;
   let made = 0;
   while (made < N) {
-    const k = it.fill(Math.min(20000, N - made), chunk);
+    const k = it.fill(Math.min(20000, N - made), chunk, cmat);
     if (!k) break;
     for (let i = 0; i < k; i++) {
       const o = i * 6;
       M[9] = chunk[o]; M[10] = chunk[o + 1]; M[11] = chunk[o + 2];
       if (pts) { pts[made * 3] = chunk[o]; pts[made * 3 + 1] = chunk[o + 1]; pts[made * 3 + 2] = chunk[o + 2]; }
-      buckets[prim].push(M, chunk[o + 3], chunk[o + 4], chunk[o + 5], 0);  // chaos: default material
+      buckets[prim].push(M, chunk[o + 3], chunk[o + 4], chunk[o + 5], cmat[i]);  // material of the last map that set one
       made++;
     }
   }
