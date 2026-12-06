@@ -317,6 +317,8 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.11.1**: chaos-game primitives take **materials per map** (each point keeps the material of the last map that set one, like its
+  colour). Fixed: in the fast preview, glass with nothing solid behind it was invisible (all-glass structures showed nothing).
 - **1.11.0**: 28 more variations (56 in all), grouped in the menu. Mandelbox boxfold and spherefold, kaleido, spherize, helix,
   modulus and splits, plus 21 classic flame variations. New **Folded Sponge** preset.
 - **1.10.1**: path tracer: lights make highlights on glossy and metal surfaces and show in sharp reflections even with the bulb
