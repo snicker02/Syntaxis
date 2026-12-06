@@ -6,6 +6,7 @@ import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT
 import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMeshOBJ } from './engine/export.js';
 import { mulberry32, hexToRgb, affFromMap, decomposeLinear } from './engine/math.js';
 import { TriEditor, triState, PLANES } from './ui/triangles.js';
+import { MAX_LIGHTS, LIGHT_DEFAULT } from './engine/lights.js';
 import { GRID_TYPES, GRID_DEFAULTS, GRID_USES } from './ui/grid.js';
 import { Flame } from './engine/flame.js';
 import { importEisen } from './engine/eisen-import.js';
@@ -16,7 +17,7 @@ import { drawRuleGraph } from './ui/graphview.js';
 import { PathTracer } from './engine/pathtracer.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.9.0';
+const VERSION = '1.10.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -31,7 +32,7 @@ const RENDER_DEFAULT = {
   ss: coarse ? 1 : 1.5, spin: false, showMaps: false, pngScale: 2, stlSize: 100,
   flameBright: 1.2, flameGamma: 2.4, flameVib: 1, flameFade: 0.6, flameSpp: coarse ? 20 : 48, flameExportSpp: 40,
   solidRes: 128, solidDilate: 1, solidSmooth: 1, solidTiny: true, viewSolid: true,
-  renderer: 'raster', planes: planeDefaults(), shapeMat: {},
+  renderer: 'raster', planes: planeDefaults(), shapeMat: {}, lights: [], showLights: true, lightGap: 0.15,
   ptFinish: 'matte', ptRough: 0.3, ptIor: 1.5, ptBounces: 5, ptSpp: 256, ptSun: 1, ptSoft: 3, ptSky: 1, ptExposure: 1,
   ptAperture: 0, ptFocus: 1, ptFocusPt: null, ptFocusMark: true, ptBgSky: false, ptBands: coarse ? 8 : 4, ptScale: coarse ? 0.5 : 1, ptClamp: 20, ptMaxIt: 4000, ptExportSpp: 256,
 };
@@ -40,6 +41,7 @@ function loadRender(saved) {
   const pd = planeDefaults();
   r.shapeMat = Object.assign({}, (saved && saved.shapeMat) || {});
   r.planes = {}; for (const [k] of PLANE_NAMES) r.planes[k] = Object.assign({}, pd[k], (saved && saved.planes && saved.planes[k]) || {});
+  r.lights = ((saved && Array.isArray(saved.lights)) ? saved.lights : []).slice(0, MAX_LIGHTS).map(l => Object.assign({}, LIGHT_DEFAULT, l));
   return r;
 }
 let R = loadRender(lsGet('render', {}));
@@ -97,6 +99,9 @@ function renderOpts() {
   o.anyGlass = o.shapeGlass.some(Boolean) || appliedHasGlass;
   if (R.camLight) o.az = R.az + renderer.cam.yaw * 180 / Math.PI;
   o.viewSolid = !!(R.viewSolid && solidMesh && !solidStale);
+  o.lightSel = R.lights.length ? Math.min(selLight, R.lights.length - 1) : -1;
+  // markers index the lights that are on; map the selected light to that index
+  if (o.lightSel >= 0) o.lightSel = R.lights[o.lightSel].on ? R.lights.slice(0, o.lightSel).filter(l => l.on).length : -1;
   return o;
 }
 
@@ -132,8 +137,9 @@ function startPtBuild(k) {
   const done = d => {
     ptBuild.busy = false;
     if (d.ok) {
+      ptSceneData = d; // picking (focus, light placement) uses it even when the path tracer can't run
       try {
-        pt.setScene(d); ptKeyReady = d.id; ptSceneData = d;
+        pt.setScene(d); ptKeyReady = d.id;
         ptInfo = `${fmtN(d.nItems)} ${d.id[0] === 'm' ? 'triangles' : 'objects'} · BVH ${d.ms} ms${d.skipped ? ` · ${d.skipped} flat parts skipped` : ''}`;
       } catch (e) { ptInfo = e.message; }
     } else ptInfo = 'BVH failed: ' + d.error;
@@ -234,6 +240,8 @@ function pickFocusAt(cx, cy) {
 }
 function startPickFocus() {
   pickingFocus = !pickingFocus;
+  if (pickingFocus) ensurePickData();
+  if (pickingFocus && placingLight) { placingLight = false; buildScene(); }
   canvas.style.cursor = pickingFocus ? 'crosshair' : '';
   if (pickingFocus) $('hint').textContent = (coarse ? 'Tap' : 'Click') + ' the spot that should be sharp';
   else setHint();
@@ -472,6 +480,7 @@ function resetDefaults() {
   if (!confirm('Reset everything to defaults?\n\nThe structure goes back to Simple Start (undo brings it back). Render, scene, material and camera settings are reset.')) return;
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   if (pickingFocus) startPickFocus();
+  if (placingLight) { placingLight = false; canvas.style.cursor = ''; }
   R = loadRender({}); lsSet('render', R); renderer.setPlanes(R.planes); selPlane = 'floor';
   Object.assign(renderer.cam, { yaw: 0.7, pitch: 0.45, fov: 40, target: [0, 0, 0] });
   scriptLive = true; lsSet('scriptLive', true);
@@ -1050,6 +1059,74 @@ function buildScene() {
   select(b, cur, 'finish', 'Finish', FINISHES, 'live', () => buildScene());
   if (p.finish === 'mirror' || p.finish === 'metal') slider(b, cur, 'mirror', 'Reflectivity', 0, 1, 0.01, 'live');
   if (p.finish !== 'matte') slider(b, cur, 'rough', 'Roughness', 0, 1, 0.01, 'live', { title: 'Blurry reflections (path tracer)' });
+  buildLights(b);
+}
+
+// ------------------------------------------------------------------ placed lights (Scene tab)
+// Point lights in both renderers. Positions are in structure radii from its centre, so they keep their place when the
+// structure changes. The path tracer adds soft shadows (bulb size) and can show the bulbs; the preview lights without
+// shadows. Place one by clicking (or dragging) in the view: on the structure it sits just off the surface.
+let selLight = 0, placingLight = false, placeDown = null;
+function buildLights(b) {
+  b.append(el('div', 'sub2', 'Lights'));
+  const chips = el('div', 'planechips'); b.append(chips);
+  R.lights.forEach((l, i) => {
+    const c = el('span', 'chip' + (i === selLight ? ' sel' : '') + (l.on ? '' : ' off'));
+    const sw = el('span', 'sw'); sw.style.background = l.color; c.append(sw, document.createTextNode('Light ' + (i + 1)));
+    c.addEventListener('click', () => { selLight = i; buildScene(); requestRender(); });
+    chips.append(c);
+  });
+  const top = el('div', 'btns'); b.append(top);
+  if (R.lights.length < MAX_LIGHTS) button(top, '+ Light', () => {
+    const k = R.lights.length, a = (k * 137.5 + 35) * Math.PI / 180;
+    R.lights.push(Object.assign({}, LIGHT_DEFAULT, { x: +(1.1 * Math.cos(a)).toFixed(3), z: +(1.1 * Math.sin(a)).toFixed(3), color: ['#ffd9a8', '#a8c8ff', '#ffa8d0', '#b8ffb0'][k % 4] }));
+    selLight = k; buildScene(); onChange('live');
+  }, `Add a point light (up to ${MAX_LIGHTS})`);
+  if (!R.lights.length) { b.append(el('div', 'note', 'Point lights you place yourself, in the preview and the path tracer (with soft shadows there). The sun stays under Render → Light; turn its Key down for lights-only scenes.')); return; }
+  selLight = Math.min(selLight, R.lights.length - 1);
+  const cur = () => R.lights[selLight];
+  button(top, 'Delete', () => { R.lights.splice(selLight, 1); selLight = Math.max(0, selLight - 1); if (placingLight) startPlaceLight(); buildScene(); onChange('live'); });
+  const pb = button(top, placingLight ? 'Click the view…' : '◎ Place', startPlaceLight, 'Then click or drag in the view: on the structure the light sits just off the surface; elsewhere at the structure’s depth');
+  if (placingLight) pb.classList.add('on');
+  const row = el('div', 'btns'); b.append(row);
+  check(row, cur, 'on', 'On', 'live', () => buildScene());
+  check(row, cur, 'bulb', 'Show bulb', 'live');
+  row.lastChild.title = 'Path tracer: the bulb is visible to the camera and in mirrors';
+  color(b, cur, 'color', 'Colour', 'live', () => buildScene());
+  slider(b, cur, 'power', 'Strength', 0, 12, 0.05, 'live');
+  slider(b, cur, 'reach', 'Reach', 0.05, 6, 0.01, 'live', { title: 'Distance (× structure radius) over which the light stays near full strength; beyond it, it fades with the square of the distance' });
+  slider(b, cur, 'x', 'X', -4, 4, 0.01, 'live', { title: '× structure radius from its centre' });
+  slider(b, cur, 'y', 'Y', -4, 4, 0.01, 'live', { title: '× structure radius from its centre' });
+  slider(b, cur, 'z', 'Z', -4, 4, 0.01, 'live', { title: '× structure radius from its centre' });
+  slider(b, cur, 'size', 'Bulb size', 0, 0.5, 0.005, 'live', { title: 'Path tracer: bigger bulbs give softer shadows (× structure radius)' });
+  slider(b, R, 'lightGap', 'Place offset', 0, 1, 0.01, 'none', { title: 'How far off the clicked surface a placed light sits (× structure radius)' });
+  const r2 = el('div', 'btns'); b.append(r2);
+  check(r2, R, 'showLights', 'Show light markers', 'live');
+  b.append(el('div', 'note', 'Positions are in structure radii from its centre, so lights stay put when the structure changes. Shadows from placed lights show in the path tracer.'));
+}
+// clicks on the structure need its BVH: build it now if the path tracer hasn't (fast preview)
+function ensurePickData() { if (result) { ensurePT(); ptSceneReady(); } }
+function startPlaceLight() {
+  placingLight = !placingLight;
+  if (placingLight) ensurePickData();
+  if (placingLight && pickingFocus) startPickFocus();
+  canvas.style.cursor = placingLight ? 'crosshair' : '';
+  if (placingLight) $('hint').textContent = (coarse ? 'Tap or drag' : 'Click or drag') + ' in the view to place Light ' + (selLight + 1);
+  else setHint();
+  buildScene();
+}
+function placeLightAt(cx, cy) {
+  const l = R.lights[selLight]; if (!l || !result) return;
+  const { ro, rd, cam } = viewRay(cx, cy), bd = result.bounds, r = bd.radius || 1;
+  let t = castScene(ro, rd), p;
+  if (isFinite(t)) p = [0, 1, 2].map(k => ro[k] + rd[k] * (t - R.lightGap * r)); // just off the surface, toward the camera
+  else { // the plane through the structure's centre, facing the camera
+    const den = rd[0] * cam.fwd[0] + rd[1] * cam.fwd[1] + rd[2] * cam.fwd[2];
+    t = ((bd.center[0] - ro[0]) * cam.fwd[0] + (bd.center[1] - ro[1]) * cam.fwd[1] + (bd.center[2] - ro[2]) * cam.fwd[2]) / (den || 1);
+    p = [0, 1, 2].map(k => ro[k] + rd[k] * t);
+  }
+  l.x = +((p[0] - bd.center[0]) / r).toFixed(3); l.y = +((p[1] - bd.center[1]) / r).toFixed(3); l.z = +((p[2] - bd.center[2]) / r).toFixed(3);
+  syncers.forEach(f => f()); onChange('live');
 }
 
 // ------------------------------------------------------------------ Solid
@@ -1484,6 +1561,8 @@ canvas.addEventListener('pointerdown', e => {
   canvas.setPointerCapture(e.pointerId);
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
   pickDown = pickingFocus && ptrs.size === 1 ? { x: e.clientX, y: e.clientY } : null;
+  placeDown = placingLight && ptrs.size === 1 && e.button !== 2 ? { x: e.clientX, y: e.clientY } : null;
+  if (placeDown) { placeLightAt(e.clientX, e.clientY); return; }
   if (ptrs.size === 1) gesture = (e.button === 2 || e.shiftKey || e.button === 1) ? 'pan' : 'orbit';
   if (ptrs.size === 2) gesture = 'two';
   if (e.pointerType === 'touch' && ptrs.size === 1) {
@@ -1495,6 +1574,7 @@ canvas.addEventListener('pointerdown', e => {
 canvas.addEventListener('pointermove', e => {
   const p = ptrs.get(e.pointerId); if (!p) return;
   if (ptrs.size === 1) {
+    if (placeDown) { placeLightAt(e.clientX, e.clientY); p.x = e.clientX; p.y = e.clientY; return; } // drag the light
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
     if (gesture === 'pan') pan(dx, dy); else orbit(dx, dy);
     p.x = e.clientX; p.y = e.clientY;
@@ -1512,6 +1592,7 @@ canvas.addEventListener('pointerup', e => {
   // a click (not a drag) while picking sets the focus point
   if (pickingFocus && pickDown && Math.hypot(e.clientX - pickDown.x, e.clientY - pickDown.y) < 8) pickFocusAt(e.clientX, e.clientY);
   pickDown = null;
+  if (placeDown) { placeDown = null; startPlaceLight(); flash('Light ' + (selLight + 1) + ' placed'); }
   endPtr(e);
 });
 canvas.addEventListener('pointercancel', endPtr);
@@ -1534,6 +1615,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('vardlg').hidden) { $('vardlg').hidden = true; return; }
   if (e.key === 'Escape' && !$('graphdlg').hidden) { $('graphdlg').hidden = true; return; }
   if (e.key === 'Escape' && pickingFocus) { startPickFocus(); return; }
+  if (e.key === 'Escape' && placingLight) { startPlaceLight(); return; }
   if ((e.ctrlKey || e.metaKey) && !typing) {
     if (e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
     else if (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }

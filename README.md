@@ -97,6 +97,18 @@ rule Balcony draw always prim plate material glass color #cfeef2 { }
 The full syntax sheet is under the editor. It's an EisenScript-like dialect that can hold everything Syntaxis stores;
 real EisenScript still goes through **Import script**.
 
+## Lights (Scene tab)
+Up to four point lights, used by both renderers, alongside the sun:
+- **Controls:** colour, **Strength**, **Reach** and position (X / Y / Z). Reach is the distance over which a light stays near full
+  strength; beyond it the light fades with the square of the distance.
+- **Placement:** positions are in structure radii from its centre, so lights keep their place when the structure changes or
+  rescales. **◎ Place** then click in the view: on the structure the light sits just off the surface (**Place offset**), and
+  elsewhere at the structure's depth. Drag instead of clicking to move it around.
+- **In the view:** lights show as stars in their colour, with a ring on the selected one. **Show light markers** turns these off; they never appear in exports.
+- **Path tracer:** soft shadows (**Bulb size**), shadows tinted through glass, and **Show bulb** makes the bulb visible to the
+  camera and in mirrors. The fast preview lights without shadows.
+- **Lights-only scenes:** turn the sun's **Key** and the sky down in Render.
+
 ## Triangle editor (Maps tab)
 Campfire's affine triangles, in 3D. Each map of the current rule is a triangle in one plane (**XY** front, **YZ** side,
 **ZX** top). **O** is where the map puts the parent's centre. The two other corners are O plus the map's first and
@@ -299,6 +311,9 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.10.0**: placeable **point lights** (up to four) in the preview and the path tracer (soft and glass-tinted shadows,
+  visible bulbs), placed by clicking or dragging in the view. Clicks on the structure now hit it in the fast preview too
+  (light placement and focus picking).
 - **1.9.0**: 17 new variations (28 in all), and **parameters** for variations, with sliders, `var waves .4 ampx .5 …` in the script,
   and mutation in the Variations gallery.
 - **1.8.1**: the side panels swap places on desktop: Shape … Export on the left, Structure … Script on the right.

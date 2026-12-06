@@ -4,6 +4,7 @@
 import { PRIMS, buildMesh } from './meshes.js';
 import { m4Perspective, m4LookAt, m4Mul, hexToRgb, affFromMap } from './math.js';
 import { activePlanes, PATTERN_ID } from './planes.js';
+import { lightsWorld } from './lights.js';
 
 // Shading happens in the original (unreflected) space; uRefl moves the geometry into the mirror.
 const SCENE_VS = `
@@ -37,6 +38,7 @@ varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR; varying flo
 uniform vec3 uEye, uL, uL2, uSky, uGround, uFogCol;
 uniform float uAmb, uKey, uFill, uSpec, uShin, uFog, uFogStart, uFogScale, uPass;
 uniform float uClipOn; uniform vec3 uClipN, uClipC, uClipU, uClipV, uEyeC; uniform vec2 uClipH;
+uniform float uLN; uniform vec3 uLP[4], uLC[4], uLR[4]; // placed lights: position, colour·power, (reach, size, bulb)
 void main(){
   // pass 0 draws opaque parts, pass 1 draws glass translucently on top
   if (uPass < 0.5 ? vGlass > 0.5 : vGlass < 0.5) discard;
@@ -59,6 +61,13 @@ void main(){
   float sp = ndl > 0.0 ? pow(max(dot(n,H),0.0), uShin) * uSpec : 0.0;
   vec3 hemi = mix(uGround, uSky, n.y*0.5+0.5);
   vec3 col = alb*(hemi*uAmb + uKey*ndl*vec3(1.0,0.97,0.92) + uFill*max(dot(n,uL2),0.0)*vec3(0.85,0.9,1.0)) + vec3(sp);
+  for (int i = 0; i < 4; i++) {
+    if (float(i) >= uLN) break;
+    vec3 d = uLP[i] - vW; float dd = dot(d, d) + 1e-12; vec3 l = d * inversesqrt(dd);
+    float nd = max(dot(n, l), 0.0), rr = uLR[i].x * uLR[i].x, att = rr / (rr + dd);
+    float s2 = nd > 0.0 ? pow(max(dot(n, normalize(l + V)), 0.0), uShin) * uSpec : 0.0;
+    col += (alb * nd + s2) * uLC[i] * att;
+  }
   col = pow(col/(1.0+col*0.12), vec3(1.0/2.2));
   if (uFog > 0.0) {
     float z = length(uEyeC - vWR);
@@ -84,6 +93,7 @@ precision highp float;
 varying vec3 vW; varying vec2 vUV;
 uniform vec3 uN, uEye, uL, uSky, uGround, uCol1, uCol2, uBgTop, uBgBot, uFogCol;
 uniform float uPat, uCell, uAmb, uKey, uRefl, uSpec, uMode, uFog, uFogStart, uFogScale;
+uniform float uLN; uniform vec3 uLP[4], uLC[4], uLR[4];
 void main(){
   vec3 V = normalize(uEye - vW);
   if (uMode < 0.5) { // environment fill behind reflections
@@ -101,6 +111,13 @@ void main(){
   vec3 H = normalize(uL + V);
   float sp = ndl > 0.0 ? pow(max(dot(uN, H), 0.0), 60.0) * uSpec : 0.0;
   vec3 col = alb*(hemi*uAmb + uKey*ndl*vec3(1.0,0.97,0.92)) + vec3(sp);
+  for (int i = 0; i < 4; i++) {
+    if (float(i) >= uLN) break;
+    vec3 d = uLP[i] - vW; float dd = dot(d, d) + 1e-12; vec3 l = d * inversesqrt(dd);
+    float nd = max(dot(uN, l), 0.0), rr = uLR[i].x * uLR[i].x, att = rr / (rr + dd);
+    float s2 = nd > 0.0 ? pow(max(dot(uN, normalize(l + V)), 0.0), 60.0) * uSpec : 0.0;
+    col += (alb * nd + s2) * uLC[i] * att;
+  }
   col = pow(col/(1.0+col*0.12), vec3(1.0/2.2));
   if (uFog > 0.0) {
     float f = 1.0 - exp(-uFog*max(0.0, length(uEye - vW)-uFogStart)/uFogScale);
@@ -410,7 +427,7 @@ export class Renderer {
     const L = dirFrom(o.az ?? 40, o.el ?? 50), L2 = dirFrom((o.az ?? 40) + 180, 20);
     const bgTop = hexToRgb(o.bgTop || '#2a2d35'), bgBot = hexToRgb(o.bgBot || '#0d0e12');
     const fogStart = Math.max(0, cam.dc - this.bounds.radius), fogScale = this.bounds.radius * 2;
-    const ctx = { o, cam, L, L2, bgTop, bgBot, fogStart, fogScale };
+    const ctx = { o, cam, L, L2, bgTop, bgBot, fogStart, fogScale, lightsW: lightsWorld(o.lights, this.bounds) };
 
     if (!this.depthExt) return this.renderDirect(ctx, W, H);
     this.ensureFB(fw, fh);
@@ -448,6 +465,7 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0);
     if (o.showMaps && !o.hideOverlay) this.drawLines(cam);
     if (o.focusMarker && !o.hideOverlay) this.drawMarker(cam, o.focusMarker, this.bounds.radius * 0.035);
+    if (o.showLights && !o.hideOverlay) this.drawLightMarkers(cam, ctx.lightsW, o.lightSel);
   }
 
   bindQuad() {
@@ -486,6 +504,7 @@ export class Renderer {
     this.drawWorld(ctx);
     if (ctx.o.showMaps && !ctx.o.hideOverlay) this.drawLines(ctx.cam);
     if (ctx.o.focusMarker && !ctx.o.hideOverlay) this.drawMarker(ctx.cam, ctx.o.focusMarker, this.bounds.radius * 0.035);
+    if (ctx.o.showLights && !ctx.o.hideOverlay) this.drawLightMarkers(ctx.cam, ctx.lightsW, ctx.o.lightSel);
   }
 
   // Planes (+ their reflections) and the structure.
@@ -535,14 +554,21 @@ export class Renderer {
     gl.uniform1f(P.u.uAmb, o.amb ?? 0.5); gl.uniform1f(P.u.uKey, o.key ?? 1);
     gl.uniform1f(P.u.uRefl, refl); gl.uniform1f(P.u.uSpec, p.finish === 'matte' ? 0 : p.finish === 'glossy' ? 0.35 : 0.6);
     gl.uniform1f(P.u.uMode, mode);
+    this.lightUniforms(P, ctx);
     gl.uniform1f(P.u.uFog, ctx.fog || 0); gl.uniform1f(P.u.uFogStart, ctx.fogStart); gl.uniform1f(P.u.uFogScale, ctx.fogScale);
     gl.uniform3fv(P.u.uFogCol, ctx.fogCol || [0, 0, 0]);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
+  lightUniforms(S, ctx) {
+    const gl = this.gl, Lw = ctx.lightsW;
+    gl.uniform1f(S.u.uLN, Lw ? Lw.n : 0);
+    if (Lw && Lw.n) { gl.uniform3fv(S.u.uLP, Lw.P); gl.uniform3fv(S.u.uLC, Lw.C); gl.uniform3fv(S.u.uLR, Lw.R); }
+  }
   sceneUniforms(S, ctx, Rm, clip) {
     const gl = this.gl, o = ctx.o, cam = ctx.cam;
     gl.useProgram(S.p);
+    this.lightUniforms(S, ctx);
     gl.uniformMatrix4fv(S.u.uVP, false, cam.VP);
     gl.uniformMatrix4fv(S.u.uRefl, false, Rm);
     gl.uniform3fv(S.u.uEye, clip ? clip.eyeS : cam.eye); gl.uniform3fv(S.u.uEyeC, cam.eye);
@@ -605,12 +631,24 @@ export class Renderer {
   }
 
   // Focus marker for depth of field: a small 3D cross plus a ring facing the camera.
-  drawMarker(cam, p, size) {
+  // placed lights: a small star in the light's colour, a ring for the selected one
+  drawLightMarkers(cam, Lw, selIdx) {
+    if (!Lw || !Lw.n) return;
+    for (let i = 0; i < Lw.n; i++) {
+      const c = [Lw.C[i * 3], Lw.C[i * 3 + 1], Lw.C[i * 3 + 2]], m = Math.max(c[0], c[1], c[2], 1e-6);
+      this.drawMarker(cam, [Lw.P[i * 3], Lw.P[i * 3 + 1], Lw.P[i * 3 + 2]], this.bounds.radius * (i === selIdx ? 0.05 : 0.035), c.map(v => 0.35 + 0.65 * v / m), i === selIdx);
+    }
+  }
+  drawMarker(cam, p, size, color, ring = true) {
     if (!p) return;
     const gl = this.gl, Lp = this.line, s = size, P = [];
-    const col = [1, .8, .25];
+    const col = color || [1, .8, .25];
     for (let a = 0; a < 3; a++) { const d = [0, 0, 0]; d[a] = s; P.push(p[0] - d[0], p[1] - d[1], p[2] - d[2], ...col, p[0] + d[0], p[1] + d[1], p[2] + d[2], ...col); }
-    for (let i = 0; i < 32; i++) {
+    if (color) for (const [a, b] of [[1, 1], [1, -1]]) { // diagonals: a star, so lights read differently from the focus mark
+      const d = [0, 1, 2].map(k => (cam.right[k] * a + cam.up[k] * b) * s * 0.7);
+      P.push(p[0] - d[0], p[1] - d[1], p[2] - d[2], ...col, p[0] + d[0], p[1] + d[1], p[2] + d[2], ...col);
+    }
+    if (ring) for (let i = 0; i < 32; i++) {
       const a0 = 2 * Math.PI * i / 32, a1 = 2 * Math.PI * (i + 1) / 32;
       const pt = a => [0, 1, 2].map(k => p[k] + (cam.right[k] * Math.cos(a) + cam.up[k] * Math.sin(a)) * s * 1.6);
       P.push(...pt(a0), ...col, ...pt(a1), ...col);

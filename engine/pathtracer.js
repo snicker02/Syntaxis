@@ -10,6 +10,7 @@
 import { compile, program, dirFrom } from './renderer.js';
 import { buildMesh, PLATE_T } from './meshes.js';
 import { hexToRgb } from './math.js';
+import { lightsWorld } from './lights.js';
 import { activePlanes, FINISH_ID, PATTERN_ID } from './planes.js';
 
 const TEXW = 2048;
@@ -31,6 +32,7 @@ uniform vec4 uPoly[32];
 uniform vec3 uPC[3], uPN[3], uPU[3], uPV[3], uPCol1[3], uPCol2[3];
 uniform vec4 uPH[3]; // hu, hv, on, cell
 uniform vec4 uPM[3]; // pattern, finish, rough, mirror strength
+uniform float uLN; uniform vec3 uLP[4], uLC[4], uLR[4]; // placed lights: position, colour·power, (reach, size, bulb)
 
 vec3 hs;
 float rnd(){ hs.z += 1.0; vec3 p3 = fract(hs * vec3(.1031,.1030,.0973)); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -227,6 +229,19 @@ vec3 sunDir(){ // uniform in the sun's cone
   vec3 b = cross(uSun, t);
   return normalize(t * cos(a) * s + b * sin(a) * s + uSun * cz);
 }
+// nearest visible light bulb along a ray (before tmax): returns its t, writes its colour
+float bulbHit(vec3 ro, vec3 rd, float tmax, out vec3 lc){
+  float best = tmax; lc = vec3(0.0);
+  for (int i = 0; i < 4; i++) {
+    if (float(i) >= uLN) break;
+    if (uLR[i].z < 0.5 || uLR[i].y <= 0.0) continue;
+    vec3 oc = ro - uLP[i]; float b = dot(oc, rd), c = dot(oc, oc) - uLR[i].y * uLR[i].y, h = b * b - c;
+    if (h < 0.0) continue;
+    float t = -b - sqrt(h);
+    if (t > uEps && t < best) { best = t; lc = uLC[i]; }
+  }
+  return best;
+}
 vec3 invTone(vec3 c){ vec3 s = pow(c, vec3(2.2)); return s / max(vec3(1e-4), 1.0 - 0.12 * s); }
 
 void main(){
@@ -249,6 +264,10 @@ void main(){
     if (float(bnc) >= uBounces) break;
     vec3 nW, col; float kind, pid; vec2 mp;
     float t = trace(ro, rd, 1e30, false, nW, col, kind, pid, mp);
+    if (spec && uLN > 0.5) { // a visible bulb in front of whatever was hit
+      vec3 lc; float tb = bulbHit(ro, rd, kind < 0.5 ? 1e30 : t, lc);
+      if (tb < (kind < 0.5 ? 1e30 : t)) { acc += thr * (lc * 2.0 + vec3(0.5)); break; }
+    }
     if (kind < 0.5) {
       if (bnc == 0 && uBgSky < 0.5) acc += thr * invTone(mix(uBgBot, uBgTop, gl_FragCoord.y / uRes.y));
       else {
@@ -304,6 +323,27 @@ void main(){
           if (dk > 1.5 || structFinish(dm) < 3.5 || g == 4) break;
           tr *= pow(clamp(dc, 0.0, 1.0), vec3(2.2)) * 0.9;
           so = so + L * (st + uEps * 4.0);
+        }
+      }
+      if (uLN > 0.5) { // one placed light, picked at random (weighted by the count), at a random point of its bulb
+        float fi = min(floor(rnd() * uLN), uLN - 1.0);
+        vec3 lp = vec3(0.0), lc = vec3(0.0), lr = vec3(1.0, 0.0, 0.0);
+        for (int i = 0; i < 4; i++) if (float(i) == fi) { lp = uLP[i]; lc = uLC[i]; lr = uLR[i]; }
+        vec3 q = lp + normalize(inSphere() + vec3(1e-6)) * lr.y;
+        vec3 Ld = q - ro; float dist = length(Ld); Ld /= max(dist, 1e-9);
+        float ndl2 = dot(nf, Ld);
+        if (ndl2 > 0.0) {
+          float att = lr.x * lr.x / (lr.x * lr.x + dist * dist);
+          vec3 so = ro, tr = vec3(1.0); float left = dist;
+          for (int g = 0; g < 5; g++) {
+            vec3 dn, dc; float dk, dp; vec2 dm;
+            float st = trace(so, Ld, left, false, dn, dc, dk, dp, dm);
+            if (dk < 0.5) { acc += thr * alb * lc * ndl2 * att * tr * uLN; break; }
+            if (dk > 1.5 || structFinish(dm) < 3.5 || g == 4) break;
+            tr *= pow(clamp(dc, 0.0, 1.0), vec3(2.2)) * 0.9;
+            so = so + Ld * (st + uEps * 4.0); left -= st + uEps * 4.0;
+            if (left <= 0.0) { acc += thr * alb * lc * ndl2 * att * tr * uLN; break; }
+          }
         }
       }
       rd = cosHemi(nf);
@@ -481,6 +521,7 @@ export class PathTracer {
     const sm = o.shapeMat || {};
     gl.uniform1fv(u.uShapeMat, Array.from({ length: 11 }, (_, i) => { const f = sm[i]; return f && f !== 'default' ? (FINISH_ID[f] ?? -1) : -1; }));
     gl.uniform4fv(u.uPoly, this.poly);
+    { const Lw = lightsWorld(o.lights, bounds); gl.uniform1f(u.uLN, Lw.n); if (Lw.n) { gl.uniform3fv(u.uLP, Lw.P); gl.uniform3fv(u.uLC, Lw.C); gl.uniform3fv(u.uLR, Lw.R); } }
     const act = planes ? activePlanes(planes, bounds, cam.eye) : [];
     const PC = [], PN = [], PU = [], PV = [], C1 = [], C2 = [], PH = [], PM = [];
     for (let i = 0; i < 3; i++) {
