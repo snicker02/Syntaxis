@@ -162,31 +162,33 @@ attractor of the same maps agree. In Tree and Graph mode each copy is `F_parent 
 compounds down the levels. Each shape is placed with the warp's local linearisation at its centre, so a bend
 shows across many small pieces rather than inside one box.
 
-**28 variations**, most with their own parameters (shown as sliders under **Var. amount**; **Defaults** resets them):
-- **For structures (Y up):**
-  - **twist** (rate)
-  - **bend** (curvature)
-  - **taper** (rate, minimum)
-  - **ripple** (amplitude, frequency, phase)
-  - **bulge** (amount, height)
-  - **vortex** (rate)
-  - **fold** (offset, fold Y)
-  - **cylinder** (radius)
-- **Classic, with 3D terms:**
-  - **waves** (amplitude and frequency per axis)
+**56 variations**, in three groups in the menu, most with their own parameters (shown as sliders under **Var. amount**;
+**Defaults** resets them):
+- **Classic, 3D:**
   - **sinusoidal** (amplitude, frequency)
   - **spherical** (radius)
   - **swirl** (rate)
   - **bubble** (size)
+  - **waves** (amplitude and frequency per axis)
   - **pdj** (a–f)
   - **popcorn** (c, f, g)
-- **Classic 2D flame variations (act in XY, Z passes through):**
-  - with parameters: **curl** (c1, c2), **cpow** (power), **blob** (low, high, waves), **rings2** (value), **perspective** (angle, distance)
-  - without parameters: horseshoe, polar, exponential, heart, disc, spiral, hyperbolic
+  - **modulus** (wrap into a box)
+  - **splits** (push halves apart)
+- **Structure warps (3D, Y up):**
+  - **twist**, **bend**, **taper**, **ripple**, **bulge**, **vortex**, **fold**, **cylinder**
+  - **boxfold** and **spherefold**, the Mandelbox folds
+  - **kaleido** (mirror wedges about Y)
+  - **spherize**
+  - **helix** (coil about an offset axis)
+- **Classic flame, XY plane (Z passes through):**
+  - with parameters: curl, cpow, blob, rings, rings2, perspective, ngon, super_shape, fan2, wedge, loonie, scry, bipolar, escher
+  - without parameters: horseshoe, polar, exponential, heart, disc, spiral, hyperbolic, fisheye, eyefish, cross, tangent, power,
+    elliptic, edisc, butterfly, cosine, sinh, cosh, tanh
 
+The XY-plane ones flatten deep 3D structures; they read best in the chaos game or on flat structures.
 The defaults of the original eleven reproduce their earlier fixed shapes. In the script, parameters follow the variation:
 `var waves .4 ampx .5 freqx 6`. Only changed values are written, and they can go anywhere inside the map's braces. All variations
-are deterministic, so Tree and Graph modes stay exact. Presets: **Bent Sponge**, **Twisted Tree**, **Swirl Dragon**. Long single
+are deterministic, so Tree and Graph modes stay exact. Presets: **Bent Sponge**, **Folded Sponge**, **Twisted Tree**, **Swirl Dragon**. Long single
 chains (hundreds of levels) bend and shear quickly, so keep amounts small there. EisenScript export leaves the maps unbent
 and says so. The Variations gallery can nudge, add or swap a map's variation and nudge its parameters.
 
@@ -315,6 +317,8 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.11.0**: 28 more variations (56 in all), grouped in the menu. Mandelbox boxfold and spherefold, kaleido, spherize, helix,
+  modulus and splits, plus 21 classic flame variations. New **Folded Sponge** preset.
 - **1.10.1**: path tracer: lights make highlights on glossy and metal surfaces and show in sharp reflections even with the bulb
   hidden (**Show bulb** is now camera only). New **Glossy shine** slider.
 - **1.10.0**: placeable **point lights** (up to four) in the preview and the path tracer (soft and glass-tinted shadows,

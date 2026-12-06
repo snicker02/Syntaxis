@@ -158,6 +158,10 @@ export const PRESETS = [
     maps: menger().map(m => Object.assign(m, { vari: 'bend', vamt: .6 })),
   },
   {
+    name: 'Folded Sponge (spherefold)', depth: 3, prim: 'box', colorMode: 'map', base: '#f2eee6', blend: .18,
+    maps: menger().map(m => Object.assign(m, { vari: 'spherefold', vamt: .6, vp: { minr: .3, fixedr: .7 } })),
+  },
+  {
     name: 'Twisted Tree (twist)', depth: 9, draw: 'all', prim: 'cylinder', colorMode: 'depth', base: '#5a3d24', end: '#a6e35f', detail: 12,
     primScale: .22, primAspect: 4.5,
     maps: [
