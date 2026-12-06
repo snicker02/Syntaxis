@@ -1,6 +1,6 @@
 // Syntaxis — IFS structure synth. MIT © 2026 Brad Stefanov (snicker02)
 import { Renderer } from './engine/renderer.js';
-import { generate, VARIATIONS, makeChaosIterator, usesInversion, MATERIALS, gradLut } from './engine/ifs.js';
+import { generate, VARIATIONS, VARS, VAR_BY_ID, makeChaosIterator, usesInversion, MATERIALS, gradLut } from './engine/ifs.js';
 import { PRIMS } from './engine/meshes.js';
 import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps } from './engine/presets.js';
 import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMeshOBJ } from './engine/export.js';
@@ -16,7 +16,7 @@ import { drawRuleGraph } from './ui/graphview.js';
 import { PathTracer } from './engine/pathtracer.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.8.1';
+const VERSION = '1.9.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -833,8 +833,21 @@ function buildMaps() {
   }
   if (!inv) {
     b.append(el('div', 'sub2', 'Variation (bend)'));
-    select(b, cur, 'vari', 'Variation', VARIATIONS.map(v => [v, v]), 'map', null, { title: 'Flame-style nonlinear warp applied after this map’s transform. twist / bend / taper suit structures.' });
+    select(b, cur, 'vari', 'Variation', VARS.map(v => [v.id, v.label]), 'map', () => { delete cur().vp; buildMaps(); }, { title: 'Flame-style nonlinear warp applied after this map’s transform. twist, bend, taper, ripple, bulge, vortex, fold and cylinder suit structures.' });
     slider(b, cur, 'vamt', 'Var. amount', 0, 1, 0.01, 'map', { title: '0 = plain affine map, 1 = full variation' });
+    const V = VAR_BY_ID[cur().vari];
+    if (V && V.params.length) {
+      // parameters: m.vp keeps only what was changed; a view object shows defaults for the rest
+      const view = {};
+      for (const pd of V.params) Object.defineProperty(view, pd.k, {
+        get: () => { const vp = cur().vp; return vp && typeof vp[pd.k] === 'number' ? vp[pd.k] : pd.d; },
+        set: v => { const mm = cur(); (mm.vp || (mm.vp = {}))[pd.k] = v; },
+      });
+      for (const pd of V.params) slider(b, view, pd.k, pd.label, pd.min, pd.max, pd.step, 'map', pd.step >= 1 ? { int: true } : {});
+      if (V.note) b.append(el('div', 'note', V.note));
+      const rb = el('div', 'btns'); b.append(rb);
+      button(rb, 'Defaults', () => { delete cur().vp; buildMaps(); onChange('map'); }, `Reset the ${V.id} parameters`);
+    }
     if (st.mode !== 'chaos') b.append(el('div', 'note', 'The warp acts in this map’s parent frame and compounds down the levels; each copy is bent as a whole, so curves show across many small pieces. Not exported to EisenScript.'));
   }
   b.append(el('div', 'sub2', 'Colour'));

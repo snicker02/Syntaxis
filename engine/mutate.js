@@ -1,7 +1,7 @@
 // Syntaxis — mutations for the variations gallery. MIT © 2026 Brad Stefanov (snicker02)
 import { M } from './presets.js';
 import { PRIMS } from './meshes.js';
-import { VARIATIONS } from './ifs.js';
+import { VARIATIONS, VAR_BY_ID } from './ifs.js';
 import { affFromParams } from './math.js';
 
 const clone = o => JSON.parse(JSON.stringify(o));
@@ -41,7 +41,15 @@ export function mutate(st0, strength, rnd) {
         }
         // flame-style variations: nudge an existing bend; medium/wild may add or swap one
         if (m.vamt > 0 && m.vari !== 'linear') m.vamt = +Math.min(1, Math.max(0, m.vamt + g() * 0.1 * k)).toFixed(3);
-        if (k >= 1 && chance(0.08 * k)) { m.vari = VARIATIONS[1 + Math.floor(rnd() * (VARIATIONS.length - 1))]; if (!(m.vamt > 0)) m.vamt = +(0.15 + 0.25 * rnd()).toFixed(3); }
+        if (k >= 1 && chance(0.08 * k)) { m.vari = VARIATIONS[1 + Math.floor(rnd() * (VARIATIONS.length - 1))]; delete m.vp; if (!(m.vamt > 0)) m.vamt = +(0.15 + 0.25 * rnd()).toFixed(3); }
+        // and the variation's own parameters
+        const V = m.vamt > 0 ? VAR_BY_ID[m.vari] : null;
+        if (V && V.params.length && chance(0.35 * k)) {
+          const pd = V.params[Math.floor(rnd() * V.params.length)], cur = m.vp && typeof m.vp[pd.k] === 'number' ? m.vp[pd.k] : pd.d;
+          let v = Math.min(pd.max, Math.max(pd.min, cur + g() * (pd.max - pd.min) * 0.08 * k));
+          v = pd.step >= 1 ? Math.round(v) : +v.toFixed(4);
+          (m.vp || (m.vp = {}))[pd.k] = v;
+        }
       }
       m.hue += g() * 6 * k;
       if (m.p < 1) m.p = Math.min(1, Math.max(0.02, m.p + g() * 0.08 * k));
