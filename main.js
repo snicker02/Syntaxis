@@ -1,6 +1,6 @@
 // Syntaxis — IFS structure synth. MIT © 2026 Brad Stefanov (snicker02)
 import { Renderer } from './engine/renderer.js';
-import { generate, VARIATIONS, VARS, VAR_BY_ID, makeChaosIterator, usesInversion, MATERIALS, gradLut } from './engine/ifs.js';
+import { generate, VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, makeChaosIterator, usesInversion, MATERIALS, gradLut } from './engine/ifs.js';
 import { PRIMS } from './engine/meshes.js';
 import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps } from './engine/presets.js';
 import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMeshOBJ } from './engine/export.js';
@@ -17,7 +17,7 @@ import { drawRuleGraph } from './ui/graphview.js';
 import { PathTracer } from './engine/pathtracer.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.10.1';
+const VERSION = '1.11.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -426,7 +426,12 @@ function select(parent, obj, key, label, options, kind, after, opt = {}) {
   const row = el('div', 'row wide'); row.append(el('span', 'lab', label));
   if (opt.title) row.title = opt.title;
   const s = el('select');
-  options.forEach(o => s.append(new Option(o[1], o[0])));
+  const groups = {}; // a third entry puts the option in an <optgroup>
+  options.forEach(o => {
+    if (!o[2]) { s.append(new Option(o[1], o[0])); return; }
+    if (!groups[o[2]]) { groups[o[2]] = document.createElement('optgroup'); groups[o[2]].label = o[2]; s.append(groups[o[2]]); }
+    groups[o[2]].append(new Option(o[1], o[0]));
+  });
   const get = getter(obj);
   s.value = String(get()[key]);
   s.addEventListener('change', () => {
@@ -842,7 +847,7 @@ function buildMaps() {
   }
   if (!inv) {
     b.append(el('div', 'sub2', 'Variation (bend)'));
-    select(b, cur, 'vari', 'Variation', VARS.map(v => [v.id, v.label]), 'map', () => { delete cur().vp; buildMaps(); }, { title: 'Flame-style nonlinear warp applied after this map’s transform. twist, bend, taper, ripple, bulge, vortex, fold and cylinder suit structures.' });
+    select(b, cur, 'vari', 'Variation', VAR_GROUPS.flatMap(g => VARS.filter(v => v.group === g).map(v => [v.id, v.label, g])), 'map', () => { delete cur().vp; buildMaps(); }, { title: 'Flame-style nonlinear warp applied after this map’s transform. The Structure warps group suits buildings and towers; boxfold and spherefold are the Mandelbox folds.' });
     slider(b, cur, 'vamt', 'Var. amount', 0, 1, 0.01, 'map', { title: '0 = plain affine map, 1 = full variation' });
     const V = VAR_BY_ID[cur().vari];
     if (V && V.params.length) {
