@@ -1,12 +1,15 @@
 // Syntaxis — affine triangle editor (after Campfire's): every map of the current rule drawn as a triangle in one plane
 // of its 3D affine. O is where the map puts the parent's centre; the X and Y corners are O plus the map's first and
 // second axis (the images of the parent's unit axes). Faint quads show where each child box lands in that plane.
+// With the grid on (Campfire's grid, ui/grid.js) and Snap ticked, a dragged corner (or the whole triangle, by its
+// O corner) is pulled to the grid's nodes and lines, rotation to its angles and scaling to its spacing; Alt drags freely.
 //
 // Drag a corner: O moves the origin only, X / Y reshape that axis (shear is kept exactly as the map's own matrix).
 // Drag inside: Move / Rotate / Scale by the drag mode; the right mouse button always rotates about O.
 // Wheel over the selected triangle scales it; elsewhere the wheel zooms. Drag empty space to pan, pinch to zoom,
 // two fingers to pan; double-click / double-tap fits the view.
 import { affFromMap, setMapLinear } from '../engine/math.js';
+import { gridOf, drawGrid, gridSnap, snapAngle, snapLength } from './grid.js';
 
 export const PLANES = { XY: [0, 1], YZ: [1, 2], ZX: [0, 2] };
 const AX = ['x', 'y', 'z'];
@@ -75,21 +78,27 @@ export class TriEditor {
     this.draw();
   }
 
+  // the view as the grid needs it: plane units ↔ CSS pixels, pixels per unit, the canvas size
+  gridMap() { return { P: (x, y) => this.w2s(x, y), toW: (sx, sy) => this.s2w(sx, sy), ppu: triState.ppu, W: this.W, H: this.H }; }
+  grid() { return gridOf(this.api.grid ? this.api.grid() : null); }
+
   // ---------------------------------------------------------------- drawing
   draw() {
     const g = this.ctx, d = this.dpr;
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, this.cv.width, this.cv.height);
     g.setTransform(d, 0, 0, d, 0, 0);
     if (!triState.ppu) return;
-    // grid every 0.25 (bolder each unit) and the axes
+    const grid = this.grid();
+    if (grid) drawGrid(g, grid, this.gridMap());
+    // without the grid: a faint lattice every 0.25 (bolder each unit) and the axes
     const [wx0, wy1] = this.s2w(0, 0), [wx1, wy0] = this.s2w(this.W, this.H);
     const step = triState.ppu > 60 ? 0.25 : triState.ppu > 20 ? 1 : 5;
     g.lineWidth = 1;
-    for (let x = Math.ceil(wx0 / step) * step; x <= wx1; x += step) {
+    if (!grid) for (let x = Math.ceil(wx0 / step) * step; x <= wx1; x += step) {
       const s = this.w2s(x, 0)[0]; g.strokeStyle = Math.abs(x) < 1e-9 ? 'rgba(255,255,255,.28)' : Math.abs(x % 1) < 1e-9 ? 'rgba(255,255,255,.10)' : 'rgba(255,255,255,.045)';
       g.beginPath(); g.moveTo(s + .5, 0); g.lineTo(s + .5, this.H); g.stroke();
     }
-    for (let y = Math.ceil(wy0 / step) * step; y <= wy1; y += step) {
+    if (!grid) for (let y = Math.ceil(wy0 / step) * step; y <= wy1; y += step) {
       const s = this.w2s(0, y)[1]; g.strokeStyle = Math.abs(y) < 1e-9 ? 'rgba(255,255,255,.28)' : Math.abs(y % 1) < 1e-9 ? 'rgba(255,255,255,.10)' : 'rgba(255,255,255,.045)';
       g.beginPath(); g.moveTo(0, s + .5); g.lineTo(this.W, s + .5); g.stroke();
     }
@@ -145,6 +154,12 @@ export class TriEditor {
       g.fillStyle = col; g.font = (isSel ? 'bold ' : '') + '12px system-ui';
       g.fillText('M' + (i + 1) + (m.mat ? '*' : ''), (P.O[0] + P.X[0] + P.Y[0]) / 3 - 7, (P.O[1] + P.X[1] + P.Y[1]) / 3 + 4);
       g.globalAlpha = 1;
+    }
+    // where the grid pulled the dragged point
+    if (this.snapShow) {
+      const sp = this.w2s(this.snapShow.x, this.snapShow.y);
+      g.beginPath(); g.arc(sp[0], sp[1], 7, 0, Math.PI * 2);
+      g.strokeStyle = '#fdba74'; g.lineWidth = 1.5; g.stroke();
     }
   }
   poly(pts) { this.spoly(pts.map(p => this.w2s(p[0], p[1]))); }
@@ -250,18 +265,40 @@ export class TriEditor {
       const L = d.B.L.slice(), t = d.B.t.slice();
       const O = [t[a], t[b]];
       const part = d.force ? 'in' : d.h.part, mode = d.force || triState.mode;
+      // grid snapping (Alt held: off): the dragged corner, or O when the whole triangle moves; rotation to the
+      // grid's angles, scaling to its spacing
+      const grid = this.grid(), gs = this.api.grid ? this.api.grid() : null;
+      const snap = grid && gs.snap && !e.altKey ? +gs.strength || 0 : 0, GM = this.gridMap();
+      this.snapShow = null;
+      const S = (x, y) => {
+        if (!(snap > 0)) return [x, y];
+        const r = gridSnap(grid, snap, x, y, GM);
+        if (r.hit) this.snapShow = r.hit;
+        return [r.x, r.y];
+      };
       if (part === 'O') { // move the origin only; X and Y corners stay put
         const X = [O[0] + L[3 * a + a], O[1] + L[3 * a + b]], Y = [O[0] + L[3 * b + a], O[1] + L[3 * b + b]];
-        t[a] = O[0] + dx; t[b] = O[1] + dy;
+        [t[a], t[b]] = S(O[0] + dx, O[1] + dy);
         L[3 * a + a] = X[0] - t[a]; L[3 * a + b] = X[1] - t[b]; L[3 * b + a] = Y[0] - t[a]; L[3 * b + b] = Y[1] - t[b];
-      } else if (part === 'X') { L[3 * a + a] += dx; L[3 * a + b] += dy; }
-      else if (part === 'Y') { L[3 * b + a] += dx; L[3 * b + b] += dy; }
-      else if (mode === 'move') { t[a] += dx; t[b] += dy; }
+      } else if (part === 'X') { const [x, y] = S(O[0] + L[3 * a + a] + dx, O[1] + L[3 * a + b] + dy); L[3 * a + a] = x - O[0]; L[3 * a + b] = y - O[1]; }
+      else if (part === 'Y') { const [x, y] = S(O[0] + L[3 * b + a] + dx, O[1] + L[3 * b + b] + dy); L[3 * b + a] = x - O[0]; L[3 * b + b] = y - O[1]; }
+      else if (mode === 'move') { [t[a], t[b]] = S(O[0] + dx, O[1] + dy); }
       else {
         const a0 = Math.atan2(d.startW[1] - O[1], d.startW[0] - O[0]), a1 = Math.atan2(W[1] - O[1], W[0] - O[0]);
-        if (mode === 'rotate') { const R = TriEditor.rotL(L, a, b, a1 - a0); for (let k = 0; k < 9; k++) L[k] = R[k]; }
-        else {
-          const r0 = Math.hypot(d.startW[0] - O[0], d.startW[1] - O[1]) || 1e-9, s = Math.hypot(W[0] - O[0], W[1] - O[1]) / r0;
+        if (mode === 'rotate') {
+          let da = a1 - a0;
+          if (snap > 0) { // the X arm's direction onto the grid's angles; the whole child turns with it
+            const ax = Math.atan2(L[3 * a + b], L[3 * a + a]) + da, ax2 = snapAngle(grid, snap, ax);
+            da += ax2 - ax;
+          }
+          const R = TriEditor.rotL(L, a, b, da); for (let k = 0; k < 9; k++) L[k] = R[k];
+        } else {
+          const r0 = Math.hypot(d.startW[0] - O[0], d.startW[1] - O[1]) || 1e-9;
+          let s = Math.hypot(W[0] - O[0], W[1] - O[1]) / r0;
+          if (snap > 0) { // the X arm's length onto the grid's spacing
+            const len = Math.hypot(L[3 * a + a], L[3 * a + b]) * s, len2 = snapLength(grid, snap, len, GM);
+            if (len > 0 && len2 !== len) s *= len2 / len;
+          }
           for (let k = 0; k < 9; k++) L[k] *= s;
         }
       }
@@ -275,6 +312,7 @@ export class TriEditor {
     try { this.cv.releasePointerCapture(e.pointerId); } catch (err) { }
     const d = this.drag;
     if (this.pointers.size === 0) {
+      if (this.snapShow) { this.snapShow = null; this.draw(); }
       if ((d && d.moved && d.type === 'tri') || this.pendingFinal) { this.pendingFinal = false; this.drag = null; this.api.changed(true); }
       else if (d && !d.moved && !cancel && pt && d.type !== 'pinch' && e.pointerType !== 'mouse') {
         // double-tap fits (mouse uses dblclick)
