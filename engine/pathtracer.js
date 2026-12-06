@@ -26,7 +26,7 @@ uniform float uTanH, uAspect, uAperture, uFocus;
 uniform float uFrame, uN, uBandLo, uBandHi, uBounces, uClamp;
 uniform vec3 uSun, uSunCol, uSkyTop, uSkyBot, uBgTop, uBgBot;
 uniform float uSunCos, uSunRad, uBgSky;
-uniform float uMatFinish, uMatRough, uMatIor;
+uniform float uMatFinish, uMatRough, uMatIor, uShine;
 uniform float uShapeMat[11]; // per primitive id (10 = solid-mesh triangles): finish id, or −1 = default
 uniform vec4 uPoly[32];
 uniform vec3 uPC[3], uPN[3], uPU[3], uPV[3], uPCol1[3], uPCol2[3];
@@ -230,17 +230,38 @@ vec3 sunDir(){ // uniform in the sun's cone
   return normalize(t * cos(a) * s + b * sin(a) * s + uSun * cz);
 }
 // nearest visible light bulb along a ray (before tmax): returns its t, writes its colour
-float bulbHit(vec3 ro, vec3 rd, float tmax, out vec3 lc){
+float bulbHit(vec3 ro, vec3 rd, float tmax, float seeAll, out vec3 lc){
   float best = tmax; lc = vec3(0.0);
   for (int i = 0; i < 4; i++) {
     if (float(i) >= uLN) break;
-    if (uLR[i].z < 0.5 || uLR[i].y <= 0.0) continue;
+    if ((uLR[i].z < 0.5 && seeAll < 0.5) || uLR[i].y <= 0.0) continue;
     vec3 oc = ro - uLP[i]; float b = dot(oc, rd), c = dot(oc, oc) - uLR[i].y * uLR[i].y, h = b * b - c;
     if (h < 0.0) continue;
     float t = -b - sqrt(h);
     if (t > uEps && t < best) { best = t; lc = uLC[i]; }
   }
   return best;
+}
+// One placed light, picked at random (weighted by the count), at a random point of its bulb, with a shadow ray
+// (glass lets tinted light through). Returns the light arriving at ro (0 when blocked) and its direction.
+vec3 sampleLight(vec3 ro, out vec3 Ld){
+  float fi = min(floor(rnd() * uLN), uLN - 1.0);
+  vec3 lp = vec3(0.0), lc = vec3(0.0), lr = vec3(1.0, 0.0, 0.0);
+  for (int i = 0; i < 4; i++) if (float(i) == fi) { lp = uLP[i]; lc = uLC[i]; lr = uLR[i]; }
+  vec3 q = lp + normalize(inSphere() + vec3(1e-6)) * lr.y;
+  Ld = q - ro; float dist = length(Ld); Ld /= max(dist, 1e-9);
+  float att = lr.x * lr.x / (lr.x * lr.x + dist * dist);
+  vec3 so = ro, tr = vec3(1.0); float left = dist;
+  for (int g = 0; g < 5; g++) {
+    vec3 dn, dc; float dk, dp; vec2 dm;
+    float st = trace(so, Ld, left, false, dn, dc, dk, dp, dm);
+    if (dk < 0.5) return lc * att * tr * uLN;
+    if (dk > 1.5 || structFinish(dm) < 3.5 || g == 4) return vec3(0.0);
+    tr *= pow(clamp(dc, 0.0, 1.0), vec3(2.2)) * 0.9;
+    so = so + Ld * (st + uEps * 4.0); left -= st + uEps * 4.0;
+    if (left <= 0.0) return lc * att * tr * uLN;
+  }
+  return vec3(0.0);
 }
 vec3 invTone(vec3 c){ vec3 s = pow(c, vec3(2.2)); return s / max(vec3(1e-4), 1.0 - 0.12 * s); }
 
@@ -260,12 +281,13 @@ void main(){
   vec3 acc = vec3(0.0), thr = vec3(1.0);
   bool spec = true;   // camera ray or a pure specular chain from it: the sun disc is visible
   bool diffuse = false; // after a diffuse bounce the sun is reached only by next-event estimation (no caustic fireflies)
+  float seeBulbs = 1.0; // 1: bulbs set to show (camera, through glass) · 2: every bulb (sharp reflections) · 0: none
   for (int bnc = 0; bnc < 12; bnc++) {
     if (float(bnc) >= uBounces) break;
     vec3 nW, col; float kind, pid; vec2 mp;
     float t = trace(ro, rd, 1e30, false, nW, col, kind, pid, mp);
-    if (spec && uLN > 0.5) { // a visible bulb in front of whatever was hit
-      vec3 lc; float tb = bulbHit(ro, rd, kind < 0.5 ? 1e30 : t, lc);
+    if (seeBulbs > 0.5 && uLN > 0.5) { // a bulb in front of whatever was hit
+      vec3 lc; float tb = bulbHit(ro, rd, kind < 0.5 ? 1e30 : t, seeBulbs > 1.5 ? 1.0 : 0.0, lc);
       if (tb < (kind < 0.5 ? 1e30 : t)) { acc += thr * (lc * 2.0 + vec3(0.5)); break; }
     }
     if (kind < 0.5) {
@@ -297,18 +319,28 @@ void main(){
       float k = 1.0 - eta * eta * (1.0 - cosi * cosi);
       float F0 = (1.0 - uMatIor) / (1.0 + uMatIor); F0 *= F0;
       float F = F0 + (1.0 - F0) * pow(1.0 - cosi, 5.0);
-      if (k < 0.0 || rnd() < F) { rd = glossDir(reflect(rd, nf), nf, rough * 0.3); ro = p + nf * uEps * 2.0; }
+      if (k < 0.0 || rnd() < F) { rd = glossDir(reflect(rd, nf), nf, rough * 0.3); ro = p + nf * uEps * 2.0; if (!diffuse) seeBulbs = 2.0; }
       else { rd = normalize(eta * rd + (eta * cosi - sqrt(k)) * nf); ro = p - nf * uEps * 2.0; if (!inside) thr *= alb; }
       spec = !diffuse;
       continue;
     }
     ro = p + nf * uEps * 2.0;
-    float pSpec = finish > 2.5 ? mstr : (finish > 1.5 ? 1.0 : (finish > 0.5 ? 0.04 + 0.96 * pow(1.0 - max(0.0, -dot(rd, nf)), 5.0) : 0.0));
+    float pSpec = finish > 2.5 ? mstr : (finish > 1.5 ? 1.0 : (finish > 0.5 ? uShine + (1.0 - uShine) * pow(1.0 - max(0.0, -dot(rd, nf)), 5.0) : 0.0));
     if (rnd() < pSpec) { // specular lobe
       vec3 r = reflect(rd, nf);
-      rd = finish > 2.5 ? glossDir(r, nf, rough * 0.15) : glossDir(r, nf, rough);
-      if (finish > 1.5 && finish < 2.5) thr *= alb;         // metal tints
-      else if (finish > 2.5) thr *= mix(vec3(0.92), alb, 0.25);
+      float er = finish > 2.5 ? rough * 0.15 : rough; // the lobe's spread
+      vec3 tint = finish > 1.5 && finish < 2.5 ? alb : (finish > 2.5 ? mix(vec3(0.92), alb, 0.25) : vec3(1.0));
+      if (er < 0.05) seeBulbs = diffuse ? 0.0 : 2.0; // sharp: bulbs (hidden ones too) show in the reflection itself
+      else {
+        seeBulbs = 0.0;
+        if (uLN > 0.5) { // blurry: the lights' highlight, sampled directly (normalised Phong lobe around the reflection)
+          vec3 Ld; vec3 Li = sampleLight(ro, Ld);
+          float ndl2 = dot(nf, Ld), cr = dot(r, Ld);
+          if (ndl2 > 0.0 && cr > 0.0) { float e = clamp(2.0 / (er * er), 2.0, 4000.0); acc += thr * tint * Li * ndl2 * (e + 2.0) * 0.1591549 * pow(cr, e); }
+        }
+      }
+      rd = glossDir(r, nf, er);
+      thr *= tint;
       spec = !diffuse;
     } else { // diffuse with sun next-event estimation
       vec3 L = sunDir();
@@ -325,30 +357,14 @@ void main(){
           so = so + L * (st + uEps * 4.0);
         }
       }
-      if (uLN > 0.5) { // one placed light, picked at random (weighted by the count), at a random point of its bulb
-        float fi = min(floor(rnd() * uLN), uLN - 1.0);
-        vec3 lp = vec3(0.0), lc = vec3(0.0), lr = vec3(1.0, 0.0, 0.0);
-        for (int i = 0; i < 4; i++) if (float(i) == fi) { lp = uLP[i]; lc = uLC[i]; lr = uLR[i]; }
-        vec3 q = lp + normalize(inSphere() + vec3(1e-6)) * lr.y;
-        vec3 Ld = q - ro; float dist = length(Ld); Ld /= max(dist, 1e-9);
+      if (uLN > 0.5) { // one placed light (see sampleLight)
+        vec3 Ld; vec3 Li = sampleLight(ro, Ld);
         float ndl2 = dot(nf, Ld);
-        if (ndl2 > 0.0) {
-          float att = lr.x * lr.x / (lr.x * lr.x + dist * dist);
-          vec3 so = ro, tr = vec3(1.0); float left = dist;
-          for (int g = 0; g < 5; g++) {
-            vec3 dn, dc; float dk, dp; vec2 dm;
-            float st = trace(so, Ld, left, false, dn, dc, dk, dp, dm);
-            if (dk < 0.5) { acc += thr * alb * lc * ndl2 * att * tr * uLN; break; }
-            if (dk > 1.5 || structFinish(dm) < 3.5 || g == 4) break;
-            tr *= pow(clamp(dc, 0.0, 1.0), vec3(2.2)) * 0.9;
-            so = so + Ld * (st + uEps * 4.0); left -= st + uEps * 4.0;
-            if (left <= 0.0) { acc += thr * alb * lc * ndl2 * att * tr * uLN; break; }
-          }
-        }
+        if (ndl2 > 0.0) acc += thr * alb * Li * ndl2;
       }
       rd = cosHemi(nf);
       thr *= alb;
-      spec = false; diffuse = true;
+      spec = false; diffuse = true; seeBulbs = 0.0;
     }
     if (bnc >= 3) { float q = max(thr.r, max(thr.g, thr.b)); if (rnd() > q) break; thr /= max(q, 1e-3); }
   }
@@ -517,7 +533,7 @@ export class PathTracer {
     gl.uniform3fv(u.uSkyBot, hexToRgb(o.ground || '#5d4c3d').map(x => x * amb));
     gl.uniform3fv(u.uBgTop, hexToRgb(o.bgTop || '#2b2f38')); gl.uniform3fv(u.uBgBot, hexToRgb(o.bgBot || '#0c0d11'));
     gl.uniform1f(u.uBgSky, o.ptBgSky ? 1 : 0);
-    gl.uniform1f(u.uMatFinish, FINISH_ID[o.ptFinish || 'matte'] ?? 0); gl.uniform1f(u.uMatRough, o.ptRough ?? 0.3); gl.uniform1f(u.uMatIor, o.ptIor ?? 1.5);
+    gl.uniform1f(u.uMatFinish, FINISH_ID[o.ptFinish || 'matte'] ?? 0); gl.uniform1f(u.uMatRough, o.ptRough ?? 0.3); gl.uniform1f(u.uMatIor, o.ptIor ?? 1.5); gl.uniform1f(u.uShine, Math.min(1, Math.max(0, o.ptShine ?? 0.04)));
     const sm = o.shapeMat || {};
     gl.uniform1fv(u.uShapeMat, Array.from({ length: 11 }, (_, i) => { const f = sm[i]; return f && f !== 'default' ? (FINISH_ID[f] ?? -1) : -1; }));
     gl.uniform4fv(u.uPoly, this.poly);

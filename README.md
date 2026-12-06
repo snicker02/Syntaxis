@@ -105,8 +105,12 @@ Up to four point lights, used by both renderers, alongside the sun:
   rescales. **◎ Place** then click in the view: on the structure the light sits just off the surface (**Place offset**), and
   elsewhere at the structure's depth. Drag instead of clicking to move it around.
 - **In the view:** lights show as stars in their colour, with a ring on the selected one. **Show light markers** turns these off; they never appear in exports.
-- **Path tracer:** soft shadows (**Bulb size**), shadows tinted through glass, and **Show bulb** makes the bulb visible to the
-  camera and in mirrors. The fast preview lights without shadows.
+- **Path tracer:** soft shadows (**Bulb size**) and shadows tinted through glass. **Show bulb** only decides whether the camera
+  sees the bulb itself. Hidden or not, every light still lights the scene, shows in sharp reflections (mirrors, glass) and makes
+  highlights on glossy and metal surfaces. The fast preview lights without shadows.
+- **Shinier path-traced images:** Shape → Materials → **Default** (or a rule's or map's material) set to **Glossy** or **Metal**,
+  with a low **Roughness** for tight highlights. **Glossy shine** sets how much Glossy reflects head-on (0.04 is a painted or plastic
+  coat; raise it for a lacquered look). Matte, the default, has no reflections at all.
 - **Lights-only scenes:** turn the sun's **Key** and the sky down in Render.
 
 ## Triangle editor (Maps tab)
@@ -311,6 +315,8 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.10.1**: path tracer: lights make highlights on glossy and metal surfaces and show in sharp reflections even with the bulb
+  hidden (**Show bulb** is now camera only). New **Glossy shine** slider.
 - **1.10.0**: placeable **point lights** (up to four) in the preview and the path tracer (soft and glass-tinted shadows,
   visible bulbs), placed by clicking or dragging in the view. Clicks on the structure now hit it in the fast preview too
   (light placement and focus picking).
