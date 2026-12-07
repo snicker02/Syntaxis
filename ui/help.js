@@ -27,6 +27,8 @@ export const HELP = [
 <p>Like EisenScript: several named <b>rules</b>, each with its own maps, and every map points at a target rule. A rule can draw a shape (always, at the leaves, or never), stop after its own <b>maxdepth</b> and hand over to a fallback rule, set a colour on entry or a material. The <b>Rules</b> tab shows a graph of who calls whom.</p>
 <h4>Chaos game</h4>
 <p>Picks one map at random for each of many points, like a flame fractal. Draw each point as a small shape, or switch <b>Render as</b> to <i>Flame density</i> for a glowing point cloud with brightness, gamma and vibrancy.</p>
+<h4>Placement</h4>
+<p>At the bottom of <b>Structure</b>: turn, scale and move the whole finished structure (quarter-turn buttons, <b>Stand on floor</b>, <b>Reset placement</b>). It changes which way is up and where exported models sit, not the structure itself.</p>
 <h4>Copies</h4>
 <p><b>Copies</b> repeats the whole structure through one more transform (a ring of twenty, a spiral staircase).</p>`,
   },

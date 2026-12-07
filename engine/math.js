@@ -92,6 +92,13 @@ export function setMapLinear(m, L) {
   return m;
 }
 
+// The whole-structure placement { tx ty tz rx ry rz s } as an affine map, or null when it changes nothing.
+export function placeAff(pl) {
+  if (!pl) return null;
+  const v = k => +pl[k] || 0, s = pl.s == null ? 1 : +pl.s || 1;
+  if (!v('tx') && !v('ty') && !v('tz') && !v('rx') && !v('ry') && !v('rz') && s === 1) return null;
+  return affFromParams(v('tx'), v('ty'), v('tz'), v('rx'), v('ry'), v('rz'), s, s, s);
+}
 export function affApply(A, x, y, z, out) {
   out[0] = A[0] * x + A[3] * y + A[6] * z + A[9];
   out[1] = A[1] * x + A[4] * y + A[7] * z + A[10];

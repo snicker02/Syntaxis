@@ -356,7 +356,7 @@ export class Renderer {
     this.cam.dist = b.radius / Math.sin(this.cam.fov * Math.PI / 360) * 1.08;
   }
 
-  setMapOverlay(maps, selected) {
+  setMapOverlay(maps, selected, place) {
     const P = [];
     const corners = [];
     for (let i = 0; i < 8; i++) corners.push([(i & 1) - .5, ((i >> 1) & 1) - .5, ((i >> 2) & 1) - .5]);
@@ -385,6 +385,10 @@ export class Renderer {
       if (m.kind === 'invert') sphere([m.tx, m.ty, m.tz], Math.max(1e-6, +m.ir || 1), col);
       else add(affFromMap(m, tmp), col);
     });
+    if (place) for (let i = 0; i < P.length; i += 6) { // the overlay follows the structure's placement
+      const x = P[i], y = P[i + 1], z = P[i + 2], A = place;
+      P[i] = A[0] * x + A[3] * y + A[6] * z + A[9]; P[i + 1] = A[1] * x + A[4] * y + A[7] * z + A[10]; P[i + 2] = A[2] * x + A[5] * y + A[8] * z + A[11];
+    }
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.lineBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(P), gl.DYNAMIC_DRAW);

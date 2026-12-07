@@ -66,6 +66,14 @@ and the EisenScript export write them as `color random` and `set colorpool`.
 Each transform block is composed in order and decomposed exactly into `{ x y z rx ry rz s }`.
 Anything that can't be mapped is listed in a note on the Structure tab.
 
+## Placement (Structure tab)
+Turn, scale and move the whole structure **after** it is grown, so its shape, depth and min-size cut-off don't change. Use it to
+stand a sideways-growing structure upright, lay a model flat for printing, or set its size and origin for Blender.
+**+90° X/Y/Z** turn it a quarter at a time; **Stand on floor** puts the lowest point at y = 0 and centres it on x and z; **Reset
+placement** puts it back. The floor and walls follow the structure; the renderers, the solid mesh and the GLB / OBJ / STL exports
+all use the placed geometry. In scripts it is `set place { rx -90 s 2 }`, and EisenScript export writes it as an outer block
+(imported start transforms come back as the placement).
+
 ## Sphere inversions (Möbius / Kleinian)
 Besides affine maps, any map can be a **sphere inversion** x → c + r²(x − c)/|x − c|². Spheres stay spheres
 (exactly), so tangent mirror configurations give pearl clusters and Kleinian limit sets. With inversions present,
@@ -399,6 +407,10 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.15.0**: **Placement** (Structure tab): turn, scale and move the whole finished structure, with quarter-turn buttons,
+  **Stand on floor** (lowest point at y = 0, centred) and **Reset**. Every renderer, the solid mesh and all exports follow it; it is
+  saved in presets and scripts (`set place { … }`), written to EisenScript as an outer block, and read back from imported start
+  transforms.
 - **1.14.1**: a **full room**: ceiling, right wall and front wall join the floor, back and left walls (**Full room** button);
   the path tracer takes up to six planes. Loading a .json preset now restores its planes properly. Help and README fixes.
 - **1.14.0**: **Glow** (emissive) material with bloom; **GLB (glTF)** export with materials; **scene image** from the shelf, a file

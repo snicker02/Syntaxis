@@ -15,7 +15,7 @@
 // Output: one Float32Array per primitive type, 16 floats per instance:
 //   [col0.xyz, r,  col1.xyz, g,  col2.xyz, b,  translation.xyz, level]
 
-import { affIdentity, affMul, affFromMap, affFromParams, affSize, hexToRgb, rgbToHsv, hsvToRgb, mulberry32 } from './math.js';
+import { affIdentity, affMul, affFromMap, affFromParams, affSize, hexToRgb, rgbToHsv, hsvToRgb, mulberry32, placeAff } from './math.js';
 import { PRIMS, PRIM_INDEX, PLATE_T } from './meshes.js';
 import { compileVar } from './variations.js';
 
@@ -69,6 +69,18 @@ export function startFrames(st) {
   return out;
 }
 
+// Move / turn / scale every instance (16 floats: columns a b c at 0, 4, 8; translation at 12) by the placement P.
+function placeGroups(groups, P) {
+  if (!P) return;
+  for (const g of groups) for (let i = 0; i < g.length; i += 16) {
+    for (const o of [0, 4, 8]) {
+      const x = g[i + o], y = g[i + o + 1], z = g[i + o + 2];
+      g[i + o] = P[0] * x + P[3] * y + P[6] * z; g[i + o + 1] = P[1] * x + P[4] * y + P[7] * z; g[i + o + 2] = P[2] * x + P[5] * y + P[8] * z;
+    }
+    const x = g[i + 12], y = g[i + 13], z = g[i + 14];
+    g[i + 12] = P[0] * x + P[3] * y + P[6] * z + P[9]; g[i + 13] = P[1] * x + P[4] * y + P[7] * z + P[10]; g[i + 14] = P[2] * x + P[5] * y + P[8] * z + P[11];
+  }
+}
 export function generate(st) {
   const t0 = performance.now();
   const buckets = PRIMS.map(() => new Bucket());
@@ -77,6 +89,7 @@ export function generate(st) {
     if (!st.maps.some(m => m.on)) res.note = 'No maps enabled'; else chaos(st, buckets, res);
   } else tree(st, buckets, res);
   res.groups = buckets.map(b => b.out());
+  if (st.mode !== 'chaos') placeGroups(res.groups, placeAff(st.place)); // the chaos game places its points as it goes
   res.count = buckets.reduce((s, b) => s + b.n, 0);
   res.bounds = st.mode === 'chaos' ? robustBounds(res.groups) : computeBounds(res.groups);
   res.ms = performance.now() - t0;
@@ -476,6 +489,7 @@ export function makeChaosIterator(st, opts = {}) {
     return true;
   };
   if (!maps.length || tw <= 0) return { fill: () => 0, empty: true };
+  const PL = placeAff(st.place);
   for (let i = 0; i < 40; i++) step();
   return {
     // out: 6 floats per point (xyz, rgb); mats (optional): the material code per point
@@ -485,10 +499,11 @@ export function makeChaosIterator(st, opts = {}) {
         guard++;
         if (!step()) continue;
         const o = k * 6;
-        out[o] = p[0]; out[o + 1] = p[1]; out[o + 2] = p[2];
+        if (PL) { const x = p[0], y = p[1], z = p[2]; out[o] = PL[0] * x + PL[3] * y + PL[6] * z + PL[9]; out[o + 1] = PL[1] * x + PL[4] * y + PL[7] * z + PL[10]; out[o + 2] = PL[2] * x + PL[5] * y + PL[8] * z + PL[11]; }
+        else { out[o] = p[0]; out[o + 1] = p[1]; out[o + 2] = p[2]; }
         if (indexMode) { lutAt(lut, ci, lc); out[o + 3] = lc[0]; out[o + 4] = lc[1]; out[o + 5] = lc[2]; }
         else if (depthMode) {
-          const t = Math.min(1, Math.hypot(p[0] - opts.center[0], p[1] - opts.center[1], p[2] - opts.center[2]) / opts.radius);
+          const t = Math.min(1, Math.hypot(out[o] - opts.center[0], out[o + 1] - opts.center[1], out[o + 2] - opts.center[2]) / opts.radius);
           lutAt(lut, t, lc); out[o + 3] = lc[0]; out[o + 4] = lc[1]; out[o + 5] = lc[2];
         } else { out[o + 3] = c[0]; out[o + 4] = c[1]; out[o + 5] = c[2]; }
         if (mats) mats[k] = curMat;

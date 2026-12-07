@@ -22,7 +22,7 @@ export const RULE = (name, o, maps) => Object.assign({}, RULE_DEFAULT, { name },
 
 export const STATE_DEFAULT = {
   name: 'Untitled', mode: 'tree', depth: 4, minLevel: 0, draw: 'leaves', maxObjects: 200000, minSize: 0, seed: 1,
-  jitR: 0, jitS: 0, pick: 'all', copies: 1, copyMap: { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 }, chaosN: 200000, chaosSize: 0.02, chaosRender: 'prims',
+  jitR: 0, jitS: 0, pick: 'all', copies: 1, copyMap: { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 }, place: { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 }, chaosN: 200000, chaosSize: 0.02, chaosRender: 'prims',
   prim: 'box', primScale: 1, primAspect: 1, plateAbs: 0, detail: 16,
   colorMode: 'hsv', base: '#e8e4da', end: '#3a7bd5', blend: 0.35, hueLong: false, grad: null, pool: 'randomhue',
   maps: [], rules: [],
