@@ -6,6 +6,7 @@ import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT
 import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMeshOBJ } from './engine/export.js';
 import { mulberry32, hexToRgb, affFromMap, decomposeLinear } from './engine/math.js';
 import { TriEditor, triState, PLANES } from './ui/triangles.js';
+import { exportGLB } from './engine/gltf.js';
 import { varPickerBox, closeVarPicker } from './ui/varpicker.js';
 import { MAX_LIGHTS, LIGHT_DEFAULT } from './engine/lights.js';
 import { GRID_TYPES, GRID_DEFAULTS, GRID_USES } from './ui/grid.js';
@@ -1203,6 +1204,7 @@ function buildSolidSec() {
     const bb = result.bounds, e = Math.max(bb.max[0] - bb.min[0], bb.max[1] - bb.min[1], bb.max[2] - bb.min[2]) || 1;
     download(exportMeshSTL(solidMesh, R.stlSize / e), `Syntaxis-${slug()}-solid-${stamp()}.stl`);
   }).classList.add('needsolid');
+  button(ex, 'GLB (solid)', () => { if (solidMesh) { try { download(glbBlob(true), `Syntaxis-${slug()}-solid-${stamp()}.glb`); } catch (e) { alert('GLB export failed: ' + e.message); } } }, 'The solid surface as binary glTF, with its colours and the Default material').classList.add('needsolid');
   button(ex, 'OBJ (solid)', () => { if (solidMesh) download(exportMeshOBJ(solidMesh, `Syntaxis-${slug()}-solid`), `Syntaxis-${slug()}-solid-${stamp()}.obj`); }).classList.add('needsolid');
   b.append(el('div', 'note', 'STL size uses the “STL size (mm)” setting in Export. Parts thinner than ~2 voxels vanish when smoothing — raise Resolution or Thicken.'));
   updateSolidStatus();
@@ -1298,6 +1300,15 @@ function savePNG() {
   canvas.toBlob(blob => { if (blob) download(blob, 'Syntaxis.png'); }, 'image/png');
   canvas.width = ow; canvas.height = oh; dirty = camDirty = true;
 }
+// GLB: the instances (materials from each copy, else the shape table, else Default) or the solid mesh
+function glbBlob(solidOnly) {
+  const cls = f => (!f || f === 'default' ? R.ptFinish : f) || 'matte';
+  return exportGLB({
+    groups: solidOnly ? [] : result.groups, detail: applied.detail, name: st.name || 'Syntaxis',
+    resolve: gi => cls(R.shapeMat[gi]), rough: R.ptRough, ior: R.ptIor, glow: R.glow,
+    solid: solidOnly ? solidMesh : null, solidClass: cls(R.shapeMat[10]),
+  });
+}
 function bigWarn(kind) {
   const { tris } = countTris(result.groups, applied.detail);
   if (tris > 3e6) return confirm(`This ${kind} will hold ${(tris / 1e6).toFixed(1)} M triangles and may take a while (and a lot of memory). Continue?`);
@@ -1347,6 +1358,10 @@ function buildExport() {
   const b1 = el('div', 'btns'); b.append(b1); button(b1, 'Save PNG', savePNG);
   b.append(el('div', 'sub2', '3D model (instances)'));
   const b2 = el('div', 'btns'); b.append(b2);
+  button(b2, 'GLB (glTF)', () => {
+    if (!result || !result.count || !bigWarn('GLB')) return;
+    try { download(glbBlob(false), `Syntaxis-${slug()}-${stamp()}.glb`); } catch (e) { alert('GLB export failed: ' + e.message); }
+  }, 'Binary glTF with materials (matte, glossy, metal, mirror, glass, glow) and vertex colours — opens in Blender, three.js, Windows 3D Viewer');
   button(b2, 'OBJ + MTL', () => {
     if (!result || !result.count || !bigWarn('OBJ')) return;
     const name = `Syntaxis-${slug()}-${stamp()}`;

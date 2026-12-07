@@ -120,6 +120,15 @@ note under the size says when an image would be scaled down); the CPU flame rend
 - **Fast preview:** they show unlit at full colour, with a **Bloom** halo (strength and radius).
 - **Preset:** **Neon City** has magenta glowing bars and cyan glowing panels; try it with dark sky and background settings.
 
+## glTF export (GLB)
+**Export → GLB (glTF)** writes binary glTF 2.0 that opens in Blender, three.js and most 3D viewers:
+- **Geometry:** merged per shape and material (glTF instances can't hold the sheared copies IFS maps make), with vertex colours.
+- **Materials:** matte, glossy, metal and mirror map to glTF's PBR materials using your Roughness. Glass uses KHR_materials_transmission + ior,
+  and glow uses an emissive colour + KHR_materials_emissive_strength.
+- **Solid tab:** **GLB (solid)** saves the watertight surface the same way.
+
+Files are big for big structures: about 100 bytes per triangle.
+
 ## Lights (Scene tab)
 Up to four point lights, used by both renderers, alongside the sun:
 - **Controls:** colour, **Strength**, **Reach** and position (X / Y / Z). Reach is the distance over which a light stays near full
