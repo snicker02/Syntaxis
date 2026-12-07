@@ -326,6 +326,24 @@ export class Renderer {
     if (bounds) this.bounds = bounds;
   }
 
+  // greebles on the scene planes: { name: groups } — drawn only while their plane shows (walls hide from behind)
+  setPlaneDetail(map) {
+    const gl = this.gl;
+    for (const k in (this.planeDet || {})) for (const G of this.planeDet[k]) gl.deleteBuffer(G.buf);
+    this.planeDet = {};
+    for (const k in (map || {})) {
+      this.planeDet[k] = map[k].map(g => {
+        const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferData(gl.ARRAY_BUFFER, g.length ? g : new Float32Array(16), gl.STATIC_DRAW);
+        return { buf, n: g.length / 16 };
+      });
+    }
+  }
+  activePlaneDetail(eye) {
+    if (!this.planeDet || !this.planes) return [];
+    return activePlanes(this.planes, this.bounds, eye).map(p => this.planeDet[p.name]).filter(Boolean);
+  }
+
   setSolid(m) {
     const gl = this.gl;
     if (this.solid) { gl.deleteBuffer(this.solid.vb); if (this.solid.ib) gl.deleteBuffer(this.solid.ib); this.solid = null; }
@@ -347,7 +365,9 @@ export class Renderer {
 
   triangleCount(viewSolid) {
     if (viewSolid && this.solid) return this.solid.tris;
-    let t = 0; this.groups.forEach((g, i) => { if (g.n) t += g.n * this.mesh(PRIMS[i].id).tris; }); return t;
+    let t = 0; this.groups.forEach((g, i) => { if (g.n) t += g.n * this.mesh(PRIMS[i].id).tris; });
+    for (const k in (this.planeDet || {})) this.planeDet[k].forEach((g, i) => { if (g.n) t += g.n * this.mesh(PRIMS[i].id).tris; });
+    return t;
   }
 
   fit() {
@@ -672,14 +692,22 @@ export class Renderer {
       if (s.indexed) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, s.ib); gl.drawElements(gl.TRIANGLES, s.count, s.uint ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 0); }
       else gl.drawArrays(gl.TRIANGLES, 0, s.count);
       gl.disableVertexAttribArray(2);
+      const pd = this.activePlaneDetail(ctx.cam.eye);
+      if (pd.length) { const S2 = this.scene; this.sceneUniforms(S2, ctx, Rm, clip); gl.uniform1f(S2.u.uPass, pass); for (const set of pd) this.drawGroups(set, sg); this.endGroups(); }
       return;
     }
     const S = this.scene;
     this.sceneUniforms(S, ctx, Rm, clip);
     gl.uniform1f(S.u.uPass, pass);
     // reflections: shading stays in original space (original lights, eye mirrored into that space)
+    this.drawGroups(this.groups, sg);
+    for (const set of this.activePlaneDetail(ctx.cam.eye)) this.drawGroups(set, sg);
+    this.endGroups();
+  }
+  drawGroups(groups, sg) {
+    const gl = this.gl, I = this.inst, S = this.scene;
     for (let i = 0; i < PRIMS.length; i++) {
-      const G = this.groups[i]; if (!G.n) continue;
+      const G = groups[i]; if (!G || !G.n) continue;
       const M = this.mesh(PRIMS[i].id);
       gl.uniform1f(S.u.uShapeGlass, sg[i] || 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, M.vb);
@@ -690,6 +718,9 @@ export class Renderer {
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, M.ib);
       I.drawElementsInstancedANGLE(gl.TRIANGLES, M.n, gl.UNSIGNED_SHORT, 0, G.n);
     }
+  }
+  endGroups() {
+    const gl = this.gl, I = this.inst;
     for (let k = 0; k < 4; k++) { I.vertexAttribDivisorANGLE(2 + k, 0); gl.disableVertexAttribArray(2 + k); }
   }
 

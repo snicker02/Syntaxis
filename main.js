@@ -9,7 +9,7 @@ import { TriEditor, triState, PLANES } from './ui/triangles.js';
 import { exportGLB } from './engine/gltf.js';
 import { varPickerBox, closeVarPicker } from './ui/varpicker.js';
 import { HELP } from './ui/help.js';
-import { GIZ_DEFAULT, GIZ_STYLES } from './engine/gizmo.js';
+import { GIZ_DEFAULT, GIZ_STYLES, planeDetail } from './engine/gizmo.js';
 import { MAX_LIGHTS, LIGHT_DEFAULT } from './engine/lights.js';
 import { GRID_TYPES, GRID_DEFAULTS, GRID_USES } from './ui/grid.js';
 import { Flame } from './engine/flame.js';
@@ -21,9 +21,9 @@ import { drawRuleGraph } from './ui/graphview.js';
 import { PathTracer } from './engine/pathtracer.js';
 import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
-import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
+import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '1.17.0';
+const VERSION = '1.18.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -47,7 +47,10 @@ function loadRender(saved) {
   const r = Object.assign({}, RENDER_DEFAULT, saved || {});
   const pd = planeDefaults();
   r.shapeMat = Object.assign({}, (saved && saved.shapeMat) || {});
-  r.planes = {}; for (const [k] of PLANE_NAMES) r.planes[k] = Object.assign({}, pd[k], (saved && saved.planes && saved.planes[k]) || {});
+  r.planes = {}; for (const [k] of PLANE_NAMES) {
+    r.planes[k] = Object.assign({}, pd[k], (saved && saved.planes && saved.planes[k]) || {});
+    r.planes[k].giz = Object.assign({}, pd[k].giz, (saved && saved.planes && saved.planes[k] && saved.planes[k].giz) || {});
+  }
   if (saved && saved.pngScale && !saved.imgSize) r.imgSize = 'view' + (+saved.pngScale || 2);
   r.lights = ((saved && Array.isArray(saved.lights)) ? saved.lights : []).slice(0, MAX_LIGHTS).map(l => Object.assign({}, LIGHT_DEFAULT, l));
   return r;
@@ -108,7 +111,8 @@ function renderOpts() {
   // per shape (from the table, else Default): 0 solid, 1 glass, 2 glow
   o.shapeKind = Array.from({ length: 11 }, (_, i) => { let f = R.shapeMat[i]; if (!f || f === 'default') f = R.ptFinish; return f === 'glass' ? 1 : f === 'glow' ? 2 : 0; });
   o.anyGlass = o.shapeKind.includes(1) || appliedHasGlass;
-  o.anyGlow = o.shapeKind.includes(2) || appliedHasGlow;
+  o.anyGlow = o.shapeKind.includes(2) || appliedHasGlow || PLANE_NAMES.some(([k]) => { const p = R.planes[k], G = p.giz; return p.on && G && G.on && (G.glow > 0 || G.mat === 'glow'); });
+  if (!o.anyGlass) o.anyGlass = PLANE_NAMES.some(([k]) => { const p = R.planes[k], G = p.giz; return p.on && G && G.on && G.mat === 'glass'; });
   if (R.camLight) o.az = R.az + renderer.cam.yaw * 180 / Math.PI;
   o.viewSolid = !!(R.viewSolid && solidMesh && !solidStale);
   o.lightSel = R.lights.length ? Math.min(selLight, R.lights.length - 1) : -1;
@@ -133,19 +137,55 @@ function ensurePT() {
   if (!pt) pt = new PathTracer(renderer);
   return pt.ok;
 }
-const ptKey = () => (renderOpts().viewSolid ? 'm' + solidSerial : 'i' + resultSerial);
+const ptKey = () => (renderOpts().viewSolid ? 'm' + solidSerial : 'i' + resultSerial) + planeDetPtKey();
+// ------------------------------------------------------------------ greebles on the floor and walls
+// Built from each plane's own detail settings; shown (and path traced) only while that plane shows.
+let planeDetKey = '', planeDetRes = null, planeDetSerial = 0;
+function planeDetList() {
+  if (!result || !result.count) return [];
+  return PLANE_NAMES.filter(([k]) => R.planes[k].on && R.planes[k].giz && R.planes[k].giz.on)
+    .map(([k]) => ({ name: k, p: R.planes[k], geom: planeGeom(k, R.planes[k], result.bounds) }));
+}
+function updatePlaneDetail() {
+  const list = planeDetList();
+  const key = resultSerial + JSON.stringify(list.map(x => [x.name, x.p.gap, x.p.size, x.p.color, x.p.finish, x.p.giz]));
+  if (key === planeDetKey) return;
+  planeDetKey = key; planeDetSerial++;
+  planeDetRes = list.length ? planeDetail(list, result.bounds) : null;
+  renderer.setPlaneDetail(planeDetRes ? planeDetRes.groups : null);
+  ptReset = true; dirty = true;
+  const nEl = document.querySelector('.plgizcount');
+  if (nEl) { const g = planeDetRes && planeDetRes.groups[selPlane], n = g ? g.reduce((t, a2) => t + a2.length / 16, 0) : 0; nEl.textContent = nEl.textContent.replace(/^[\d,.\s]+ parts\./, `${n.toLocaleString()} parts.`); }
+}
+function activePlaneDetNames() {
+  if (!planeDetRes || !result) return [];
+  const eye = renderer.camera((canvas.clientWidth || 1) / (canvas.clientHeight || 1)).eye;
+  return activePlanes(R.planes, result.bounds, eye).map(p => p.name).filter(k => planeDetRes.groups[k]);
+}
+const planeDetPtKey = () => { const a = activePlaneDetNames(); return a.length ? ':p' + planeDetSerial + a.join(',') : ''; };
 function ptSceneReady() {
   const k = ptKey();
   if (ptKeyReady === k) return true;
   if (!ptBuild.busy) startPtBuild(k);
   return false;
 }
+// the structure's instances plus the greebles of the planes that show
+function withPlaneDetail(groups) {
+  const sets = activePlaneDetNames().map(k => planeDetRes.groups[k]);
+  return groups.map((g, i) => {
+    const extra = sets.map(s => s[i]).filter(a => a && a.length);
+    if (!extra.length) return g.slice();
+    const out = new Float32Array(g.length + extra.reduce((t, a) => t + a.length, 0));
+    out.set(g); let o = g.length; for (const a of extra) { out.set(a, o); o += a.length; }
+    return out;
+  });
+}
 function startPtBuild(k) {
   ptBuild.busy = true; ptBuild.key = k;
   const mesh = k[0] === 'm';
   const msg = mesh
     ? { kind: 'mesh', id: k, mesh: { pos: solidMesh.pos.slice(), idx: solidMesh.idx.slice(), col: solidMesh.col.slice() } }
-    : { kind: 'inst', id: k, groups: result.groups.map(g => g.slice()) };
+    : { kind: 'inst', id: k, groups: withPlaneDetail(result.groups) };
   const done = d => {
     ptBuild.busy = false;
     if (d.ok) {
@@ -321,6 +361,7 @@ function tick(t) {
   const dt = Math.min(0.1, (t - lastT) / 1000); lastT = t;
   if (thumbBusy || recBusy) { requestAnimationFrame(tick); return; } // the variations gallery / the video recorder is borrowing the canvas
   if (animPrev) animPreviewStep(t);
+  updatePlaneDetail();
   if (R.spin) { renderer.cam.yaw += dt * 0.35; dirty = camDirty = true; }
   if (flameActive()) {
     resize();
@@ -362,10 +403,12 @@ function genFrom(s) {
   applied = s;
   const usesMat = mt => (applied.mode === 'graph' ? applied.rules : [{ material: 'inherit', maps: applied.maps }]).some(r => r.material === mt || r.maps.some(m => m.on && m.material === mt));
   appliedHasGlass = usesMat('glass'); appliedHasGlow = usesMat('glow');
+  if (s.giz && s.giz.on) { appliedHasGlass = appliedHasGlass || s.giz.mat === 'glass'; appliedHasGlow = appliedHasGlow || s.giz.mat === 'glow' || s.giz.glow > 0; }
   renderer.setDetail(s.detail);
   result = generate(s);
   resultSerial++;
   renderer.setInstances(result.groups, result.bounds);
+  updatePlaneDetail();
   flameIter = s.mode === 'chaos' && s.chaosRender === 'flame' ? makeChaosIterator(applied, { center: result.bounds.center, radius: result.bounds.radius }) : null;
   if (flameIter && flameIter.empty) flameIter = null;
 }
@@ -387,7 +430,7 @@ function updateStats() {
   else {
     const vs = renderOpts().viewSolid;
     { const gc = document.querySelector('.gizcount'); if (gc) gc.textContent = result.detail != null ? `${result.detail.toLocaleString()} parts${result.detailFull ? ' — the budget is full; larger blocks only' : ''}` : ''; }
-    s = `${result.count.toLocaleString()} objects${result.detail ? ` (${fmtN(result.detail)} detail)` : ''} · ${fmtN(renderer.triangleCount(vs))} tris${vs ? ' (solid)' : ''} · ${result.ms.toFixed(0)} ms`;
+    s = `${result.count.toLocaleString()} objects${result.detail ? ` (${fmtN(result.detail)} detail)` : ''}${planeDetRes && planeDetRes.parts ? ` + ${fmtN(planeDetRes.parts)} on planes` : ''} · ${fmtN(renderer.triangleCount(vs))} tris${vs ? ' (solid)' : ''} · ${result.ms.toFixed(0)} ms`;
     if (applied && applied.mode !== 'chaos') s += ` · depth ${result.levels}`;
     if (applied && usesInversion(applied)) s += ' · Möbius order';
   }
@@ -1149,6 +1192,7 @@ function buildScene() {
   select(b, cur, 'finish', 'Finish', FINISHES, 'live', () => buildScene());
   if (p.finish === 'mirror' || p.finish === 'metal') slider(b, cur, 'mirror', 'Reflectivity', 0, 1, 0.01, 'live');
   if (p.finish !== 'matte') slider(b, cur, 'rough', 'Roughness', 0, 1, 0.01, 'live', { title: 'Blurry reflections (path tracer)' });
+  buildPlaneGizmo(b);
   buildLights(b);
   buildSceneImage(b);
 }
@@ -1428,6 +1472,25 @@ function buildGizmo(b) {
   slider(b, G, 'seed', 'Seed', 1, 9999, 1, 'regen', { int: true });
   const note = el('div', 'note gizcount'); b.append(note);
   note.textContent = result && result.detail != null ? `${result.detail.toLocaleString()} parts${result.detailFull ? ' — the budget is full; larger blocks only' : ''}` : '';
+}
+
+function buildPlaneGizmo(b) {
+  const G = () => R.planes[selPlane].giz, g = G(), name = (PLANE_NAMES.find(x => x[0] === selPlane) || [0, 'plane'])[1].toLowerCase();
+  const r0 = el('div', 'btns'); b.append(r0);
+  check(r0, g, 'on', `Greebles on the ${name}`, 'live', () => buildScene());
+  if (!g.on) return;
+  select(b, G, 'style', 'Style', GIZ_STYLES, 'live', null, { title: 'Mixed picks a style for each tile' });
+  slider(b, G, 'density', 'Density', 0, 1, 0.01, 'live');
+  slider(b, G, 'size', 'Detail size', 0.03, 2, 0.01, 'live', { title: 'Relative to the structure, like the structure’s own detail' });
+  slider(b, G, 'height', 'Relief', 0.1, 2, 0.01, 'live');
+  slider(b, G, 'shade', 'Shade variation', 0, 0.8, 0.01, 'live');
+  select(b, G, 'mat', 'Part material', [['inherit', 'Same as the plane'], ['matte', 'Matte'], ['glossy', 'Glossy'], ['metal', 'Metal'], ['mirror', 'Mirror'], ['glass', 'Glass'], ['glow', 'Glow']], 'live');
+  slider(b, G, 'glow', 'Glow accents', 0, 1, 0.01, 'live', { after: () => { if ((G().glow > 0) !== !!b.querySelector('.gizacc')) buildScene(); } });
+  if (g.glow > 0) { color(b, G, 'glowColor', 'Accent colour', 'live'); b.lastChild.classList.add('gizacc'); }
+  slider(b, G, 'budget', 'Max parts', 1000, 500000, 1000, 'live', { int: true });
+  slider(b, G, 'seed', 'Seed', 1, 9999, 1, 'live', { int: true });
+  const n = planeDetRes && planeDetRes.groups[selPlane] ? planeDetRes.groups[selPlane].reduce((t, a) => t + a.length / 16, 0) : 0;
+  b.append(el('div', 'note plgizcount', `${n.toLocaleString()} parts.${selPlane === 'floor' || selPlane === 'ceiling' ? ` The ${name} stays bare ${selPlane === 'floor' ? 'under' : 'over'} the structure.` : ' Parts hide with the wall when you orbit behind it.'} Like the planes themselves, they aren’t part of model exports.`));
 }
 
 // ------------------------------------------------------------------ camera: field of view, orthographic, saved views
