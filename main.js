@@ -1,6 +1,6 @@
 // Syntaxis — IFS structure synth. MIT © 2026 Brad Stefanov (snicker02)
 import { Renderer } from './engine/renderer.js';
-import { generate, VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, makeChaosIterator, usesInversion, MATERIALS, gradLut } from './engine/ifs.js';
+import { generate, VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, makeChaosIterator, usesInversion, MATERIALS, gradLut, COLOR_POOLS } from './engine/ifs.js';
 import { PRIMS } from './engine/meshes.js';
 import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps } from './engine/presets.js';
 import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMeshOBJ } from './engine/export.js';
@@ -896,7 +896,10 @@ function buildMaps() {
   slider(b, cur, 'bri', 'Brightness ×', 0, 1.5, 0.005, 'map');
   if (st.mode !== 'chaos' && st.colorMode === 'hsv') {
     slider(b, cur, 'cb', 'Blend to colour', 0, 0.2, 0.001, 'map', { title: 'Adds this much blend strength toward the map colour each step; mixed in when drawn (EisenScript “blend”)' });
-    const sc = el('div', 'btns'); b.append(sc); check(sc, cur, 'setc', 'Set map colour (EisenScript “color”)', 'map');
+    const sc = el('div', 'btns'); b.append(sc);
+    check(sc, cur, 'setc', 'Set map colour (EisenScript “color”)', 'map', () => { if (cur.setc && cur.rndc) { cur.rndc = false; buildMaps(); } });
+    check(sc, cur, 'rndc', 'Random colour (“color random”)', 'map', () => { if (cur.rndc && cur.setc) cur.setc = false; buildMaps(); buildColour(); });
+    if (cur.rndc) b.append(el('div', 'note', 'Each copy made by this map takes a colour from the colour pool (Colour tab), then this map’s hue / sat / bright.'));
   }
 }
 
@@ -943,6 +946,21 @@ function buildColour() {
     if (gradMode) { color(b, st, 'end', 'End colour', 'regen', () => drawGradStrip()); if (st.colorMode === 'depth' && st.mode !== 'chaos') check(b, st, 'hueLong', 'Long way round the hue wheel', 'regen'); }
   }
   if (st.colorMode === 'map') slider(b, st, 'blend', 'Blend', 0, 1, 0.01, 'regen');
+  if (st.colorMode === 'hsv' && st.mode !== 'chaos') { // the pool for maps with "color random"
+    const used = (st.mode === 'graph' ? st.rules.flatMap(r => r.maps) : st.maps).some(m => m.rndc);
+    const P = { v: String(st.pool || 'randomhue').startsWith('list:') ? 'list' : st.pool || 'randomhue' };
+    select(b, P, 'v', 'Colour pool', [...COLOR_POOLS, ['list', 'List of colours…']], 'none', () => {
+      st.pool = P.v === 'list' ? 'list:' + [st.base, st.end, '#f2c14e', '#3a7bd5'].join(',') : P.v; onChange('regen'); buildColour();
+    }, { title: 'Where maps set to “Random colour” (EisenScript “color random”) take their colours' });
+    if (P.v === 'list') {
+      const L = { t: st.pool.slice(5) };
+      text(b, L, 't', 'Colours', 'none', () => {
+        const ok = L.t.split(',').map(x => x.trim().toLowerCase()).filter(x => /^#[0-9a-f]{3}([0-9a-f]{3})?$/.test(x));
+        if (ok.length) { st.pool = 'list:' + ok.join(','); onChange('regen'); }
+      });
+    }
+    if (!used) b.append(el('div', 'note', 'The pool is used by maps set to “Random colour” (Maps tab) and by imported “color random”.'));
+  }
   if (st.colorMode === 'index') {
     slider(b, st, 'blend', 'Colour speed', 0.02, 1, 0.01, 'regen', { title: 'How far each step moves a copy’s colour toward its map’s spot on the gradient (flames call it colour speed)' });
     b.append(el('div', 'note', 'Each map owns an even spot along the gradient (M1 at the start, the last map at the end); every copy drifts toward the spots of the maps that made it, as flame colouring does.' + (st.mode === 'graph' ? ' Rule colours are not used in this mode.' : '')));

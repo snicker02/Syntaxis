@@ -3,7 +3,7 @@ import { affFromParams } from './math.js';
 
 export const MAP_DEFAULT = {
   on: true, kind: 'affine', tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, sx: .5, sy: .5, sz: .5, lock: true, ir: 1,
-  w: 1, p: 1, hue: 0, sat: 1, bri: 1, cb: 0, setc: false, color: '#ffffff', prim: 'inherit', material: 'inherit', vari: 'linear', vamt: 0, target: 0,
+  w: 1, p: 1, hue: 0, sat: 1, bri: 1, cb: 0, setc: false, color: '#ffffff', prim: 'inherit', material: 'inherit', vari: 'linear', vamt: 0, target: 0, rndc: false,
 };
 export const M = o => {
   const m = Object.assign({}, MAP_DEFAULT, o);
@@ -24,7 +24,7 @@ export const STATE_DEFAULT = {
   name: 'Untitled', mode: 'tree', depth: 4, minLevel: 0, draw: 'leaves', maxObjects: 200000, minSize: 0, seed: 1,
   jitR: 0, jitS: 0, pick: 'all', copies: 1, copyMap: { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 }, chaosN: 200000, chaosSize: 0.02, chaosRender: 'prims',
   prim: 'box', primScale: 1, primAspect: 1, plateAbs: 0, detail: 16,
-  colorMode: 'hsv', base: '#e8e4da', end: '#3a7bd5', blend: 0.35, hueLong: false, grad: null,
+  colorMode: 'hsv', base: '#e8e4da', end: '#3a7bd5', blend: 0.35, hueLong: false, grad: null, pool: 'randomhue',
   maps: [], rules: [],
 };
 
