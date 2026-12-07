@@ -14,6 +14,7 @@
 // Colour:    hue H  sat K  b K  color #hex (set)  blend #hex K  mapcolor #hex
 // Any mode: var swirl 0.45  (flame-style variation and amount; twist, bend, taper suit structures)
 
+import { GIZ_DEFAULT, GIZ_STYLES } from './gizmo.js';
 import { STATE_DEFAULT, MAP_DEFAULT, RULE_DEFAULT } from './presets.js';
 import { PRIMS } from './meshes.js';
 import { VARIATIONS, VAR_BY_ID } from './ifs.js';
@@ -90,6 +91,10 @@ export function serialize(st) {
   if (st.jitR || st.jitS) L.push(`set jitter ${fmt(st.jitR || 0)} ${fmt(st.jitS || 0)}`);
   if (st.pool && st.pool !== 'randomhue') L.push('set colorpool ' + st.pool);
   if (st.grad && st.grad.stops && st.grad.stops.length) L.push(`set gradient "${String(st.grad.name || 'gradient').replace(/"/g, "'")}" ${st.grad.stops.map(([t, c]) => `${fmt(t)} ${c}`).join('  ')}`);
+  if (st.giz && st.giz.on) {
+    const G = Object.assign({}, GIZ_DEFAULT, st.giz);
+    L.push(`set greebles { style ${G.style} density ${fmt(G.density)} size ${fmt(G.size)} relief ${fmt(G.height)} top ${G.top ? 1 : 0} sides ${G.sides ? 1 : 0} bottom ${G.bottom ? 1 : 0} shade ${fmt(G.shade)} mat ${G.mat} glow ${fmt(G.glow)} glowcolor ${G.glowColor} budget ${G.budget | 0} seed ${G.seed | 0} }`);
+  }
   { const P = st.place || {};
     if ((+P.tx || 0) || (+P.ty || 0) || (+P.tz || 0) || (+P.rx || 0) || (+P.ry || 0) || (+P.rz || 0) || (P.s != null && +P.s !== 1))
       L.push(`set place { ${trBlock(Object.assign({}, MAP_DEFAULT, { tx: +P.tx || 0, ty: +P.ty || 0, tz: +P.tz || 0, rx: +P.rx || 0, ry: +P.ry || 0, rz: +P.rz || 0, sx: P.s ?? 1, sy: P.s ?? 1, sz: P.s ?? 1, color: '#ffffff' }))} }`); }
@@ -161,6 +166,7 @@ export function parse(src, prev) {
   const st = JSON.parse(JSON.stringify(STATE_DEFAULT));
   st.copyMap = { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 };
   st.place = { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 };
+  st.giz = Object.assign({}, GIZ_DEFAULT);
   const rules = []; // { name, line, def, maps: [{ m, target, line }] }
 
   const parseTransform = (m, allowVar) => { // after '{'
@@ -239,6 +245,24 @@ export function parse(src, prev) {
           const v = String(next() || '').toLowerCase();
           if (!/^(randomhue|randomrgb|greyscale|grayscale|list:\S+)$/.test(v)) fail('set colorpool: randomhue, randomrgb, greyscale or list:#hex,#hex,…', l);
           st.pool = v === 'grayscale' ? 'greyscale' : v;
+          continue;
+        }
+        if (key === 'greebles') { // set greebles { style pipes density .6 … }   the detail pass
+          if (next() !== '{') fail('greebles: expected "{"', l);
+          const G = Object.assign({}, GIZ_DEFAULT, { on: true });
+          while (peek() != null && peek() !== '}') {
+            const k = String(next()).toLowerCase(), v = next();
+            if (v == null) fail('greebles: missing value for ' + k, l);
+            if (k === 'style') { if (!GIZ_STYLES.some(x => x[0] === v)) fail('greebles style: ' + GIZ_STYLES.map(x => x[0]).join(', '), l); G.style = v; }
+            else if (k === 'mat') G.mat = v;
+            else if (k === 'glowcolor') { if (!/^#[0-9a-f]{6}$/i.test(v)) fail('greebles glowcolor: #rrggbb', l); G.glowColor = v.toLowerCase(); }
+            else if (['density', 'size', 'relief', 'shade', 'glow', 'budget', 'seed', 'top', 'sides', 'bottom'].includes(k)) {
+              const x = +v; if (!isFinite(x)) fail(`greebles ${k}: expected a number`, l);
+              if (k === 'relief') G.height = x; else if (k === 'top' || k === 'sides' || k === 'bottom') G[k] = !!x; else G[k] = x;
+            } else fail('greebles: unknown setting ' + k, l);
+          }
+          if (next() !== '}') fail('greebles: expected "}"', l);
+          st.giz = G;
           continue;
         }
         if (key === 'place') { // whole-structure placement, applied after growing
@@ -350,6 +374,7 @@ set draw leaves | all   (tree)    set pick all | one   (tree)
 set maxobjects 200000   set minsize 0.01   set jitter 10 0.05
 set copies 20   set copytransform { ry 18 }
 set place { rx -90 s 2 }   (move / turn / scale the finished structure)
+set greebles { style pipes density .6 size .25 relief .5 top 1 sides 1 bottom 0 glow .1 }   (detail on box faces)
 set prim box    set shapescale 1   set stretch 1   set platethick 0.01
 set colormode hsv | map | depth | index   set base #e8e4da   set end #3a7bd5
 set gradient "Name" 0 #000000  0.5 #ff8800  1 #ffffff   (Iris gradient for depth / index colouring)

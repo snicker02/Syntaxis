@@ -9,6 +9,7 @@ import { TriEditor, triState, PLANES } from './ui/triangles.js';
 import { exportGLB } from './engine/gltf.js';
 import { varPickerBox, closeVarPicker } from './ui/varpicker.js';
 import { HELP } from './ui/help.js';
+import { GIZ_DEFAULT, GIZ_STYLES } from './engine/gizmo.js';
 import { MAX_LIGHTS, LIGHT_DEFAULT } from './engine/lights.js';
 import { GRID_TYPES, GRID_DEFAULTS, GRID_USES } from './ui/grid.js';
 import { Flame } from './engine/flame.js';
@@ -22,7 +23,7 @@ import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.15.0';
+const VERSION = '1.16.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -68,6 +69,7 @@ function sanitize(s) {
   o.rules = (s.rules || []).map(r => Object.assign({}, RULE_DEFAULT, r, { maps: (r.maps || []).map(m => Object.assign({}, MAP_DEFAULT, m)) }));
   o.copyMap = Object.assign({ tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 }, s.copyMap || {});
   o.place = Object.assign({ tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 }, s.place || {});
+  o.giz = Object.assign({}, GIZ_DEFAULT, s.giz || {});
   if (o.mode === 'graph' && !o.rules.length) o.rules = rulesFromMaps(o);
   return o;
 }
@@ -384,7 +386,8 @@ function updateStats() {
   else if (ptWanted() && pt && pt.view) s = `path traced · ${pt.view.spp} / ${R.ptSpp} samples${pt.view.spp >= R.ptSpp ? ' · done' : ''} · ${ptInfo}`;
   else {
     const vs = renderOpts().viewSolid;
-    s = `${result.count.toLocaleString()} objects · ${fmtN(renderer.triangleCount(vs))} tris${vs ? ' (solid)' : ''} · ${result.ms.toFixed(0)} ms`;
+    { const gc = document.querySelector('.gizcount'); if (gc) gc.textContent = result.detail != null ? `${result.detail.toLocaleString()} parts${result.detailFull ? ' — the budget is full; larger blocks only' : ''}` : ''; }
+    s = `${result.count.toLocaleString()} objects${result.detail ? ` (${fmtN(result.detail)} detail)` : ''} · ${fmtN(renderer.triangleCount(vs))} tris${vs ? ' (solid)' : ''} · ${result.ms.toFixed(0)} ms`;
     if (applied && applied.mode !== 'chaos') s += ` · depth ${result.levels}`;
     if (applied && usesInversion(applied)) s += ' · Möbius order';
   }
@@ -944,6 +947,7 @@ function buildShape() {
   slider(b, st, 'detail', 'Round detail', 4, 48, 1, 'regen', { int: true, title: 'Segments for spheres, cylinders, cones and tori' });
   slider(b, st, 'plateAbs', 'Plate thickness', 0, 0.1, 0.001, 'regen', { title: 'Plates (panes) get this thickness in world units however their cell is stretched; 0 = scale with the cell' });
   if (st.mode === 'graph') b.append(el('div', 'note', 'Rules can override the primitive and multiply scale/stretch (Rules tab).'));
+  buildGizmo(b);
   b.append(el('div', 'sub2', 'Materials'));
   select(b, R, 'ptFinish', 'Default', [...FINISHES, ['glass', 'Glass'], ['glow', 'Glow (emissive)']], 'live', () => buildShape(), { title: 'Finish for everything without its own material' });
   slider(b, R, 'ptRough', 'Roughness', 0, 1, 0.01, 'live', { title: 'Glossy / metal / mirror / glass blur — lower is shinier, with tighter highlights' });
@@ -1402,6 +1406,29 @@ function savePNG() {
   canvas.toBlob(blob => { if (blob) download(blob, 'Syntaxis.png'); }, 'image/png');
   canvas.width = ow; canvas.height = oh; dirty = camDirty = true;
 }
+// ------------------------------------------------------------------ detail pass ("gizmology")
+function buildGizmo(b) {
+  b.append(el('div', 'sub2', 'Detail (greebles)'));
+  const G = st.giz;
+  const r0 = el('div', 'btns'); b.append(r0);
+  check(r0, G, 'on', 'Add detail to box faces', 'regen', () => buildShape());
+  if (!G.on) { b.append(el('div', 'note', 'Panels, pipes, wiring and chip cells on the faces of every box — real geometry, so it shadows, path traces and exports. Best on boxy structures (the City presets).')); return; }
+  select(b, G, 'style', 'Style', GIZ_STYLES, 'regen', null, { title: 'Mixed picks one style per face' });
+  slider(b, G, 'density', 'Density', 0, 1, 0.01, 'regen');
+  slider(b, G, 'size', 'Detail size', 0.03, 2, 0.01, 'regen', { title: 'Size of the parts relative to the whole structure — the same everywhere, so big blocks get more of them' });
+  slider(b, G, 'height', 'Relief', 0.1, 2, 0.01, 'regen', { title: 'How far the parts stand off the faces' });
+  const r1 = el('div', 'btns'); b.append(r1);
+  check(r1, G, 'top', 'Tops', 'regen'); check(r1, G, 'sides', 'Sides', 'regen'); check(r1, G, 'bottom', 'Undersides', 'regen');
+  slider(b, G, 'shade', 'Shade variation', 0, 0.8, 0.01, 'regen', { title: 'Parts take their block’s colour, each a little lighter or darker' });
+  select(b, G, 'mat', 'Part material', [['inherit', 'Same as the block'], ['matte', 'Matte'], ['glossy', 'Glossy'], ['metal', 'Metal'], ['mirror', 'Mirror'], ['glass', 'Glass'], ['glow', 'Glow']], 'regen');
+  slider(b, G, 'glow', 'Glow accents', 0, 1, 0.01, 'regen', { title: 'Chance of glowing lights, pins and bus lanes' });
+  if (G.glow > 0) color(b, G, 'glowColor', 'Accent colour', 'regen');
+  slider(b, G, 'budget', 'Max parts', 1000, 1000000, 1000, 'regen', { int: true, title: 'The biggest blocks get detail first; the rest stay plain once this many parts are placed' });
+  slider(b, G, 'seed', 'Seed', 1, 9999, 1, 'regen', { int: true });
+  const note = el('div', 'note gizcount'); b.append(note);
+  note.textContent = result && result.detail != null ? `${result.detail.toLocaleString()} parts${result.detailFull ? ' — the budget is full; larger blocks only' : ''}` : '';
+}
+
 // ------------------------------------------------------------------ camera: field of view, orthographic, saved views
 function buildCamera(b) {
   b.append(el('div', 'sub2', 'Camera'));
