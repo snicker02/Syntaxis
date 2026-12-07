@@ -5,20 +5,27 @@
 //   pipes    — pipe runs on stand-offs with flanges, elbows, T-branches, valves and caps (Tech-Pipe Conduit)
 //   conduits — orthogonal wiring walks with joints and end pins (Wyre Circuit)
 //   chip     — shallow die panels with bus lanes, transistor cells and vias (Silicon Wafer)
-//   mixed    — each face picks one
+//   hex      — a honeycomb of round pads with raised centres (Nano Hex-Lattice)
+//   radial   — dish modules: discs, concentric rings, spokes and a hub (Radial Panels / Overlapping Circles)
+//   rooftop  — masts, dishes, tanks, AC units and vent stacks
+//   ribs     — trench ribs with heavy frames, stringers and braces (the Star Destroyer trench)
+//   scatter  — kitbash: mixed primitives scattered and turned (Mixed Geometry Scatter)
+//   branches — branching circuit traces with glowing tips (Fractal Branch Network)
+//   mixed    — each face (or each block) picks one
 // Sizes are absolute (relative to the whole structure), so detail keeps one scale across big and small blocks — the
 // sense of scale greebles exist for. A part budget stops the count running away; the biggest blocks are detailed first.
 // MIT © 2026 Brad Stefanov (snicker02)
 
 import { hexToRgb, mulberry32 } from './math.js';
 
-export const GIZ_STYLES = [['mixed', 'Mixed'], ['panels', 'Panels (grid plates)'], ['pipes', 'Pipes'], ['conduits', 'Conduits (wiring)'], ['chip', 'Chip (silicon die)']];
+export const GIZ_STYLES = [['mixed', 'Mixed'], ['panels', 'Panels (grid plates)'], ['pipes', 'Pipes'], ['conduits', 'Conduits (wiring)'], ['chip', 'Chip (silicon die)'],
+  ['hex', 'Hex pads'], ['radial', 'Radial (dishes & rings)'], ['rooftop', 'Rooftop (masts, dishes, tanks)'], ['ribs', 'Ribs & trusses'], ['scatter', 'Kitbash scatter'], ['branches', 'Branch circuits']];
 export const GIZ_DEFAULT = {
   on: false, style: 'mixed', density: 0.6, size: 0.25, height: 0.5, top: true, sides: true, bottom: false,
-  shade: 0.25, mat: 'inherit', glow: 0.12, glowColor: '#3ad8ff', budget: 150000, seed: 1,
+  shade: 0.25, mat: 'inherit', glow: 0.12, glowColor: '#3ad8ff', budget: 150000, seed: 1, perBlock: false,
 };
 const MAT = { inherit: -1, matte: 1, glossy: 2, metal: 3, mirror: 4, glass: 5, glow: 6 };
-const BOX = 0, SPHERE = 1, CYL = 2; // PRIMS order (meshes.js)
+const BOX = 0, SPHERE = 1, CYL = 2, CONE = 3, TORUS = 4, TETRA = 5, OCTA = 6; // PRIMS order (meshes.js)
 
 // groups: per-primitive instance arrays (16 floats each, world space); buckets: the generator's buckets to add to.
 // Returns the number of parts added (and whether the budget stopped it).
@@ -72,6 +79,34 @@ export function addDetail(groups, buckets, g, bounds) {
     return put(SPHERE, u[0] * d, u[1] * d, u[2] * d, v[0] * d, v[1] * d, v[2] * d, nn[0] * d, nn[1] * d, nn[2] * d, p[0], p[1], p[2], rgb, m);
   };
   const glowBox = (x, y, w, d, z0, h) => box(x, y, w, d, z0, h, glowRGB, 6);
+  // a squashed sphere (domes, dish bowls): radius r across, height h
+  const dome = (x, y, r, h, z0, rgb = shadeCol(), m = mat) => {
+    const p = at(x, y, z0 + h / 2), d = 2 * r;
+    return put(SPHERE, u[0] * d, u[1] * d, u[2] * d, v[0] * d, v[1] * d, v[2] * d, nn[0] * h, nn[1] * h, nn[2] * h, p[0], p[1], p[2], rgb, m);
+  };
+  const cone = (x, y, r, h, z0, rgb = shadeCol(), m = mat) => {
+    const p = at(x, y, z0 + h / 2), d = 2 * r;
+    return put(CONE, v[0] * d, v[1] * d, v[2] * d, nn[0] * h, nn[1] * h, nn[2] * h, u[0] * d, u[1] * d, u[2] * d, p[0], p[1], p[2], rgb, m);
+  };
+  // a ring lying on the face (the torus mesh: outer radius ½, tube ⅓ of that); a round tube when h = 2R
+  const ring = (x, y, R, z0, rgb = shadeCol(), m = mat) => {
+    const h = 2 * R, p = at(x, y, z0 + 0.15 * h), d = 2 * R;
+    return put(TORUS, v[0] * d, v[1] * d, v[2] * d, nn[0] * h, nn[1] * h, nn[2] * h, u[0] * d, u[1] * d, u[2] * d, p[0], p[1], p[2], rgb, m);
+  };
+  const solid = (prim, x, y, r, z0, rgb = shadeCol(), m = mat) => { // octa / tetra / anything unit-sized, resting on the face
+    const p = at(x, y, z0 + r), d = 2 * r;
+    return put(prim, u[0] * d, u[1] * d, u[2] * d, v[0] * d, v[1] * d, v[2] * d, nn[0] * d, nn[1] * d, nn[2] * d, p[0], p[1], p[2], rgb, m);
+  };
+  // turn the face frame by th about (x, y) while fn places parts (coordinates in fn are then relative to that point)
+  const turned = (x, y, th, fn) => {
+    const sC = C, su = u, sv = v, c = Math.cos(th), sn = Math.sin(th);
+    C = at(x, y, 0);
+    u = [su[0] * c + sv[0] * sn, su[1] * c + sv[1] * sn, su[2] * c + sv[2] * sn];
+    v = [sv[0] * c - su[0] * sn, sv[1] * c - su[1] * sn, sv[2] * c - su[2] * sn];
+    fn();
+    C = sC; u = su; v = sv;
+  };
+  const inFace = (x, y, m = 0) => Math.abs(x) <= hu - m && Math.abs(y) <= hv - m;
 
   // recursive rectangle split (Greeb's Classic Grid), leaves handed to fn
   const split = (x0, y0, x1, y1, depth, minSide, maxDepth, fn) => {
@@ -192,8 +227,134 @@ export function addDetail(groups, buckets, g, bounds) {
       if (rnd() < 0.3) post(cx + (rnd() - 0.5) * w * 0.7, cy + (rnd() - 0.5) * d * 0.7, Math.min(w, d) * 0.07, ph * 1.5, 0, rnd() < g.glow * 2 ? glowRGB : shadeCol(), rnd() < g.glow * 2 ? 6 : mat);
     });
   };
-  const STY = { panels, pipes, conduits, chip };
-  const MIX = [['panels', 0.4], ['pipes', 0.25], ['conduits', 0.2], ['chip', 0.15]];
+  const hex = () => {
+    const pitch = U * 0.6, rowH = pitch * 0.866, pr = pitch * 0.44;
+    const rows = Math.floor((2 * hv - pitch) / rowH) + 1, cols = Math.floor((2 * hu - pitch) / pitch) + 1;
+    if (rows < 1 || cols < 1) return;
+    const y0 = -(rows - 1) * rowH / 2;
+    const c = shadeCol();
+    for (let r = 0; r < rows && !full; r++) {
+      const off = r % 2 ? pitch / 2 : 0, x0 = -(cols - 1) * pitch / 2 + off - (r % 2 ? pitch / 4 : 0);
+      for (let q = 0; q < cols && !full; q++) {
+        const x = x0 + q * pitch, y = y0 + r * rowH;
+        if (!inFace(x, y, pr) || rnd() > 0.2 + dens * 0.8) continue;
+        const h = H * (0.1 + 0.3 * rnd());
+        post(x, y, pr, h, 0, rnd() < 0.15 ? shadeCol() : c);
+        if (rnd() < 0.5) post(x, y, pr * 0.55, H * 0.15, h);
+        if (glowPart()) ball(x, y, pr * 0.22, h, glowRGB, 6);
+      }
+    }
+  };
+  const radialModule = (x, y, R) => { // Greeb's concentric bevels: stepped discs, a bolt circle, spokes and a hub
+    const c = shadeCol(), steps = 2 + Math.floor(rnd() * 3);
+    let z = 0, r = R;
+    for (let i = 0; i < steps; i++) { const h = H * (0.1 + 0.12 * rnd()); post(x, y, r, h, z, i % 2 ? shadeCol() : c); z += h; r *= 0.62 + 0.2 * rnd(); }
+    const nb = 6 + 2 * Math.floor(rnd() * 5), br = Math.min(U * 0.06, R * 0.06);
+    if (R > U * 0.5) for (let i = 0; i < nb; i++) { const th = 2 * Math.PI * i / nb; post(x + Math.cos(th) * R * 0.86, y + Math.sin(th) * R * 0.86, br, H * 0.12, H * 0.1); }
+    const spokes = [0, 3, 4, 6, 8][Math.floor(rnd() * 5)], sw = Math.max(U * 0.04, r * 0.12);
+    for (let i = 0; i < spokes; i++) turned(x, y, 2 * Math.PI * i / spokes, () => box(r * 0.9, 0, r * 0.8, sw, z, H * 0.1, c));
+    post(x, y, Math.max(r * 0.35, U * 0.06), H * (0.3 + 0.5 * rnd()), z, c);
+    if (glowPart()) ball(x, y, Math.max(r * 0.15, U * 0.04), z + H * 0.3, glowRGB, 6);
+  };
+  const radial = () => {
+    const Rmax = Math.min(hu, hv) * 0.92;
+    if (Rmax < U * 0.3) return;
+    const tries = 1 + Math.round(dens * 6);
+    const placed = [];
+    for (let k = 0; k < tries && !full; k++) {
+      const R = k === 0 ? Rmax * (0.55 + 0.4 * rnd()) : Math.max(U * 0.3, Rmax * (0.15 + 0.3 * rnd()));
+      const x = (rnd() * 2 - 1) * (hu - R), y = (rnd() * 2 - 1) * (hv - R);
+      if (placed.some(([px, py, pR]) => Math.hypot(px - x, py - y) < pR + R)) continue;
+      placed.push([x, y, R]); radialModule(x, y, R);
+    }
+  };
+  const rooftop = () => {
+    const n2 = Math.max(1, Math.min(40, Math.round(dens * hu * hv * 4 / (U * 1.7 * U) * 0.14)));
+    const Z = 1.7; // rooftop kit runs a little larger than the face detail
+    for (let k = 0; k < n2 && !full; k++) {
+      const t = rnd(), x = (rnd() * 2 - 1) * (hu - U * Z * 0.5), y = (rnd() * 2 - 1) * (hv - U * Z * 0.5);
+      if (!inFace(x, y, U * Z * 0.2)) continue;
+      if (t < 0.2) { // mast with a beacon
+        const h = H * Z * (3 + 5 * rnd());
+        post(x, y, U * Z * 0.035, h, 0); post(x, y, U * Z * 0.1, H * Z * 0.2, 0);
+        if (rnd() < 0.4) box(x, y, U * Z * 0.5, U * Z * 0.03, h * 0.7, U * Z * 0.03);
+        if (rnd() < g.glow * 4) ball(x, y, U * Z * 0.06, h, glowRGB, 6);
+      } else if (t < 0.38) { // dish on a stand
+        const r = U * Z * (0.25 + 0.3 * rnd());
+        post(x, y, U * Z * 0.05, H * Z * 0.6, 0); dome(x, y, r, r * 0.35, H * Z * 0.6); post(x, y, U * Z * 0.02, r * 0.5, H * Z * 0.6 + r * 0.15);
+      } else if (t < 0.6) { // tank
+        const r = U * Z * (0.2 + 0.3 * rnd()), h = H * Z * (1 + 2 * rnd()), c = shadeCol();
+        post(x, y, r, h, 0, c); dome(x, y, r, r * 0.6, h - r * 0.3, c);
+        if (rnd() < 0.5) ring(x, y, r * 1.08, h * 0.5);
+      } else if (t < 0.82) { // AC unit with a fan
+        const w = U * Z * (0.4 + 0.4 * rnd()), d = U * Z * (0.3 + 0.3 * rnd()), h = H * Z * 0.7;
+        box(x, y, w, d, 0, h);
+        const fr = Math.min(w, d) * 0.4; post(x, y, fr, h * 0.08, h); ring(x, y, fr, h);
+      } else { // vent stack with a cap
+        const r = U * Z * (0.06 + 0.08 * rnd()), h = H * Z * (1 + 2 * rnd());
+        post(x, y, r, h, 0); cone(x, y, r * 1.8, r * 1.2, h);
+      }
+    }
+  };
+  const ribs = () => {
+    const alongU = hu >= hv, L = alongU ? hu : hv, W = alongU ? hv : hu;
+    const sp = U * (0.4 + 0.4 * rnd()), nR = Math.floor(2 * L / sp), c = shadeCol(), cf = shadeCol();
+    const base = H * (0.5 + 0.5 * rnd()), wave = rnd() < 0.5;
+    const P = (t, o) => (alongU ? [t, o] : [o, t]), S = (along, across) => (alongU ? [along, across] : [across, along]);
+    for (let i = 0; i <= nR && !full; i++) {
+      if (rnd() > 0.35 + dens * 0.65) continue;
+      const t = -L + (L * 2 - nR * sp) / 2 + i * sp, heavy = i % 5 === 0;
+      const h = base * (heavy ? 1.6 : wave ? 0.6 + 0.4 * Math.sin(i * 0.7) : 0.6 + 0.4 * rnd());
+      const [x, y] = P(t, 0), [w, d] = S(heavy ? U * 0.16 : U * 0.07, 2 * W * 0.96);
+      box(x, y, w, d, 0, h, heavy ? cf : c);
+      if (heavy && glowPart()) { const [gx, gy] = P(t, (rnd() - 0.5) * W); glowBox(gx, gy, ...S(U * 0.18, U * 0.18), h, H * 0.05); }
+    }
+    const nS = 1 + Math.floor(rnd() * 3); // stringers along the trench, over the ribs
+    for (let k = 0; k < nS && !full; k++) { const o = (k + 1) / (nS + 1) * 2 * W - W, [x, y] = P(0, o), [w, d] = S(2 * L * 0.96, U * 0.07); box(x, y, w, d, base * 0.55, U * 0.07, cf); }
+    if (rnd() < 0.5) for (let k = 0; k < 2 && !full; k++) { // two braces across a bay
+      const t = (rnd() * 2 - 1) * (L - sp), th = Math.atan2(2 * W * 0.9, sp * 2) * (k ? 1 : -1) + (alongU ? 0 : Math.PI / 2);
+      turned(...P(t, 0), th, () => box(0, 0, Math.hypot(sp * 2, 2 * W * 0.9), U * 0.05, 0, U * 0.05, cf));
+    }
+  };
+  const scatter = () => {
+    const N = Math.max(1, Math.min(200, Math.round(dens * hu * hv * 4 / (U * U) * 0.45)));
+    const kinds = [BOX, BOX, BOX, CYL, CYL, SPHERE, CONE, OCTA, TETRA];
+    for (let k = 0; k < N && !full; k++) {
+      const s2 = U * (0.12 + 0.45 * rnd()), x = (rnd() * 2 - 1) * (hu - s2), y = (rnd() * 2 - 1) * (hv - s2);
+      if (!inFace(x, y)) continue;
+      const kind = kinds[Math.floor(rnd() * kinds.length)];
+      turned(x, y, rnd() * Math.PI, () => {
+        if (kind === BOX) box(0, 0, s2 * (0.6 + 0.8 * rnd()), s2 * (0.4 + 0.6 * rnd()), 0, H * (0.3 + rnd()));
+        else if (kind === CYL) { if (rnd() < 0.5) post(0, 0, s2 * 0.4, H * (0.4 + rnd()), 0); else pipe(0, 0, s2 * 1.6, s2 * 0.25, 0, true, shadeCol()); }
+        else if (kind === SPHERE) dome(0, 0, s2 * 0.5, s2 * 0.5, -s2 * 0.15);
+        else if (kind === CONE) cone(0, 0, s2 * 0.45, H * (0.4 + 0.8 * rnd()), 0);
+        else solid(kind, 0, 0, s2 * 0.4, 0);
+      });
+    }
+  };
+  const branches = () => {
+    const roots = Math.max(1, Math.min(4, Math.round(dens * Math.max(hu, hv) * 2 / U * 0.15))), decay = 0.72;
+    const grow = (x, y, a, len, w, depth, c) => {
+      if (full || depth > 5 || len < U * 0.12) return;
+      const ex = x + Math.cos(a) * len, ey = y + Math.sin(a) * len;
+      if (!inFace(ex, ey, w)) { if (glowPart()) ball(x, y, w * 1.2, 0, glowRGB, 6); return; }
+      turned((x + ex) / 2, (y + ey) / 2, a, () => box(0, 0, len + w, w, 0, w, c));
+      if (depth >= 4 || len * decay < U * 0.12) { if (rnd() < g.glow * 3) ball(ex, ey, w * 1.3, 0, glowRGB, 6); else post(ex, ey, w * 1.2, w * 1.5, 0, c); return; }
+      const spread = 0.35 + 0.35 * rnd(), j = (rnd() - 0.5) * 0.3;
+      grow(ex, ey, a - spread + j, len * decay, w * 0.82, depth + 1, c);
+      grow(ex, ey, a + spread + j, len * (0.8 + 0.2 * rnd()) * decay, w * 0.82, depth + 1, c);
+      if (rnd() < 0.2) grow(ex, ey, a + j, len * 0.6, w * 0.6, depth + 1, c);
+    };
+    for (let k = 0; k < roots && !full; k++) {
+      const e = Math.floor(rnd() * 4), w = U * (0.12 + 0.08 * rnd()), c = shadeCol();
+      const [x, y, a] = e === 0 ? [(rnd() * 2 - 1) * hu * 0.9, -hv + w, Math.PI / 2] : e === 1 ? [(rnd() * 2 - 1) * hu * 0.9, hv - w, -Math.PI / 2]
+        : e === 2 ? [-hu + w, (rnd() * 2 - 1) * hv * 0.9, 0] : [hu - w, (rnd() * 2 - 1) * hv * 0.9, Math.PI];
+      grow(x, y, a + (rnd() - 0.5) * 0.4, Math.min(hu, hv) * (0.35 + 0.25 * rnd()), w, 0, c);
+    }
+  };
+  const STY = { panels, pipes, conduits, chip, hex, radial, rooftop, ribs, scatter, branches };
+  const MIX = [['panels', 0.2], ['pipes', 0.14], ['conduits', 0.09], ['chip', 0.07], ['hex', 0.08], ['radial', 0.08], ['rooftop', 0.1], ['ribs', 0.1], ['scatter', 0.07], ['branches', 0.07]];
+  const pick = r => { let t = r(); for (const [s2, w] of MIX) { if ((t -= w) < 0) return s2; } return 'panels'; };
 
   for (let q = 0; q < n && !full; q++) {
     const i = order[q], o = i * 16;
@@ -203,6 +364,7 @@ export function addDetail(groups, buckets, g, bounds) {
     const center = [base[o + 12], base[o + 13], base[o + 14]];
     col = [base[o + 3], base[o + 7], base[o + 11]];
     const bm = base[o + 15];
+    const blockStyle = pick(mulberry32(((g.seed | 0) * 40503 + i * 131 + 17) >>> 0));
     mat = MAT[g.mat] == null || MAT[g.mat] < 0 ? bm : MAT[g.mat];
     for (let k = 0; k < 3 && !full; k++) {
       if (!(lens[k] > 0)) continue;
@@ -223,7 +385,8 @@ export function addDetail(groups, buckets, g, bounds) {
         if (Math.min(hu, hv) * 2 < U0 * 0.6) continue; // too small a face for this detail size
         rnd = mulberry32(((g.seed | 0) * 2654435761 + i * 97 + k * 7 + (sgn > 0 ? 1 : 0)) >>> 0);
         let style = g.style;
-        if (!STY[style]) { let t = rnd(); style = 'panels'; for (const [s2, w] of MIX) { if ((t -= w) < 0) { style = s2; break; } } }
+        if (!STY[style]) style = g.perBlock ? blockStyle : pick(rnd);
+        if (style === 'rooftop' && faceUp < 0.7) style = 'panels'; // masts and tanks stand on tops only
         STY[style]();
       }
     }

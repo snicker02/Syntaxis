@@ -74,7 +74,13 @@ go into the solid mesh and every export. The face layouts follow Brad's Greeb ma
 - **Pipes**: runs on stand-offs with flanges, elbow caps, T-branches and valves
 - **Conduits**: orthogonal wiring walks with joints and end pins
 - **Chip**: shallow die panels with bus lanes, transistor cells and vias
-- **Mixed**: each face picks one
+- **Hex pads**: a honeycomb of round pads with raised centres (Greeb's Nano Hex-Lattice)
+- **Radial**: dish modules of stepped discs with a bolt circle, spokes and a hub (Radial Panels / Overlapping Circles)
+- **Rooftop**: masts with beacons, dishes, tanks, AC units with fans and vent stacks (tops only; sides fall back to Panels)
+- **Ribs & trusses**: trench ribs with heavy frames every fifth, stringers over them and cross braces
+- **Kitbash scatter**: mixed boxes, cylinders, domes, cones and polyhedra scattered and turned (Mixed Geometry Scatter)
+- **Branch circuits**: branching traces from the edges with glowing tips (Fractal Branch Network)
+- **Mixed**: each face picks one — or, with **One style per block**, each block does
 
 **Detail size** is relative to the whole structure, so the parts keep one scale and big blocks get more of them. **Relief** sets
 how far they stand out; **Tops / Sides / Undersides** pick faces; parts take their block's colour with some **Shade variation**,
@@ -423,6 +429,8 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.17.0**: six more greeble styles — **Hex pads**, **Radial**, **Rooftop**, **Ribs & trusses**, **Kitbash scatter**,
+  **Branch circuits** — and **One style per block** for Mixed.
 - **1.16.0**: **Detail (greebles)** in the Shape tab: panels, pipes, conduits and chip cells built as real parts on the faces of
   every box (styles after Greeb's map engines), with density, size, relief, faces, shading, material, glow accents, a part budget
   and a seed. New **Greeble City** preset. Saved in scripts as `set greebles { … }`.

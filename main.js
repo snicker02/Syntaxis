@@ -23,7 +23,7 @@ import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.16.0';
+const VERSION = '1.17.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -1413,7 +1413,8 @@ function buildGizmo(b) {
   const r0 = el('div', 'btns'); b.append(r0);
   check(r0, G, 'on', 'Add detail to box faces', 'regen', () => buildShape());
   if (!G.on) { b.append(el('div', 'note', 'Panels, pipes, wiring and chip cells on the faces of every box — real geometry, so it shadows, path traces and exports. Best on boxy structures (the City presets).')); return; }
-  select(b, G, 'style', 'Style', GIZ_STYLES, 'regen', null, { title: 'Mixed picks one style per face' });
+  select(b, G, 'style', 'Style', GIZ_STYLES, 'regen', () => buildShape(), { title: 'Mixed picks a style for each face (or each block)' });
+  if (G.style === 'mixed') { const rm = el('div', 'btns'); b.append(rm); check(rm, G, 'perBlock', 'One style per block', 'regen'); }
   slider(b, G, 'density', 'Density', 0, 1, 0.01, 'regen');
   slider(b, G, 'size', 'Detail size', 0.03, 2, 0.01, 'regen', { title: 'Size of the parts relative to the whole structure — the same everywhere, so big blocks get more of them' });
   slider(b, G, 'height', 'Relief', 0.1, 2, 0.01, 'regen', { title: 'How far the parts stand off the faces' });

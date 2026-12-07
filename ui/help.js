@@ -57,7 +57,7 @@ export const HELP = [
     html: `<h4>Shapes</h4>
 <p>Box, sphere, cylinder, cone, torus, tetra-, octa- and icosahedron, frame (edges) and plate. <b>Shape scale</b> and <b>stretch</b> size them inside each copy.</p>
 <h4>Detail (greebles)</h4>
-<p><b>Add detail to box faces</b> covers boxes with small machined parts — panels, pipes, wiring or chip cells (or a mix) — as real geometry. <b>Detail size</b> is the same across the whole structure, so big blocks get more parts; <b>Max parts</b> caps the count, biggest blocks first. Try the <i>Greeble City</i> preset.</p>
+<p><b>Add detail to box faces</b> covers boxes with small machined parts — panels, pipes, wiring, chip cells, hex pads, dishes, rooftop kit, trench ribs, kitbash scatter or branching circuits (or a mix, per face or per block) — as real geometry. <b>Detail size</b> is the same across the whole structure, so big blocks get more parts; <b>Max parts</b> caps the count, biggest blocks first. Try the <i>Greeble City</i> preset.</p>
 <h4>Materials</h4>
 <p>Matte, Glossy, Metal, Mirror, Glass and <b>Glow</b> (emissive). Set one per shape in the <b>Shape</b> tab, or per rule or map. Glow lights the scene in the path tracer and blooms in the fast preview (Glow strength, Bloom, Bloom radius).</p>
 <h4>Colour</h4>
