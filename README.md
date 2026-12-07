@@ -162,9 +162,16 @@ attractor of the same maps agree. In Tree and Graph mode each copy is `F_parent 
 compounds down the levels. Each shape is placed with the warp's local linearisation at its centre, so a bend
 shows across many small pieces rather than inside one box.
 
-**56 variations**, in three groups in the menu, most with their own parameters (shown as sliders under **Var. amount**;
-**Defaults** resets them):
-- **Classic, 3D:**
+**56 variations**, most with their own parameters (shown as sliders under **Var. amount**; **Defaults** resets them).
+The picker works like Campfire's:
+- **Desktop:** click the Variation box (or ▾) and the whole list opens over the view, in columns, grouped by type (types
+  alphabetical, names alphabetical within each). Type to filter: names starting with the text come first, then names containing it.
+  ↑↓←→ and Enter pick, Esc closes. The small number beside a name is its parameter count; hover for the list.
+- **Phones:** a full-screen sheet with a search field opens instead.
+- Picking a variation on a map with amount 0 sets the amount to 0.5, so the change shows.
+
+The groups:
+- **3D classics:**
   - **sinusoidal** (amplitude, frequency)
   - **spherical** (radius)
   - **swirl** (rate)
@@ -180,7 +187,7 @@ shows across many small pieces rather than inside one box.
   - **kaleido** (mirror wedges about Y)
   - **spherize**
   - **helix** (coil about an offset axis)
-- **Classic flame, XY plane (Z passes through):**
+- **Flame 2D, XY plane (Z passes through):**
   - with parameters: curl, cpow, blob, rings, rings2, perspective, ngon, super_shape, fan2, wedge, loonie, scry, bipolar, escher
   - without parameters: horseshoe, polar, exponential, heart, disc, spiral, hyperbolic, fisheye, eyefish, cross, tangent, power,
     elliptic, edisc, butterfly, cosine, sinh, cosh, tanh
@@ -317,6 +324,8 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.12.0**: Campfire-style **variation picker**: a search box with a big multi-column list on desktop and a full-screen sheet
+  on phones, grouped by type and alphabetical.
 - **1.11.1**: chaos-game primitives take **materials per map** (each point keeps the material of the last map that set one, like its
   colour). Fixed: in the fast preview, glass with nothing solid behind it was invisible (all-glass structures showed nothing).
 - **1.11.0**: 28 more variations (56 in all), grouped in the menu. Mandelbox boxfold and spherefold, kaleido, spherize, helix,
