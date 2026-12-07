@@ -28,7 +28,7 @@ header::-webkit-scrollbar { display: none; }
 .apply:hover { background: #cf7516; }
 
 #main { flex: 1; display: flex; min-height: 0; }
-#viewwrap { flex: 1; position: relative; min-width: 0; min-height: 0; background: #0d0e12; }
+#viewwrap { flex: 1; position: relative; min-width: 0; min-height: 0; background: #0d0e12; overflow: hidden; }
 #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
 .hint { position: absolute; left: 8px; bottom: 6px; color: #8a8f9a; font-size: 11px; pointer-events: none; text-shadow: 0 1px 2px #000; }
 .err { position: absolute; left: 10px; right: 10px; top: 10px; padding: 10px; background: #4a1c1c; border: 1px solid #a33; border-radius: 6px; color: #fdd; }
@@ -176,3 +176,10 @@ canvas.gradstrip { display: block; width: 100%; height: 18px; border-radius: 4px
 .varsheet .opt { padding: 0 12px; min-height: 44px; display: flex; align-items: center; gap: 8px; font-size: 16px; border-bottom: 1px solid #22252c; cursor: pointer; }
 .varsheet .opt:active { background: #3a3222; color: #f1c27a; }
 .varsheet .none { padding: 14px 12px; color: #7d828c; }
+
+/* export frame: what an exact-size image will contain (outside is dimmed) */
+.expframe { position: absolute; pointer-events: none; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .42); outline: 1px dashed rgba(241, 194, 122, .8); z-index: 2; }
+.expframe[hidden] { display: none; }
+.expframe .lbl { position: absolute; right: 4px; bottom: 3px; font-size: 11px; color: #f1c27a; background: rgba(0, 0, 0, .55); padding: 1px 5px; border-radius: 3px; }
+.sizerow input[type=number] { width: 72px; flex: 1; min-width: 0; }
+.sizerow .x { color: #9aa0ab; padding: 0 2px; }

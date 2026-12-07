@@ -18,7 +18,7 @@ import { drawRuleGraph } from './ui/graphview.js';
 import { PathTracer } from './engine/pathtracer.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.12.0';
+const VERSION = '1.13.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -30,7 +30,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
 const RENDER_DEFAULT = {
   az: 35, el: 55, camLight: true, key: 1.15, amb: 0.42, fill: 0.22, spec: 0.22, shin: 40,
   sky: '#cfd9ff', ground: '#5d4c3d', ao: true, aoStr: 0.85, aoRad: 0.05, fog: 0, bgTop: '#2b2f38', bgBot: '#0c0d11',
-  ss: coarse ? 1 : 1.5, spin: false, showMaps: false, pngScale: 2, stlSize: 100,
+  ss: coarse ? 1 : 1.5, spin: false, showMaps: false, pngScale: 2, imgSize: 'view2', imgW: 1920, imgH: 1080, imgLock: true, showFrame: true, stlSize: 100,
   flameBright: 1.2, flameGamma: 2.4, flameVib: 1, flameFade: 0.6, flameSpp: coarse ? 20 : 48, flameExportSpp: 40,
   solidRes: 128, solidDilate: 1, solidSmooth: 1, solidTiny: true, viewSolid: true,
   renderer: 'raster', planes: planeDefaults(), shapeMat: {}, lights: [], showLights: true, lightGap: 0.15,
@@ -42,6 +42,7 @@ function loadRender(saved) {
   const pd = planeDefaults();
   r.shapeMat = Object.assign({}, (saved && saved.shapeMat) || {});
   r.planes = {}; for (const [k] of PLANE_NAMES) r.planes[k] = Object.assign({}, pd[k], (saved && saved.planes && saved.planes[k]) || {});
+  if (saved && saved.pngScale && !saved.imgSize) r.imgSize = 'view' + (+saved.pngScale || 2);
   r.lights = ((saved && Array.isArray(saved.lights)) ? saved.lights : []).slice(0, MAX_LIGHTS).map(l => Object.assign({}, LIGHT_DEFAULT, l));
   return r;
 }
@@ -90,7 +91,7 @@ function resize() {
   const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; dirty = camDirty = true; }
 }
-new ResizeObserver(() => { dirty = camDirty = true; }).observe($('viewwrap'));
+new ResizeObserver(() => { dirty = camDirty = true; requestAnimationFrame(() => typeof updateFrame === 'function' && updateFrame()); }).observe($('viewwrap'));
 
 function renderOpts() {
   const o = Object.assign({}, R);
@@ -292,7 +293,7 @@ function renderNow() {
   dirty = true;
 }
 function finishPtJob() {
-  const J = ptJob; ptJob = null;
+  const J = ptJob; ptJob = null; updateFrame();
   const px = pt.readPixels(J.T, R.ptExposure);
   pt.freeTarget(J.T);
   const w = J.T.w, h = J.T.h, img = new ImageData(w, h), row = w * 4;
@@ -302,7 +303,7 @@ function finishPtJob() {
   c.toBlob(blob => { if (blob) download(blob, 'Syntaxis.png'); }, 'image/png');
   ptReset = true; dirty = true; buildExport(); updateStats();
 }
-function cancelPtJob() { if (!ptJob) return; pt.freeTarget(ptJob.T); ptJob = null; ptReset = true; dirty = true; buildExport(); updateStats(); flash('Render cancelled'); }
+function cancelPtJob() { if (!ptJob) return; pt.freeTarget(ptJob.T); ptJob = null; updateFrame(); ptReset = true; dirty = true; buildExport(); updateStats(); flash('Render cancelled'); }
 
 let lastT = performance.now();
 function tick(t) {
@@ -1044,7 +1045,7 @@ function buildRender() {
   if (!PT) select(b, R, 'ss', 'Supersample', [[1, '1× (fast)'], [1.5, '1.5×'], [2, '2× (smooth)']], 'live');
   const c3 = el('div', 'btns'); b.append(c3); check(c3, R, 'spin', 'Auto-rotate', 'live');
   button(c3, 'Reset render', () => {
-    const keep = { pngScale: R.pngScale, stlSize: R.stlSize, showMaps: R.showMaps, solidRes: R.solidRes, solidDilate: R.solidDilate, solidSmooth: R.solidSmooth, renderer: R.renderer, planes: R.planes };
+    const keep = { pngScale: R.pngScale, imgSize: R.imgSize, imgW: R.imgW, imgH: R.imgH, imgLock: R.imgLock, showFrame: R.showFrame, stlSize: R.stlSize, showMaps: R.showMaps, solidRes: R.solidRes, solidDilate: R.solidDilate, solidSmooth: R.solidSmooth, renderer: R.renderer, planes: R.planes };
     R = loadRender(keep); lsSet('render', R); renderer.setPlanes(R.planes); buildAll(); dirty = camDirty = true;
   });
 }
@@ -1210,18 +1211,62 @@ function download(blob, name) {
 const slug = () => (st.name || 'syntaxis').replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/\s+/g, '-') || 'syntaxis';
 const stamp = () => (window.SnickerUI ? SnickerUI.stamp() : String(Date.now()));
 
+// ------------------------------------------------------------------ image size (after Campfire's presets)
+const SIZE_PRESETS = [
+  ['16:9', [[3840, 2160, '4K'], [2560, 1440, 'QHD'], [1920, 1080, 'Full HD'], [1600, 900], [1280, 720, 'HD'], [960, 540], [640, 360]]],
+  ['16:10', [[2560, 1600], [1920, 1200], [1440, 900], [1280, 800]]],
+  ['4:3', [[1600, 1200], [1024, 768], [800, 600], [640, 480]]],
+  ['3:2', [[1800, 1200], [1200, 800]]],
+  ['1:1', [[2048, 2048], [1080, 1080], [1024, 1024], [800, 800], [512, 512]]],
+  ['4:5 portrait', [[1080, 1350], [800, 1000]]],
+  ['9:16 portrait', [[1080, 1920], [720, 1280]]],
+  ['21:9', [[2560, 1080]]],
+];
+const gpuLimit = () => Math.min(renderer.maxTex, renderer.maxVP[0], renderer.maxVP[1]);
+// The export size asked for: { w, h, fixed } — fixed = an exact size (preset / custom) rather than a multiple of the view
+function exportSize() {
+  const v = String(R.imgSize || 'view2');
+  if (v.startsWith('view')) { const k = +v.slice(4) || 1, d = Math.min(2, window.devicePixelRatio || 1); return { w: Math.round(canvas.clientWidth * d * k), h: Math.round(canvas.clientHeight * d * k), fixed: false }; }
+  if (v === 'custom') return { w: Math.max(16, Math.round(+R.imgW || 1920)), h: Math.max(16, Math.round(+R.imgH || 1080)), fixed: true };
+  const [w, h] = v.split('x').map(Number); return { w, h, fixed: true };
+}
+// What will be written: GPU renders are capped at the GPU's largest texture (scaled down, aspect kept); the CPU flame isn't.
+function exportDims() {
+  const s = exportSize(); let { w, h } = s, capped = false;
+  if (!flameActive()) { const lim = gpuLimit(); if (w > lim || h > lim) { const k = lim / Math.max(w, h); w = Math.floor(w * k); h = Math.floor(h * k); capped = true; } }
+  return { w, h, want: s, capped };
+}
+// An exact size whose shape differs from the view exports what the frame shows: as wide as the view's height allows,
+// or, for a wider image, the view's width with the vertical angle narrowed to match.
+function withExportFov(w, h, fn, va = (canvas.clientWidth || 1) / (canvas.clientHeight || 1)) { // va: the view's shape, taken before any resize
+  const a = w / h, c = renderer.cam, f0 = c.fov;
+  if (exportSize().fixed && a > va) c.fov = 2 * Math.atan(Math.tan(f0 * Math.PI / 360) * va / a) * 180 / Math.PI;
+  try { return fn(); } finally { c.fov = f0; }
+}
+// the frame in the view: what an exact-size export will contain
+let frameEl = null;
+function updateFrame() {
+  if (!frameEl) { frameEl = el('div', 'expframe'); frameEl.append(el('span', 'lbl')); $('viewwrap').append(frameEl); }
+  const s = exportSize(), show = s.fixed && R.showFrame && !(ptJob);
+  frameEl.hidden = !show; if (!show) return;
+  const W = canvas.clientWidth, H = canvas.clientHeight, a = s.w / s.h, va = W / H;
+  const fw = a < va ? H * a : W, fh = a < va ? H : W / a;
+  Object.assign(frameEl.style, { left: (canvas.offsetLeft + (W - fw) / 2) + 'px', top: (canvas.offsetTop + (H - fh) / 2) + 'px', width: fw + 'px', height: fh + 'px' });
+  const d = exportDims();
+  frameEl.firstChild.textContent = `${d.w} × ${d.h}`;
+}
+addEventListener('resize', () => requestAnimationFrame(updateFrame));
+
 function savePNG() {
-  const k = +R.pngScale || 1;
-  const ow = canvas.width, oh = canvas.height;
-  const lim = Math.min(renderer.maxTex, renderer.maxVP[0], renderer.maxVP[1]);
-  let w = Math.round(ow * k), h = Math.round(oh * k);
-  if (w > lim || h > lim) { const s = lim / Math.max(w, h); w = Math.floor(w * s); h = Math.floor(h * s); }
+  const ow = canvas.width, oh = canvas.height, lim = gpuLimit(), va = ow / oh;
+  const { w, h } = exportDims();
   if (ptWanted() && ensurePT()) {
     if (ptJob) return;
     // progressive hi-res path-traced render; bands keep each GPU burst about the size of a view band
     const viewBandH = Math.max(1, Math.round(oh * R.ptScale) / R.ptBands);
     const T = pt.makeTarget(w, h); pt.resetTarget(T, Math.max(R.ptBands, Math.ceil(h / viewBandH)));
-    ptJob = { T, cam: ptCam(w / h), opts: renderOpts(), spp: R.ptExportSpp };
+    ptJob = { T, cam: withExportFov(w, h, () => ptCam(w / h), va), opts: renderOpts(), spp: R.ptExportSpp };
+    updateFrame();
     buildExport(); updateStats();
     return;
   }
@@ -1229,7 +1274,7 @@ function savePNG() {
     // high-quality flame render at export size
     const f = new Flame(); f.reset(w, h);
     const it = makeChaosIterator(applied, { center: result.bounds.center, radius: result.bounds.radius, salt: 99 });
-    const cam = renderer.camera(w / h), target = w * h * (R.flameExportSpp || 40);
+    const cam = withExportFov(w, h, () => renderer.camera(w / h), va), target = w * h * (R.flameExportSpp || 40);
     const t0 = performance.now();
     while (f.samples < target && performance.now() - t0 < 60000) f.run(it, cam, flameOpts(), 1e9, Math.min(4e6, target - f.samples));
     const pix = new Uint8ClampedArray(w * h * 4);
@@ -1242,7 +1287,7 @@ function savePNG() {
   canvas.width = w; canvas.height = h;
   const o = renderOpts(); o.hideOverlay = true;
   if (w * h * (+o.ss || 1) ** 2 > lim * lim) o.ss = 1;
-  renderer.render(o);
+  withExportFov(w, h, () => renderer.render(o), va);
   canvas.toBlob(blob => { if (blob) download(blob, 'Syntaxis.png'); }, 'image/png');
   canvas.width = ow; canvas.height = oh; dirty = camDirty = true;
 }
@@ -1254,7 +1299,38 @@ function bigWarn(kind) {
 function buildExport() {
   const b = body('sec-export');
   b.append(el('div', 'sub2', 'Image'));
-  select(b, R, 'pngScale', 'PNG size', [[1, 'View size'], [2, '2× view'], [3, '3× view'], [4, '4× view']], 'save');
+  { // sizes as in Campfire: multiples of the view, presets by aspect, or custom
+    const opts = [['view1', 'View size', 'View'], ['view2', '2× view', 'View'], ['view3', '3× view', 'View'], ['view4', '4× view', 'View']];
+    for (const [g, list] of SIZE_PRESETS) for (const [w, h, tag] of list) opts.push([`${w}x${h}`, `${w} × ${h}${tag ? ' (' + tag + ')' : ''}`, g]);
+    opts.push(['custom', 'Custom…', 'Custom']);
+    if (!opts.some(o => o[0] === R.imgSize)) R.imgSize = 'view2';
+    select(b, R, 'imgSize', 'Image size', opts, 'save', () => { buildExport(); updateFrame(); });
+  }
+  if (R.imgSize === 'custom') {
+    const row = el('div', 'row wide sizerow'); row.append(el('span', 'lab', 'Width × height'));
+    const wi = el('input'), hi = el('input'); for (const i of [wi, hi]) { i.type = 'number'; i.min = 16; i.max = 32000; i.step = 1; }
+    wi.value = R.imgW; hi.value = R.imgH;
+    const ch = (which) => {
+      let w = Math.max(16, Math.round(+wi.value || R.imgW)), h = Math.max(16, Math.round(+hi.value || R.imgH));
+      if (R.imgLock) { const a = R.imgW / R.imgH; if (which === 'w') h = Math.max(16, Math.round(w / a)); else w = Math.max(16, Math.round(h * a)); }
+      R.imgW = w; R.imgH = h; wi.value = w; hi.value = h; onChange('save'); updateFrame(); refreshSizeNote();
+    };
+    wi.addEventListener('change', () => ch('w')); hi.addEventListener('change', () => ch('h'));
+    row.append(wi, el('span', 'x', '×'), hi); b.append(row);
+    const cr = el('div', 'btns'); b.append(cr);
+    check(cr, R, 'imgLock', 'Lock aspect', 'save');
+    button(cr, 'Swap', () => { [R.imgW, R.imgH] = [R.imgH, R.imgW]; buildExport(); updateFrame(); onChange('save'); }, 'Landscape ↔ portrait');
+    button(cr, 'View shape', () => { R.imgH = Math.max(16, Math.round(R.imgW * canvas.height / canvas.width)); buildExport(); updateFrame(); onChange('save'); }, 'Keep the width, take the height from the view’s shape');
+  }
+  const sizeNote = el('div', 'note'); b.append(sizeNote);
+  const refreshSizeNote = () => {
+    const d = exportDims();
+    sizeNote.innerHTML = `Saves <b>${d.w} × ${d.h}</b> px` + (d.capped ? ` — scaled down from ${d.want.w} × ${d.want.h}: this GPU renders at most ${gpuLimit()} px a side (the flame render has no limit).` : '.') +
+      (d.want.fixed ? ' The frame in the view shows what it will contain.' : '');
+  };
+  refreshSizeNote();
+  if (exportSize().fixed) { const fr = el('div', 'btns'); b.append(fr); check(fr, R, 'showFrame', 'Show frame in the view', 'save', () => updateFrame()); }
+  updateFrame();
   if (R.renderer === 'pt' && !(st.mode === 'chaos' && st.chaosRender === 'flame')) {
     slider(b, R, 'ptExportSpp', 'Render samples', 8, 8192, 8, 'save', { int: true, title: 'Samples per pixel for the exported path-traced image' });
     b.append(el('div', 'note', 'Path traced PNGs render progressively at the chosen size; the view shows progress. Esc cancels.'));

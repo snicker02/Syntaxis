@@ -97,6 +97,23 @@ rule Balcony draw always prim plate material glass color #cfeef2 { }
 The full syntax sheet is under the editor. It's an EisenScript-like dialect that can hold everything Syntaxis stores;
 real EisenScript still goes through **Import script**.
 
+## Image size (Export tab)
+**Image size** offers the same choices as Campfire:
+- **View multiples:** the view size, or 2×, 3× or 4× it.
+- **Presets by aspect:**
+  - 16:9 (4K, QHD, Full HD, HD …)
+  - 16:10, 4:3, 3:2
+  - 1:1
+  - 4:5 and 9:16 portrait
+  - 21:9
+- **Custom:** width × height, with **Lock aspect**, **Swap** (landscape ↔ portrait) and **View shape**.
+
+For an exact size, a dashed **frame** in the view (with the outside dimmed) shows exactly what the image will contain. A
+narrower image keeps the view's height; a wider one keeps its width and narrows the vertical angle to match. The same framing
+is used by the fast render, the path tracer and the flame render. GPU renders are limited to the GPU's largest texture (the
+note under the size says when an image would be scaled down); the CPU flame render has no limit. Files are named
+`Syntaxis YYMMDDHHmm.png`.
+
 ## Lights (Scene tab)
 Up to four point lights, used by both renderers, alongside the sun:
 - **Controls:** colour, **Strength**, **Reach** and position (X / Y / Z). Reach is the distance over which a light stays near full
@@ -324,6 +341,8 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.13.0**: Campfire's **image size** choices (view multiples, presets grouped by aspect, custom width × height), with an
+  export frame in the view that every renderer matches.
 - **1.12.0**: Campfire-style **variation picker**: a search box with a big multi-column list on desktop and a full-screen sheet
   on phones, grouped by type and alphabetical.
 - **1.11.1**: chaos-game primitives take **materials per map** (each point keeps the material of the last map that set one, like its
