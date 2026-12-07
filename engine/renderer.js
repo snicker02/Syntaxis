@@ -10,11 +10,12 @@ import { lightsWorld } from './lights.js';
 const SCENE_VS = `
 attribute vec3 aPos; attribute vec3 aNrm;
 attribute vec4 i0; attribute vec4 i1; attribute vec4 i2; attribute vec4 i3;
-uniform mat4 uVP; uniform mat4 uRefl; uniform float uShapeGlass;
-varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR; varying float vGlass;
+uniform mat4 uVP; uniform mat4 uRefl; uniform float uShapeGlass; // per-shape class from the table: 0 solid, 1 glass, 2 glow
+varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR; varying float vGlass; varying float vGlow;
 void main(){
-  float m = floor(i3.w + 0.5);  // material code: 5 = glass, 0 = default (per-shape table)
-  vGlass = (m > 4.5 && m < 5.5) || (m < 0.5 && uShapeGlass > 0.5) ? 1.0 : 0.0;
+  float m = floor(i3.w + 0.5);  // material code: 5 = glass, 6 = glow, 0 = default (per-shape table)
+  vGlass = (m > 4.5 && m < 5.5) || (m < 0.5 && uShapeGlass > 0.5 && uShapeGlass < 1.5) ? 1.0 : 0.0;
+  vGlow = (m > 5.5 && m < 6.5) || (m < 0.5 && uShapeGlass > 1.5) ? 1.0 : 0.0;
   vec3 a=i0.xyz, b=i1.xyz, c=i2.xyz;
   vec3 w = a*aPos.x + b*aPos.y + c*aPos.z + i3.xyz;
   vec3 bc=cross(b,c), ca=cross(c,a), ab=cross(a,b);
@@ -29,14 +30,14 @@ void main(){
 const SOLID_VS = `
 attribute vec3 aPos; attribute vec3 aNrm; attribute vec3 aCol;
 uniform mat4 uVP; uniform mat4 uRefl; uniform float uShapeGlass;
-varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR; varying float vGlass;
-void main(){ vGlass=uShapeGlass; vN=aNrm; vC=aCol; vW=aPos; vWR=(uRefl*vec4(aPos,1.0)).xyz; gl_Position=uVP*vec4(vWR,1.0); }`;
+varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR; varying float vGlass; varying float vGlow;
+void main(){ vGlass=uShapeGlass > 0.5 && uShapeGlass < 1.5 ? 1.0 : 0.0; vGlow=uShapeGlass > 1.5 ? 1.0 : 0.0; vN=aNrm; vC=aCol; vW=aPos; vWR=(uRefl*vec4(aPos,1.0)).xyz; gl_Position=uVP*vec4(vWR,1.0); }`;
 
 const SCENE_FS = `
 precision highp float;
-varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR; varying float vGlass;
+varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR; varying float vGlass; varying float vGlow;
 uniform vec3 uEye, uL, uL2, uSky, uGround, uFogCol;
-uniform float uAmb, uKey, uFill, uSpec, uShin, uFog, uFogStart, uFogScale, uPass;
+uniform float uAmb, uKey, uFill, uSpec, uShin, uFog, uFogStart, uFogScale, uPass, uGlowLift;
 uniform float uClipOn; uniform vec3 uClipN, uClipC, uClipU, uClipV, uEyeC; uniform vec2 uClipH;
 uniform float uLN; uniform vec3 uLP[4], uLC[4], uLR[4]; // placed lights: position, colour·power, (reach, size, bulb)
 void main(){
@@ -77,6 +78,11 @@ void main(){
   if (uPass > 0.5) { // glass: tinted, more opaque and brighter at grazing angles
     float fr = pow(1.0 - abs(dot(n, V)), 3.0);
     gl_FragColor = vec4(mix(col, vec3(1.0), fr * 0.6), 0.22 + 0.55 * fr + sp * 0.3);
+    return;
+  }
+  if (vGlow > 0.5) { // glow: unlit, its own colour at full strength; alpha 0.5 marks it for the bloom (COMP_FS)
+    vec3 g = clamp(vC, 0.0, 1.0);
+    gl_FragColor = vec4(mix(g, vec3(1.0), 0.15 * uGlowLift), 0.5);
     return;
   }
   gl_FragColor = vec4(col,1.0);
@@ -170,19 +176,31 @@ precision highp float;
 varying vec2 vUv;
 uniform sampler2D uCol, uAO, uDepth;
 uniform vec2 uTexel;
-uniform float uUseAO, uAoStr, uNear, uFar, uFog, uFogStart, uFogScale;
+uniform float uUseAO, uAoStr, uNear, uFar, uFog, uFogStart, uFogScale, uBloom, uBloomR;
 uniform vec3 uBgTop, uBgBot;
 float lin(float d){ float z=d*2.0-1.0; return 2.0*uNear*uFar/(uFar+uNear - z*(uFar-uNear)); }
+// colour target alpha: 1 solid, 0.5 glow (with depth), else glass coverage over nothing (no depth)
+float isGlow(vec2 uv){ float a = texture2D(uCol, uv).a; return (a > 0.25 && a < 0.75 && texture2D(uDepth, uv).r < 1.0) ? 1.0 : 0.0; }
 void main(){
   vec3 bg = mix(uBgBot, uBgTop, vUv.y);
+  vec3 bloom = vec3(0.0);
+  if (uBloom > 0.0) { // glow parts spill light around them: a golden-angle spiral of taps
+    for (int i = 0; i < 24; i++) {
+      float a = float(i) * 2.399963, t = (float(i) + 0.5) / 24.0, rr = sqrt(t) * uBloomR;
+      vec2 uv = vUv + vec2(cos(a), sin(a)) * rr * uTexel;
+      bloom += texture2D(uCol, uv).rgb * isGlow(uv) * (1.0 - t);
+    }
+    bloom *= uBloom / 6.0;
+  }
   float d = texture2D(uDepth, vUv).r;
   if (d >= 1.0) { // no depth: background, under any glass drawn here (colour premultiplied by its coverage)
     vec4 g = texture2D(uCol, vUv);
-    gl_FragColor = vec4(g.rgb + bg * (1.0 - g.a), 1.0); return;
+    gl_FragColor = vec4(g.rgb + bg * (1.0 - g.a) + bloom, 1.0); return;
   }
   vec3 c = texture2D(uCol, vUv).rgb;
+  float glow = isGlow(vUv);
   float zc = lin(d);
-  if (uUseAO > 0.5) {
+  if (uUseAO > 0.5 && glow < 0.5) {
     float s = 0.0, w = 0.0;
     for (int i=-2;i<2;i++) for (int j=-2;j<2;j++){
       vec2 o = (vec2(float(i),float(j))+0.5)*uTexel;
@@ -197,7 +215,7 @@ void main(){
     float f = 1.0 - exp(-uFog*max(0.0, zc-uFogStart)/uFogScale);
     c = mix(c, bg, f);
   }
-  gl_FragColor = vec4(c,1.0);
+  gl_FragColor = vec4(c + bloom, 1.0);
 }`;
 
 const IMG_FS = `precision mediump float; varying vec2 vUv; uniform sampler2D uImg; void main(){ gl_FragColor = vec4(texture2D(uImg, vec2(vUv.x, 1.0-vUv.y)).rgb, 1.0); }`;
@@ -465,6 +483,7 @@ export class Renderer {
     gl.uniform1f(C.u.uNear, cam.near); gl.uniform1f(C.u.uFar, cam.far);
     gl.uniform1f(C.u.uFog, o.fog || 0); gl.uniform1f(C.u.uFogStart, fogStart); gl.uniform1f(C.u.uFogScale, fogScale);
     gl.uniform3fv(C.u.uBgTop, bgTop); gl.uniform3fv(C.u.uBgBot, bgBot);
+    gl.uniform1f(C.u.uBloom, o.anyGlow ? Math.max(0, o.bloom ?? 0.8) : 0); gl.uniform1f(C.u.uBloomR, Math.max(1, (o.bloomR ?? 18) * fh / 900));
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.activeTexture(gl.TEXTURE0);
     if (o.showMaps && !o.hideOverlay) this.drawLines(cam);
@@ -581,7 +600,7 @@ export class Renderer {
     if (clip) { gl.uniform3fv(S.u.uClipN, clip.n); gl.uniform3fv(S.u.uClipC, clip.c); gl.uniform3fv(S.u.uClipU, clip.u); gl.uniform3fv(S.u.uClipV, clip.v); gl.uniform2fv(S.u.uClipH, clip.h); }
     gl.uniform3fv(S.u.uSky, hexToRgb(o.sky || '#c9d6ff')); gl.uniform3fv(S.u.uGround, hexToRgb(o.ground || '#5a4a3c'));
     gl.uniform1f(S.u.uAmb, o.amb ?? 0.55); gl.uniform1f(S.u.uKey, o.key ?? 1.0); gl.uniform1f(S.u.uFill, o.fill ?? 0.25);
-    gl.uniform1f(S.u.uSpec, o.spec ?? 0.25); gl.uniform1f(S.u.uShin, o.shin ?? 40);
+    gl.uniform1f(S.u.uSpec, o.spec ?? 0.25); gl.uniform1f(S.u.uShin, o.shin ?? 40); gl.uniform1f(S.u.uGlowLift, Math.min(1, Math.max(0, ((o.glow ?? 3) - 1) / 6)));
     gl.uniform1f(S.u.uFog, ctx.fog || 0); gl.uniform1f(S.u.uFogStart, ctx.fogStart); gl.uniform1f(S.u.uFogScale, ctx.fogScale);
     gl.uniform3fv(S.u.uFogCol, ctx.fogCol || [0, 0, 0]);
   }
@@ -601,11 +620,11 @@ export class Renderer {
 
   drawStructurePass(ctx, Rm, clip, pass) {
     const gl = this.gl, I = this.inst, o = ctx.o;
-    const sg = o.shapeGlass || [];
+    const sg = o.shapeKind || []; // per shape: 0 solid, 1 glass, 2 glow
     if (o.viewSolid && this.solid) {
       const S = this.solidP, s = this.solid;
       this.sceneUniforms(S, ctx, Rm, clip);
-      gl.uniform1f(S.u.uPass, pass); gl.uniform1f(S.u.uShapeGlass, sg[10] ? 1 : 0);
+      gl.uniform1f(S.u.uPass, pass); gl.uniform1f(S.u.uShapeGlass, sg[10] || 0);
       for (let k = 3; k < 6; k++) gl.disableVertexAttribArray(k);
       gl.bindBuffer(gl.ARRAY_BUFFER, s.vb);
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0);
@@ -624,7 +643,7 @@ export class Renderer {
     for (let i = 0; i < PRIMS.length; i++) {
       const G = this.groups[i]; if (!G.n) continue;
       const M = this.mesh(PRIMS[i].id);
-      gl.uniform1f(S.u.uShapeGlass, sg[i] ? 1 : 0);
+      gl.uniform1f(S.u.uShapeGlass, sg[i] || 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, M.vb);
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
       gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);

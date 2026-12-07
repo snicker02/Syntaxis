@@ -114,6 +114,12 @@ is used by the fast render, the path tracer and the flame render. GPU renders ar
 note under the size says when an image would be scaled down); the CPU flame render has no limit. Files are named
 `Syntaxis YYMMDDHHmm.png`.
 
+## Glow (emissive material)
+**Glow** is a material like the others: per rule, per map, in the shape table or as the Default.
+- **Path tracer:** glowing parts are emitters, so they light whatever is around them. **Glow strength** sets how much light they give.
+- **Fast preview:** they show unlit at full colour, with a **Bloom** halo (strength and radius).
+- **Preset:** **Neon City** has magenta glowing bars and cyan glowing panels; try it with dark sky and background settings.
+
 ## Lights (Scene tab)
 Up to four point lights, used by both renderers, alongside the sun:
 - **Controls:** colour, **Strength**, **Reach** and position (X / Y / Z). Reach is the distance over which a light stays near full

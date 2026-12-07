@@ -396,6 +396,21 @@ export const PRESETS = [
   },
 ];
 
+// Neon City: Techno City with glowing bars (magenta) and panels (cyan) — emissive in the path tracer, bloom in the preview
+{
+  const i = PRESETS.findIndex(p => p.name.startsWith('Techno City'));
+  if (i >= 0) {
+    const n = JSON.parse(JSON.stringify(PRESETS[i]));
+    n.name = 'Neon City (graph)'; n.base = '#2a2440';
+    for (const r of n.rules) {
+      if (r.name === 'Bar') Object.assign(r, { material: 'glow', colorOn: true, color: '#ff4fd8' });
+      if (r.name === 'Metal') Object.assign(r, { material: 'glow', colorOn: true, color: '#3ad8ff' });
+      if (r.name === 'Slab') Object.assign(r, { color: '#1a1b22' });
+    }
+    PRESETS.splice(i + 1, 0, n);
+  }
+}
+
 export function presetState(p) {
   const s = JSON.parse(JSON.stringify(STATE_DEFAULT));
   Object.assign(s, JSON.parse(JSON.stringify(p)));

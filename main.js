@@ -34,7 +34,7 @@ const RENDER_DEFAULT = {
   flameBright: 1.2, flameGamma: 2.4, flameVib: 1, flameFade: 0.6, flameSpp: coarse ? 20 : 48, flameExportSpp: 40,
   solidRes: 128, solidDilate: 1, solidSmooth: 1, solidTiny: true, viewSolid: true,
   renderer: 'raster', planes: planeDefaults(), shapeMat: {}, lights: [], showLights: true, lightGap: 0.15,
-  ptFinish: 'matte', ptRough: 0.3, ptIor: 1.5, ptShine: 0.04, ptBounces: 5, ptSpp: 256, ptSun: 1, ptSoft: 3, ptSky: 1, ptExposure: 1,
+  ptFinish: 'matte', ptRough: 0.3, ptIor: 1.5, ptShine: 0.04, glow: 3, bloom: 0.8, bloomR: 18, ptBounces: 5, ptSpp: 256, ptSun: 1, ptSoft: 3, ptSky: 1, ptExposure: 1,
   ptAperture: 0, ptFocus: 1, ptFocusPt: null, ptFocusMark: true, ptBgSky: false, ptBands: coarse ? 8 : 4, ptScale: coarse ? 0.5 : 1, ptClamp: 20, ptMaxIt: 4000, ptExportSpp: 256,
 };
 function loadRender(saved) {
@@ -49,7 +49,7 @@ function loadRender(saved) {
 let R = loadRender(lsGet('render', {}));
 let st = null;          // state being edited
 let applied = null;     // state the current result was generated from
-let sel = 0, selRule = 0, appliedHasGlass = false;
+let sel = 0, selRule = 0, appliedHasGlass = false, appliedHasGlow = false;
 let result = null;
 let pending = false;
 let confirmMode = lsGet('confirm', true);
@@ -97,8 +97,10 @@ function renderOpts() {
   const o = Object.assign({}, R);
   o.focusMarker = result ? focusPoint() : null;
   // which shapes draw as glass in the fast preview (per-shape table, else the default finish)
-  o.shapeGlass = Array.from({ length: 11 }, (_, i) => { const f = R.shapeMat[i]; return f === 'glass' || ((!f || f === 'default') && R.ptFinish === 'glass'); });
-  o.anyGlass = o.shapeGlass.some(Boolean) || appliedHasGlass;
+  // per shape (from the table, else Default): 0 solid, 1 glass, 2 glow
+  o.shapeKind = Array.from({ length: 11 }, (_, i) => { let f = R.shapeMat[i]; if (!f || f === 'default') f = R.ptFinish; return f === 'glass' ? 1 : f === 'glow' ? 2 : 0; });
+  o.anyGlass = o.shapeKind.includes(1) || appliedHasGlass;
+  o.anyGlow = o.shapeKind.includes(2) || appliedHasGlow;
   if (R.camLight) o.az = R.az + renderer.cam.yaw * 180 / Math.PI;
   o.viewSolid = !!(R.viewSolid && solidMesh && !solidStale);
   o.lightSel = R.lights.length ? Math.min(selLight, R.lights.length - 1) : -1;
@@ -335,7 +337,8 @@ function regen(fit = false) {
   clearTimeout(regenTimer);
   snapshot();
   applied = clone(st);
-  appliedHasGlass = (applied.mode === 'graph' ? applied.rules : [{ material: 'inherit', maps: applied.maps }]).some(r => r.material === 'glass' || r.maps.some(m => m.on && m.material === 'glass'));
+  const usesMat = mt => (applied.mode === 'graph' ? applied.rules : [{ material: 'inherit', maps: applied.maps }]).some(r => r.material === mt || r.maps.some(m => m.on && m.material === mt));
+  appliedHasGlass = usesMat('glass'); appliedHasGlow = usesMat('glow');
   renderer.setDetail(st.detail);
   result = generate(st);
   resultSerial++;
@@ -902,7 +905,7 @@ function buildShape() {
   slider(b, st, 'plateAbs', 'Plate thickness', 0, 0.1, 0.001, 'regen', { title: 'Plates (panes) get this thickness in world units however their cell is stretched; 0 = scale with the cell' });
   if (st.mode === 'graph') b.append(el('div', 'note', 'Rules can override the primitive and multiply scale/stretch (Rules tab).'));
   b.append(el('div', 'sub2', 'Materials'));
-  select(b, R, 'ptFinish', 'Default', [...FINISHES, ['glass', 'Glass']], 'live', () => buildShape(), { title: 'Finish for everything without its own material' });
+  select(b, R, 'ptFinish', 'Default', [...FINISHES, ['glass', 'Glass'], ['glow', 'Glow (emissive)']], 'live', () => buildShape(), { title: 'Finish for everything without its own material' });
   slider(b, R, 'ptRough', 'Roughness', 0, 1, 0.01, 'live', { title: 'Glossy / metal / mirror / glass blur — lower is shinier, with tighter highlights' });
   slider(b, R, 'ptShine', 'Glossy shine', 0, 1, 0.01, 'live', { title: 'Path tracer: how much a Glossy surface reflects head-on (0.04 is a plastic or painted coat; edges always reflect more)' });
   slider(b, R, 'ptIor', 'Glass IOR', 1, 2.5, 0.01, 'live');
@@ -912,9 +915,13 @@ function buildShape() {
   for (const i of used) {
     const lab = i === 10 ? 'Solid mesh' : PRIMS[i].label;
     if (!R.shapeMat[i]) R.shapeMat[i] = 'default';
-    select(b, R.shapeMat, String(i), lab, [['default', 'Default'], ...FINISHES, ['glass', 'Glass']], 'live');
+    select(b, R.shapeMat, String(i), lab, [['default', 'Default'], ...FINISHES, ['glass', 'Glass'], ['glow', 'Glow (emissive)']], 'live');
   }
-  b.append(el('div', 'note', 'Priority: rule material → map material → this table → Default. Glass shows see-through in the fast preview; reflections, refraction and glass shadows need the path tracer (Render tab).'));
+  b.append(el('div', 'sub2', 'Glow'));
+  slider(b, R, 'glow', 'Glow strength', 0, 20, 0.1, 'live', { title: 'Path tracer: how much light glowing parts give off (they light the scene). Preview: lifts them toward white' });
+  slider(b, R, 'bloom', 'Bloom', 0, 3, 0.01, 'live', { title: 'Fast preview: the halo around glowing parts' });
+  slider(b, R, 'bloomR', 'Bloom radius', 2, 80, 1, 'live', { int: true, title: 'Fast preview: halo size in pixels (at 900 px tall)' });
+  b.append(el('div', 'note', 'Priority: rule material → map material → this table → Default. Glass shows see-through in the fast preview; reflections, refraction and glass shadows need the path tracer (Render tab). Glow parts are emissive: in the path tracer they light the scene around them.'));
 }
 
 function buildColour() {

@@ -26,7 +26,7 @@ uniform float uTanH, uAspect, uAperture, uFocus;
 uniform float uFrame, uN, uBandLo, uBandHi, uBounces, uClamp;
 uniform vec3 uSun, uSunCol, uSkyTop, uSkyBot, uBgTop, uBgBot;
 uniform float uSunCos, uSunRad, uBgSky;
-uniform float uMatFinish, uMatRough, uMatIor, uShine;
+uniform float uMatFinish, uMatRough, uMatIor, uShine, uGlow;
 uniform float uShapeMat[11]; // per primitive id (10 = solid-mesh triangles): finish id, or −1 = default
 uniform vec4 uPoly[32];
 uniform vec3 uPC[3], uPN[3], uPU[3], uPV[3], uPCol1[3], uPCol2[3];
@@ -256,7 +256,7 @@ vec3 sampleLight(vec3 ro, out vec3 Ld){
     vec3 dn, dc; float dk, dp; vec2 dm;
     float st = trace(so, Ld, left, false, dn, dc, dk, dp, dm);
     if (dk < 0.5) return lc * att * tr * uLN;
-    if (dk > 1.5 || structFinish(dm) < 3.5 || g == 4) return vec3(0.0);
+    if (dk > 1.5 || abs(structFinish(dm) - 4.0) > 0.5 || g == 4) return vec3(0.0); // only glass lets light through
     tr *= pow(clamp(dc, 0.0, 1.0), vec3(2.2)) * 0.9;
     so = so + Ld * (st + uEps * 4.0); left -= st + uEps * 4.0;
     if (left <= 0.0) return lc * att * tr * uLN;
@@ -313,6 +313,7 @@ void main(){
     } else { alb = pow(clamp(col, 0.0, 1.0), vec3(2.2)); finish = structFinish(mp); }
     bool inside = dot(n, rd) > 0.0;
     vec3 nf = inside ? -n : n; // facing the incoming ray
+    if (finish > 4.5 && kind < 1.5) { acc += thr * alb * uGlow; break; } // glow: an emitter (found by every path, so it lights the scene)
     if (finish > 3.5 && kind < 1.5) { // glass
       float eta = inside ? uMatIor : 1.0 / uMatIor;
       float cosi = -dot(rd, nf);
@@ -352,7 +353,7 @@ void main(){
           vec3 dn, dc; float dk, dp; vec2 dm;
           float st = trace(so, L, 1e30, false, dn, dc, dk, dp, dm);
           if (dk < 0.5) { acc += thr * alb * uSunCol * ndl * tr; break; }
-          if (dk > 1.5 || structFinish(dm) < 3.5 || g == 4) break;
+          if (dk > 1.5 || abs(structFinish(dm) - 4.0) > 0.5 || g == 4) break;
           tr *= pow(clamp(dc, 0.0, 1.0), vec3(2.2)) * 0.9;
           so = so + L * (st + uEps * 4.0);
         }
@@ -533,7 +534,7 @@ export class PathTracer {
     gl.uniform3fv(u.uSkyBot, hexToRgb(o.ground || '#5d4c3d').map(x => x * amb));
     gl.uniform3fv(u.uBgTop, hexToRgb(o.bgTop || '#2b2f38')); gl.uniform3fv(u.uBgBot, hexToRgb(o.bgBot || '#0c0d11'));
     gl.uniform1f(u.uBgSky, o.ptBgSky ? 1 : 0);
-    gl.uniform1f(u.uMatFinish, FINISH_ID[o.ptFinish || 'matte'] ?? 0); gl.uniform1f(u.uMatRough, o.ptRough ?? 0.3); gl.uniform1f(u.uMatIor, o.ptIor ?? 1.5); gl.uniform1f(u.uShine, Math.min(1, Math.max(0, o.ptShine ?? 0.04)));
+    gl.uniform1f(u.uMatFinish, FINISH_ID[o.ptFinish || 'matte'] ?? 0); gl.uniform1f(u.uMatRough, o.ptRough ?? 0.3); gl.uniform1f(u.uMatIor, o.ptIor ?? 1.5); gl.uniform1f(u.uShine, Math.min(1, Math.max(0, o.ptShine ?? 0.04))); gl.uniform1f(u.uGlow, Math.max(0, o.glow ?? 3));
     const sm = o.shapeMat || {};
     gl.uniform1fv(u.uShapeMat, Array.from({ length: 11 }, (_, i) => { const f = sm[i]; return f && f !== 'default' ? (FINISH_ID[f] ?? -1) : -1; }));
     gl.uniform4fv(u.uPoly, this.poly);

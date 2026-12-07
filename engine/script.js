@@ -19,7 +19,7 @@ import { PRIMS } from './meshes.js';
 import { VARIATIONS, VAR_BY_ID } from './ifs.js';
 
 const PRIM_IDS = PRIMS.map(p => p.id);
-const MATS = ['inherit', 'matte', 'glossy', 'metal', 'mirror', 'glass'];
+const MATS = ['inherit', 'matte', 'glossy', 'metal', 'mirror', 'glass', 'glow'];
 const fmt = v => { const r = +(+v).toFixed(6); return Object.is(r, -0) ? '0' : String(r); };
 const safeName = (n, i) => { const s = String(n || '').replace(/[^A-Za-z0-9_]/g, ''); return /^[A-Za-z_]/.test(s) ? s : 'R' + (i + 1); };
 
