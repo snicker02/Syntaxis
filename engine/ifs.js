@@ -15,6 +15,7 @@
 // Output: one Float32Array per primitive type, 16 floats per instance:
 //   [col0.xyz, r,  col1.xyz, g,  col2.xyz, b,  translation.xyz, level]
 
+import { addDetail } from './gizmo.js';
 import { affIdentity, affMul, affFromMap, affFromParams, affSize, hexToRgb, rgbToHsv, hsvToRgb, mulberry32, placeAff } from './math.js';
 import { PRIMS, PRIM_INDEX, PLATE_T } from './meshes.js';
 import { compileVar } from './variations.js';
@@ -90,6 +91,11 @@ export function generate(st) {
   } else tree(st, buckets, res);
   res.groups = buckets.map(b => b.out());
   if (st.mode !== 'chaos') placeGroups(res.groups, placeAff(st.place)); // the chaos game places its points as it goes
+  if (st.giz && st.giz.on && !(st.mode === 'chaos' && st.chaosRender === 'flame')) { // detail parts on the boxes' faces
+    const d = addDetail(res.groups, buckets, st.giz, st.mode === 'chaos' ? robustBounds(res.groups) : computeBounds(res.groups));
+    res.detail = d.parts; res.detailFull = d.full;
+    res.groups = buckets.map(b => b.out());
+  }
   res.count = buckets.reduce((s, b) => s + b.n, 0);
   res.bounds = st.mode === 'chaos' ? robustBounds(res.groups) : computeBounds(res.groups);
   res.ms = performance.now() - t0;

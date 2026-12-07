@@ -66,6 +66,22 @@ and the EisenScript export write them as `color random` and `set colorpool`.
 Each transform block is composed in order and decomposed exactly into `{ x y z rx ry rz s }`.
 Anything that can't be mapped is listed in a note on the Structure tab.
 
+## Detail / greebles (Shape tab)
+**Add detail to box faces** covers every box with small parts — "greebles", or artistic gizmology — that make a structure read
+as huge and machined. They are real geometry made of the ordinary shapes, so they shadow, reflect and glow in the path tracer and
+go into the solid mesh and every export. The face layouts follow Brad's Greeb map generator:
+- **Panels**: the face split recursively into raised plates, inset micro-plates, vents, standing blocks and bolted hatches
+- **Pipes**: runs on stand-offs with flanges, elbow caps, T-branches and valves
+- **Conduits**: orthogonal wiring walks with joints and end pins
+- **Chip**: shallow die panels with bus lanes, transistor cells and vias
+- **Mixed**: each face picks one
+
+**Detail size** is relative to the whole structure, so the parts keep one scale and big blocks get more of them. **Relief** sets
+how far they stand out; **Tops / Sides / Undersides** pick faces; parts take their block's colour with some **Shade variation**,
+or a **Part material** of their own; **Glow accents** turns some lights, pins and bus lanes into Glow in the **Accent colour**.
+**Max parts** is a budget: the biggest blocks are detailed first. In scripts: `set greebles { style pipes density .6 … }`.
+Try the **Greeble City** preset.
+
 ## Placement (Structure tab)
 Turn, scale and move the whole structure **after** it is grown, so its shape, depth and min-size cut-off don't change. Use it to
 stand a sideways-growing structure upright, lay a model flat for printing, or set its size and origin for Blender.
@@ -407,6 +423,9 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.16.0**: **Detail (greebles)** in the Shape tab: panels, pipes, conduits and chip cells built as real parts on the faces of
+  every box (styles after Greeb's map engines), with density, size, relief, faces, shading, material, glow accents, a part budget
+  and a seed. New **Greeble City** preset. Saved in scripts as `set greebles { … }`.
 - **1.15.0**: **Placement** (Structure tab): turn, scale and move the whole finished structure, with quarter-turn buttons,
   **Stand on floor** (lowest point at y = 0, centred) and **Reset**. Every renderer, the solid mesh and all exports follow it; it is
   saved in presets and scripts (`set place { … }`), written to EisenScript as an outer block, and read back from imported start
