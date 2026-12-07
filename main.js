@@ -17,6 +17,8 @@ import { mutate } from './engine/mutate.js';
 import { BLOCKS, applyBlock } from './engine/blocks.js';
 import { drawRuleGraph } from './ui/graphview.js';
 import { PathTracer } from './engine/pathtracer.js';
+import { encodeVideos, canRecord } from './engine/video.js';
+import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
 const VERSION = '1.13.0';
@@ -35,7 +37,8 @@ const RENDER_DEFAULT = {
   flameBright: 1.2, flameGamma: 2.4, flameVib: 1, flameFade: 0.6, flameSpp: coarse ? 20 : 48, flameExportSpp: 40,
   solidRes: 128, solidDilate: 1, solidSmooth: 1, solidTiny: true, viewSolid: true,
   renderer: 'raster', planes: planeDefaults(), shapeMat: {}, lights: [], showLights: true, lightGap: 0.15,
-  ptFinish: 'matte', ptRough: 0.3, ptIor: 1.5, ptShine: 0.04, glow: 3, bloom: 0.8, bloomR: 18, imgBg: false, imgEnv: false, envStr: 1, envRot: 0, ptBounces: 5, ptSpp: 256, ptSun: 1, ptSoft: 3, ptSky: 1, ptExposure: 1,
+  ptFinish: 'matte', ptRough: 0.3, ptIor: 1.5, ptShine: 0.04, glow: 3, bloom: 0.8, bloomR: 18,
+  vidKind: 'turntable', vidSize: '1920x1080', vidSecs: 6, vidFps: 30, vidTurns: 1, vidEase: true, vidPingPong: false, vidSpp: 48, vidFlameSpp: 25, imgBg: false, imgEnv: false, envStr: 1, envRot: 0, ptBounces: 5, ptSpp: 256, ptSun: 1, ptSoft: 3, ptSky: 1, ptExposure: 1,
   ptAperture: 0, ptFocus: 1, ptFocusPt: null, ptFocusMark: true, ptBgSky: false, ptBands: coarse ? 8 : 4, ptScale: coarse ? 0.5 : 1, ptClamp: 20, ptMaxIt: 4000, ptExportSpp: 256,
 };
 function loadRender(saved) {
@@ -311,7 +314,8 @@ function cancelPtJob() { if (!ptJob) return; pt.freeTarget(ptJob.T); ptJob = nul
 let lastT = performance.now();
 function tick(t) {
   const dt = Math.min(0.1, (t - lastT) / 1000); lastT = t;
-  if (thumbBusy) { requestAnimationFrame(tick); return; } // the variations gallery is borrowing the canvas
+  if (thumbBusy || recBusy) { requestAnimationFrame(tick); return; } // the variations gallery / the video recorder is borrowing the canvas
+  if (animPrev) animPreviewStep(t);
   if (R.spin) { renderer.cam.yaw += dt * 0.35; dirty = camDirty = true; }
   if (flameActive()) {
     resize();
@@ -337,17 +341,9 @@ let regenTimer = 0;
 function regen(fit = false) {
   clearTimeout(regenTimer);
   snapshot();
-  applied = clone(st);
-  const usesMat = mt => (applied.mode === 'graph' ? applied.rules : [{ material: 'inherit', maps: applied.maps }]).some(r => r.material === mt || r.maps.some(m => m.on && m.material === mt));
-  appliedHasGlass = usesMat('glass'); appliedHasGlow = usesMat('glow');
-  renderer.setDetail(st.detail);
-  result = generate(st);
-  resultSerial++;
-  renderer.setInstances(result.groups, result.bounds);
+  genFrom(clone(st));
   if (fit) renderer.fit();
   renderer.setMapOverlay(curMaps(), sel);
-  flameIter = st.mode === 'chaos' && st.chaosRender === 'flame' ? makeChaosIterator(applied, { center: result.bounds.center, radius: result.bounds.radius }) : null;
-  if (flameIter && flameIter.empty) flameIter = null;
   if (solidMesh) { solidStale = true; updateSolidStatus(); }
   pending = false; updateApply();
   lsSet('state', st);
@@ -355,6 +351,18 @@ function regen(fit = false) {
   syncScript(); refreshGraph();
   updateStats();
   dirty = camDirty = true;
+}
+// Generate the structure (and everything that hangs off it) from a state, without touching the editor
+function genFrom(s) {
+  applied = s;
+  const usesMat = mt => (applied.mode === 'graph' ? applied.rules : [{ material: 'inherit', maps: applied.maps }]).some(r => r.material === mt || r.maps.some(m => m.on && m.material === mt));
+  appliedHasGlass = usesMat('glass'); appliedHasGlow = usesMat('glow');
+  renderer.setDetail(s.detail);
+  result = generate(s);
+  resultSerial++;
+  renderer.setInstances(result.groups, result.bounds);
+  flameIter = s.mode === 'chaos' && s.chaosRender === 'flame' ? makeChaosIterator(applied, { center: result.bounds.center, radius: result.bounds.radius }) : null;
+  if (flameIter && flameIter.empty) flameIter = null;
 }
 function scheduleRegen() { clearTimeout(regenTimer); regenTimer = setTimeout(() => regen(false), 70); }
 function requestRegen() {
@@ -1288,9 +1296,9 @@ function exportDims() {
 }
 // An exact size whose shape differs from the view exports what the frame shows: as wide as the view's height allows,
 // or, for a wider image, the view's width with the vertical angle narrowed to match.
-function withExportFov(w, h, fn, va = (canvas.clientWidth || 1) / (canvas.clientHeight || 1)) { // va: the view's shape, taken before any resize
+function withExportFov(w, h, fn, va = (canvas.clientWidth || 1) / (canvas.clientHeight || 1), fixed = exportSize().fixed) { // va: the view's shape, taken before any resize
   const a = w / h, c = renderer.cam, f0 = c.fov;
-  if (exportSize().fixed && a > va) c.fov = 2 * Math.atan(Math.tan(f0 * Math.PI / 360) * va / a) * 180 / Math.PI;
+  if (fixed && a > va) c.fov = 2 * Math.atan(Math.tan(f0 * Math.PI / 360) * va / a) * 180 / Math.PI;
   try { return fn(); } finally { c.fov = f0; }
 }
 // the frame in the view: what an exact-size export will contain
@@ -1341,6 +1349,158 @@ function savePNG() {
   canvas.toBlob(blob => { if (blob) download(blob, 'Syntaxis.png'); }, 'image/png');
   canvas.width = ow; canvas.height = oh; dirty = camDirty = true;
 }
+// ------------------------------------------------------------------ animation + video
+// Turntable (the camera circles), Morph A → B (every number in two saved states blends, camera too) and
+// Growth (the structure builds up level by level). Frames are rendered one at a time at full quality, in any
+// renderer (path traced and flame included), then encoded to MP4 (H.264) and/or WebM (VP9).
+let recBusy = false, recCancel = false, animPrev = null, animA = null, animB = null, animBase = null, animKey = '';
+const VID_SIZES = [['view', 'View size'], ['1280x720', '1280 × 720 (HD)'], ['1920x1080', '1920 × 1080 (Full HD)'], ['2560x1440', '2560 × 1440 (QHD)'], ['3840x2160', '3840 × 2160 (4K)'],
+  ['1080x1080', '1080 × 1080 (square)'], ['1080x1350', '1080 × 1350 (4:5)'], ['1080x1920', '1080 × 1920 (9:16)'], ['720x1280', '720 × 1280 (9:16)']];
+try { const ab = lsGet('animAB', null); if (ab) { animA = ab.A ? { st: sanitize(ab.A.st), cam: ab.A.cam } : null; animB = ab.B ? { st: sanitize(ab.B.st), cam: ab.B.cam } : null; } } catch (e) { /* none */ }
+function vidDims() {
+  let w, h;
+  if (R.vidSize === 'view') { const d = Math.min(2, devicePixelRatio || 1); w = Math.round(canvas.clientWidth * d); h = Math.round(canvas.clientHeight * d); }
+  else [w, h] = R.vidSize.split('x').map(Number);
+  const lim = Math.min(gpuLimit(), 4096); if (w > lim || h > lim) { const k = lim / Math.max(w, h); w = Math.floor(w * k); h = Math.floor(h * k); }
+  return { w: Math.max(2, w & ~1), h: Math.max(2, h & ~1) };
+}
+const vidFrames = () => Math.max(2, Math.round(R.vidSecs * R.vidFps));
+const camCopy = c => ({ yaw: c.yaw, pitch: c.pitch, dist: c.dist, target: c.target.slice(), fov: c.fov });
+function setCam(c) { Object.assign(renderer.cam, camCopy(c)); dirty = camDirty = true; }
+function animStart() { animBase = { st: clone(applied || st), cam: camCopy(renderer.cam) }; animKey = ''; }
+// put the scene at point p (0..1) of the animation
+function animAt(p) {
+  const K = R.vidKind, turn = 2 * Math.PI * (+R.vidTurns || 0) * p;
+  let s = null, cam = animBase.cam;
+  if (K === 'morph') {
+    let q = R.vidPingPong ? (p < 0.5 ? p * 2 : 2 - p * 2) : p; if (R.vidEase) q = smooth(q);
+    s = lerpState(animA.st, animB.st, q); cam = lerpCam(animA.cam, animB.cam, q);
+  } else if (K === 'growth') s = growState(animBase.st, p);
+  setCam(cam); renderer.cam.yaw += turn;
+  if (s) { const k = JSON.stringify(s); if (k !== animKey) { animKey = k; genFrom(s); ptReset = true; } }
+}
+function animCheck() {
+  if (R.vidKind === 'morph') { const why = morphProblem(animA && animA.st, animB && animB.st); if (why) { alert('Morph: ' + why); return false; } }
+  if (!result) return false;
+  return true;
+}
+function animRestore() {
+  setCam(animBase.cam);
+  if (R.vidKind !== 'turntable') { genFrom(clone(st)); renderer.setMapOverlay(curMaps(), sel); }
+  animBase = null; ptReset = true; dirty = camDirty = true; updateStats();
+}
+function startPreview() {
+  if (recBusy || !animCheck()) return;
+  if (animPrev) { stopPreview(); return; }
+  animStart(); animPrev = { t0: performance.now() }; buildExport();
+}
+function stopPreview() { if (!animPrev) return; animPrev = null; animRestore(); buildExport(); }
+function animPreviewStep(t) {
+  const p = ((t - animPrev.t0) / 1000 / R.vidSecs) % 1;
+  animAt(p);
+  if (!ptWanted() && !flameActive()) return; // the raster view redraws itself
+  dirty = true;
+}
+
+async function renderVideoFrame(fc, w, h, va) {
+  const fx = fc.getContext('2d');
+  if (flameActive()) {
+    const f = new Flame(); f.reset(w, h);
+    const it = makeChaosIterator(applied, { center: result.bounds.center, radius: result.bounds.radius, salt: 99 });
+    const cam = withExportFov(w, h, () => renderer.camera(w / h), va, true), target = w * h * (R.vidFlameSpp || 25);
+    while (f.samples < target) { f.run(it, cam, flameOpts(), 1e9, Math.min(2e6, target - f.samples)); await new Promise(r => setTimeout(r, 0)); }
+    const pix = new Uint8ClampedArray(w * h * 4);
+    f.tone(pix, flameOpts(), hexToRgb(R.bgTop), hexToRgb(R.bgBot));
+    fx.putImageData(new ImageData(pix, w, h), 0, 0);
+    return;
+  }
+  if (ptWanted() && ensurePT()) {
+    while (!ptSceneReady()) { if (recCancel) return; await new Promise(r => setTimeout(r, 30)); }
+    const T = recTarget && recTarget.w === w && recTarget.h === h ? recTarget : (recTarget = pt.makeTarget(w, h));
+    pt.resetTarget(T, R.ptBands);
+    const cam = withExportFov(w, h, () => ptCam(w / h), va, true), o = renderOpts();
+    let last = performance.now();
+    while (T.spp < R.vidSpp) {
+      if (recCancel) return;
+      pt.step(T, cam, o, result.bounds, R.planes);
+      if (performance.now() - last > 60) { last = performance.now(); await new Promise(r => setTimeout(r, 0)); }
+    }
+    const px = pt.readPixels(T, R.ptExposure), img = new ImageData(w, h), row = w * 4;
+    for (let y = 0; y < h; y++) img.data.set(px.subarray((h - 1 - y) * row, (h - y) * row), y * row);
+    fx.putImageData(img, 0, 0);
+    return;
+  }
+  canvas.width = w; canvas.height = h;
+  const o = renderOpts(); o.hideOverlay = true;
+  if (w * h * (+o.ss || 1) ** 2 > gpuLimit() ** 2) o.ss = 1;
+  withExportFov(w, h, () => renderer.render(o), va, true);
+  fx.drawImage(canvas, 0, 0); // same task as the render, so the drawing buffer is still there
+}
+let recTarget = null;
+async function recordVideo(formats) {
+  if (recBusy || !animCheck()) return;
+  formats = formats.filter(canRecord);
+  if (!formats.length) { alert('This browser can’t record video.'); return; }
+  stopPreview();
+  const { w, h } = vidDims(), n = vidFrames(), fps = +R.vidFps;
+  const ow = canvas.width, oh = canvas.height, va = canvas.clientWidth / canvas.clientHeight;
+  const fc = document.createElement('canvas'); fc.width = w; fc.height = h;
+  recBusy = true; recCancel = false; animStart(); buildExport();
+  const bar = el('div', 'recbar'), txt = el('span'); bar.append(txt);
+  button(bar, 'Cancel', () => { recCancel = true; });
+  $('viewwrap').append(bar);
+  try {
+    const res = await encodeVideos({
+      formats, w, h, fps, count: n, canvas: fc,
+      drawFrame: async i => { animAt(i / n); await renderVideoFrame(fc, w, h, va); },
+      onProgress: (i, c, f) => { txt.textContent = `Recording ${String(f).toUpperCase()} · frame ${i} / ${c}`; },
+      cancelled: () => recCancel,
+    });
+    if (res && !recCancel) for (const f of formats) if (res[f]) download(res[f], `Syntaxis.${f}`);
+    if (recCancel) flash('Recording cancelled');
+  } catch (e) { alert('Recording failed: ' + e.message); }
+  finally {
+    bar.remove();
+    if (recTarget) { pt.freeTarget(recTarget); recTarget = null; }
+    canvas.width = ow; canvas.height = oh;
+    recBusy = false; animRestore(); buildExport();
+  }
+}
+function buildVideo(b) {
+  b.append(el('div', 'sub2', 'Animation & video'));
+  select(b, R, 'vidKind', 'Animation', [['turntable', 'Turntable'], ['morph', 'Morph A → B'], ['growth', 'Growth']], 'save', () => buildExport());
+  if (R.vidKind === 'morph') {
+    const r = el('div', 'btns'); b.append(r);
+    const save = () => lsSet('animAB', { A: animA, B: animB });
+    button(r, animA ? 'A ✓ (set again)' : 'Set A', () => { animA = { st: clone(st), cam: camCopy(renderer.cam) }; save(); buildExport(); }, 'Store the current structure and camera as the start');
+    button(r, animB ? 'B ✓ (set again)' : 'Set B', () => { animB = { st: clone(st), cam: camCopy(renderer.cam) }; save(); buildExport(); }, 'Store the current structure and camera as the end');
+    if (animA) button(r, 'Go to A', () => { loadState(animA.st, false); setCam(animA.cam); });
+    if (animB) button(r, 'Go to B', () => { loadState(animB.st, false); setCam(animB.cam); });
+    const why = morphProblem(animA && animA.st, animB && animB.st);
+    b.append(el('div', 'note', why && animA && animB ? '⚠ ' + why + ' Change B from a copy of A (Set A, edit, Set B) so every map has a partner.'
+      : 'Set A, change maps, colours, variation amounts or the camera, then Set B. Every number blends; on/off switches, shapes and materials swap halfway.'));
+    const r2 = el('div', 'btns'); b.append(r2);
+    check(r2, R, 'vidEase', 'Ease in/out', 'save'); check(r2, R, 'vidPingPong', 'There and back (loops)', 'save');
+  } else if (R.vidKind === 'growth') b.append(el('div', 'note', (st.mode === 'chaos' ? 'The point cloud fills in' : 'The structure builds up one level at a time') + ' over the first 85%, then holds.'));
+  slider(b, R, 'vidTurns', R.vidKind === 'turntable' ? 'Turns' : 'Turns while it plays', -3, 3, 0.25, 'save', { title: 'Times the camera circles the structure; negative turns the other way' });
+  slider(b, R, 'vidSecs', 'Length (s)', 1, 60, 0.5, 'save', { after: () => refreshVidNote() });
+  select(b, R, 'vidFps', 'Frame rate', [[24, '24 fps'], [30, '30 fps'], [60, '60 fps']], 'save', () => refreshVidNote());
+  select(b, R, 'vidSize', 'Video size', VID_SIZES, 'save', () => refreshVidNote());
+  if (ptWanted()) slider(b, R, 'vidSpp', 'Samples per frame', 4, 1024, 4, 'save', { int: true, title: 'Path-traced samples for every frame (more = cleaner, slower)' });
+  if (flameActive()) slider(b, R, 'vidFlameSpp', 'Flame quality per frame', 4, 200, 1, 'save', { int: true });
+  const note = el('div', 'note'); b.append(note);
+  const refreshVidNote = () => { const d = vidDims(); note.innerHTML = `<b>${vidFrames()}</b> frames at <b>${d.w} × ${d.h}</b>. Frames render one at a time at full quality, so a path-traced video takes a while; Esc cancels.`; };
+  refreshVidNote();
+  const r3 = el('div', 'btns'); b.append(r3);
+  button(r3, animPrev ? 'Stop preview' : 'Preview', startPreview, 'Play it in the view (raster preview, real time)');
+  if (recBusy) button(r3, 'Cancel recording', () => { recCancel = true; });
+  else {
+    button(r3, 'Record MP4 + WebM', () => recordVideo(['mp4', 'webm']));
+    button(r3, 'MP4', () => recordVideo(['mp4']));
+    button(r3, 'WebM', () => recordVideo(['webm']));
+  }
+}
+
 // GLB: the instances (materials from each copy, else the shape table, else Default) or the solid mesh
 function glbBlob(solidOnly) {
   const cls = f => (!f || f === 'default' ? R.ptFinish : f) || 'matte';
@@ -1397,6 +1557,7 @@ function buildExport() {
   if (ptJob) { const cb2 = el('div', 'btns'); b.append(cb2); button(cb2, 'Cancel render', cancelPtJob); }
   if (st.mode === 'chaos' && st.chaosRender === 'flame') slider(b, R, 'flameExportSpp', 'Flame quality', 8, 400, 1, 'save', { int: true, title: 'Samples per pixel for the exported flame image' });
   const b1 = el('div', 'btns'); b.append(b1); button(b1, 'Save PNG', savePNG);
+  buildVideo(b);
   b.append(el('div', 'sub2', '3D model (instances)'));
   const b2 = el('div', 'btns'); b.append(b2);
   button(b2, 'GLB (glTF)', () => {
@@ -1788,6 +1949,8 @@ document.addEventListener('keydown', e => {
   const typing = tag === 'TEXTAREA' || (tag === 'INPUT' && /^(text|number|search|url|email)$/.test(t.type)) || tag === 'SELECT';
   if (e.key === 'Enter' && pending && !(tag === 'BUTTON' || typing) && $('importdlg').hidden) { e.preventDefault(); regen(false); return; }
   if (e.key === 'Escape' && !$('importdlg').hidden) { $('importdlg').hidden = true; return; }
+  if (e.key === 'Escape' && recBusy) { recCancel = true; return; }
+  if (e.key === 'Escape' && animPrev) { stopPreview(); return; }
   if (e.key === 'Escape' && ptJob) { cancelPtJob(); return; }
   if (e.key === 'Escape' && !$('vardlg').hidden) { $('vardlg').hidden = true; return; }
   if (e.key === 'Escape' && !$('graphdlg').hidden) { $('graphdlg').hidden = true; return; }
@@ -1810,5 +1973,5 @@ requestAnimationFrame(tick);
 window.__triPts = i => { const T = triEd.tri(curMaps()[i]); return { O: triEd.w2s(...T.O), X: triEd.w2s(...T.X), Y: triEd.w2s(...T.Y) }; };
 window.__syntaxis = {
   get st() { return st; }, get result() { return result; }, get flame() { return flame; }, get solid() { return solidMesh; },
-  renderer, loadState, regen, PRESETS, presetState, buildSolidMesh, doImport, R: () => R, get pt() { return pt; }, get ptJob() { return ptJob; }, savePNG,
+  renderer, loadState, regen, PRESETS, presetState, buildSolidMesh, doImport, R: () => R, get pt() { return pt; }, get ptJob() { return ptJob; }, savePNG, buildAll, get animBusy() { return recBusy; },
 };
