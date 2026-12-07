@@ -246,6 +246,7 @@ export function importEisen(src, colorOf) {
   if (!rules.has(start.target)) throw new Error(`Rule "${start.target}" is not defined.`);
 
   let base = '#ff0000', copies = 1, copyMap = { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 };
+  let placeM = I(), seenLoop = false;
   for (const L of start.loops) {
     const fr = framesOf([{ n: 1, ops: L.ops }])[0];
     if (fr.color) base = fr.color;
@@ -254,11 +255,20 @@ export function importEisen(src, colorOf) {
       const d = decompose(fr.M);
       copyMap = { tx: d.tx, ty: d.ty, tz: d.tz, rx: d.rx, ry: d.ry, rz: d.rz, s: +((Math.abs(d.sx) + Math.abs(d.sy) + Math.abs(d.sz)) / 3).toFixed(6) };
       if (Math.abs(Math.abs(d.sx) - Math.abs(d.sy)) > 1e-6 || Math.abs(Math.abs(d.sy) - Math.abs(d.sz)) > 1e-6) notes.add('non-uniform scale in the start loop was averaged');
+      seenLoop = true;
     } else {
       const d = decompose(fr.M);
-      if (Math.abs(d.tx) + Math.abs(d.ty) + Math.abs(d.tz) + Math.abs(d.rx) + Math.abs(d.ry) + Math.abs(d.rz) + Math.abs(d.sx - 1) > 1e-6) notes.add('the start transform (outside a "N *" loop) is ignored');
+      const moves = Math.abs(d.tx) + Math.abs(d.ty) + Math.abs(d.tz) + Math.abs(d.rx) + Math.abs(d.ry) + Math.abs(d.rz) + Math.abs(d.sx - 1) + Math.abs(d.sy - 1) + Math.abs(d.sz - 1) > 1e-6;
+      if (moves && !seenLoop) placeM = mul(placeM, fr.M); // outermost: becomes the whole-structure placement
+      else if (moves) notes.add('a start transform after the "N *" loop is ignored');
     }
   }
+  let place = { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 };
+  { const d = decompose(placeM);
+    if (d.exact && Math.abs(d.sx - d.sy) < 1e-6 && Math.abs(d.sy - d.sz) < 1e-6 && d.sx > 0) {
+      const r = v => +(+v).toFixed(6);
+      place = { tx: r(d.tx), ty: r(d.ty), tz: r(d.tz), rx: r(d.rx), ry: r(d.ry), rz: r(d.rz), s: r(d.sx) };
+    } else notes.add('the start transform has non-uniform scale or shear and is ignored'); }
   if (start.loops.filter(L => L.n > 1).length > 1) notes.add('only one "N *" loop in the start statement is used');
 
   // ---- rules → Syntaxis rules
@@ -391,7 +401,7 @@ export function importEisen(src, colorOf) {
     maxObjects: Math.max(1000, Math.min(1000000, Math.round(num('maxobjects', 200000)))),
     minSize: num('minsize', 0.2), seed: Math.max(1, Math.round(num('seed', 1))) || 1,
     colorMode: 'hsv', base, prim: 'box', primScale: 1, primAspect: 1, detail: 12,
-    copies, copyMap, rules: out, pool: poolOf(), maps: (out[0] ? out[0].maps : []).map(m => Object.assign({}, m, { target: 0 })),
+    copies, copyMap, place, rules: out, pool: poolOf(), maps: (out[0] ? out[0].maps : []).map(m => Object.assign({}, m, { target: 0 })),
   });
   if (!sets.minsize) notes.add('no minsize set — using Structure Synth’s default of 0.2');
   const bg = sets.background && sets.background[0] ? col(sets.background[0]) : null;

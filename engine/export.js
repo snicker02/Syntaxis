@@ -185,11 +185,17 @@ const trOf = (m, st) => {
   }
   return t.join(' ');
 };
+// the placement (if any) as one more block in front: EisenScript applies { place } before the copies and the rule
+const placeBlock = st => {
+  const P = st.place || {}, sc = P.s ?? 1;
+  if (!((+P.tx || 0) || (+P.ty || 0) || (+P.tz || 0) || (+P.rx || 0) || (+P.ry || 0) || (+P.rz || 0) || +sc !== 1)) return '';
+  return `{ ${trOf({ tx: +P.tx || 0, ty: +P.ty || 0, tz: +P.tz || 0, rx: +P.rx || 0, ry: +P.ry || 0, rz: +P.rz || 0, sx: sc, sy: sc, sz: sc })} } `;
+};
 const startLine = (st, color, name) => {
   const n = Math.max(1, st.copies | 0 || 1), cm = st.copyMap || {};
-  if (n === 1) return `{ color ${color} } ${name}`;
+  if (n === 1) return `{ color ${color} } ${placeBlock(st)}${name}`;
   const T = trOf({ tx: +cm.tx || 0, ty: +cm.ty || 0, tz: +cm.tz || 0, rx: +cm.rx || 0, ry: +cm.ry || 0, rz: +cm.rz || 0, sx: cm.s ?? 1, sy: cm.s ?? 1, sz: cm.s ?? 1 });
-  return `{ color ${color} } ${n} * { ${T} } ${name}`;
+  return `{ color ${color} } ${placeBlock(st)}${n} * { ${T} } ${name}`;
 };
 const shapeOf = (st, r) => {
   const pa = st.primAspect || 1, ps = st.primScale || 1;
@@ -222,7 +228,7 @@ export function exportEisen(st, version) {
   const maps = st.maps.filter(m => m.on && m.kind !== 'invert');
   const one = st.pick === 'one';
   const L = header(st, version, `IFS with ${maps.length} map(s), depth ${st.depth}, ${one ? 'one random map per step' : 'all maps per step'}.`, commonNotes(st, st.maps.filter(m => m.on)));
-  L.push('', `set maxdepth ${st.depth + 3}`, `set maxobjects ${st.maxObjects}`);
+  L.push('', `set maxdepth ${st.depth + 3 + (placeBlock(st) ? 1 : 0)}`, `set maxobjects ${st.maxObjects}`);
   L.push(`set minsize ${f(st.minSize || 0)}`, `set seed ${st.seed}`, `set background ${st.bg || '#202020'}`, ...(st.pool && st.pool !== 'randomhue' ? [`set colorpool ${st.pool}`] : []), '');
   L.push(startLine(st, st.base, 'R1'), '');
   const shape = shapeOf(st, null);
@@ -260,7 +266,7 @@ function exportEisenGraphCompact(st, version, rules) {
   const gprim = (PRIMS.find(p => p.id === st.prim) || PRIMS[0]).es;
   const out = header(st, version, `Graph-directed IFS with ${rules.length} rule(s), depth ${st.depth}.`, commonNotes(st, rules.flatMap(r => r.maps.filter(m => m.on))));
   // BrowserSynth's global depth counts transform pushes; the start line pushes once per loop
-  const startLoops = (st.copies | 0) > 1 ? 2 : 1;
+  const startLoops = ((st.copies | 0) > 1 ? 2 : 1) + (placeBlock(st) ? 1 : 0);
   out.push('', `set maxdepth ${st.depth + 1 + startLoops}`, `set maxobjects ${st.maxObjects}`);
   out.push(`set minsize ${f(st.minSize || 0)}`, `set seed ${st.seed}`, `set background ${st.bg || '#202020'}`, ...(st.pool && st.pool !== 'randomhue' ? [`set colorpool ${st.pool}`] : []), '');
   out.push(startLine(st, rules[0].colorOn ? rules[0].color : st.base, names[0]), '');
@@ -320,7 +326,7 @@ function exportEisenGraph(st, version) {
   const allMaps = rules.flatMap(r => r.maps.filter(m => m.on));
   const notes = commonNotes(st, allMaps);
   const out = header(st, version, `Graph-directed IFS with ${rules.length} rule(s), depth ${D}, unrolled by level (Rule_level[_counters]).`, notes);
-  out.push('', `set maxdepth ${D + 3}`, `set maxobjects ${st.maxObjects}`);
+  out.push('', `set maxdepth ${D + 3 + (placeBlock(st) ? 1 : 0)}`, `set maxobjects ${st.maxObjects}`);
   out.push(`set minsize ${f(st.minSize || 0)}`, `set seed ${st.seed}`, `set background ${st.bg || '#202020'}`, ...(st.pool && st.pool !== 'randomhue' ? [`set colorpool ${st.pool}`] : []), '');
   const c0 = new Array(K).fill(0); if (slot[0] >= 0) c0[slot[0]] = 1;
   const start = resolve(0, c0);

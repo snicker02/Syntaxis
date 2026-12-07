@@ -90,6 +90,9 @@ export function serialize(st) {
   if (st.jitR || st.jitS) L.push(`set jitter ${fmt(st.jitR || 0)} ${fmt(st.jitS || 0)}`);
   if (st.pool && st.pool !== 'randomhue') L.push('set colorpool ' + st.pool);
   if (st.grad && st.grad.stops && st.grad.stops.length) L.push(`set gradient "${String(st.grad.name || 'gradient').replace(/"/g, "'")}" ${st.grad.stops.map(([t, c]) => `${fmt(t)} ${c}`).join('  ')}`);
+  { const P = st.place || {};
+    if ((+P.tx || 0) || (+P.ty || 0) || (+P.tz || 0) || (+P.rx || 0) || (+P.ry || 0) || (+P.rz || 0) || (P.s != null && +P.s !== 1))
+      L.push(`set place { ${trBlock(Object.assign({}, MAP_DEFAULT, { tx: +P.tx || 0, ty: +P.ty || 0, tz: +P.tz || 0, rx: +P.rx || 0, ry: +P.ry || 0, rz: +P.rz || 0, sx: P.s ?? 1, sy: P.s ?? 1, sz: P.s ?? 1, color: '#ffffff' }))} }`); }
   if ((st.copies | 0) > 1) {
     const c = st.copyMap || {};
     L.push(`set copytransform { ${trBlock(Object.assign({}, MAP_DEFAULT, { tx: c.tx || 0, ty: c.ty || 0, tz: c.tz || 0, rx: c.rx || 0, ry: c.ry || 0, rz: c.rz || 0, sx: c.s ?? 1, sy: c.s ?? 1, sz: c.s ?? 1, color: '#ffffff' }))} }`);
@@ -157,6 +160,7 @@ export function parse(src, prev) {
 
   const st = JSON.parse(JSON.stringify(STATE_DEFAULT));
   st.copyMap = { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 };
+  st.place = { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 };
   const rules = []; // { name, line, def, maps: [{ m, target, line }] }
 
   const parseTransform = (m, allowVar) => { // after '{'
@@ -235,6 +239,14 @@ export function parse(src, prev) {
           const v = String(next() || '').toLowerCase();
           if (!/^(randomhue|randomrgb|greyscale|grayscale|list:\S+)$/.test(v)) fail('set colorpool: randomhue, randomrgb, greyscale or list:#hex,#hex,…', l);
           st.pool = v === 'grayscale' ? 'greyscale' : v;
+          continue;
+        }
+        if (key === 'place') { // whole-structure placement, applied after growing
+          if (next() !== '{') fail('place: expected "{"', l);
+          const m = Object.assign({}, MAP_DEFAULT, { sx: 1, sy: 1, sz: 1 });
+          parseTransform(m, false);
+          if (!(m.sx === m.sy && m.sy === m.sz)) fail('place: use one scale value (s k)', l);
+          st.place = { tx: m.tx, ty: m.ty, tz: m.tz, rx: m.rx, ry: m.ry, rz: m.rz, s: m.sx };
           continue;
         }
         if (key === 'copytransform') {
@@ -337,6 +349,7 @@ set mode tree | graph | chaos     set depth 8     set seed 1
 set draw leaves | all   (tree)    set pick all | one   (tree)
 set maxobjects 200000   set minsize 0.01   set jitter 10 0.05
 set copies 20   set copytransform { ry 18 }
+set place { rx -90 s 2 }   (move / turn / scale the finished structure)
 set prim box    set shapescale 1   set stretch 1   set platethick 0.01
 set colormode hsv | map | depth | index   set base #e8e4da   set end #3a7bd5
 set gradient "Name" 0 #000000  0.5 #ff8800  1 #ffffff   (Iris gradient for depth / index colouring)

@@ -1,7 +1,7 @@
 // Syntaxis — progressive WebGL1 path tracer. MIT © 2026 Brad Stefanov (snicker02)
 //
 // • Scene: BVH (stackless, miss links) over instanced primitives (analytic intersections in local
-//   space) or over the solid mesh's triangles, plus up to three scene planes.
+//   space) or over the solid mesh's triangles, plus up to six scene planes (a full room).
 // • Lighting: sky (hemisphere colours) + soft sun with next-event estimation; sun disc seen in mirrors.
 // • Materials: matte, glossy, metal, mirror, glass for the structure; matte/glossy/metal/mirror planes.
 // • Thin-lens depth of field. Running-average accumulation in a float target, rendered in horizontal
@@ -30,9 +30,9 @@ uniform float uSunCos, uSunRad, uBgSky;
 uniform float uMatFinish, uMatRough, uMatIor, uShine, uGlow;
 uniform float uShapeMat[11]; // per primitive id (10 = solid-mesh triangles): finish id, or −1 = default
 uniform vec4 uPoly[32];
-uniform vec3 uPC[3], uPN[3], uPU[3], uPV[3], uPCol1[3], uPCol2[3];
-uniform vec4 uPH[3]; // hu, hv, on, cell
-uniform vec4 uPM[3]; // pattern, finish, rough, mirror strength
+uniform vec3 uPC[6], uPN[6], uPU[6], uPV[6], uPCol1[6], uPCol2[6];
+uniform vec4 uPH[6]; // hu, hv, on, cell
+uniform vec4 uPM[6]; // pattern, finish, rough, mirror strength
 uniform float uLN; uniform vec3 uLP[4], uLC[4], uLR[4]; // placed lights: position, colour·power, (reach, size, bulb)
 
 vec3 hs;
@@ -152,7 +152,7 @@ float hitPrim(float id, vec3 ro, vec3 rd, out vec3 n){
 // Scene hit. kind: 0 none, 1 structure, 2 plane. mp = (material code, primitive id). Returns t.
 float trace(vec3 ro, vec3 rd, float tmax, bool anyHit, out vec3 nW, out vec3 col, out float kind, out float pid, out vec2 mp){
   float best = tmax; kind = 0.0; pid = 0.0; nW = vec3(0.0, 1.0, 0.0); col = vec3(1.0); mp = vec2(0.0);
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < 6; i++) {
     if (uPH[i].z < 0.5) continue;
     float den = dot(uPN[i], rd);
     if (den >= -1e-9) continue; // one-sided: only from the front
@@ -314,7 +314,7 @@ void main(){
     vec3 alb;
     if (kind > 1.5) {
       vec4 H = vec4(0.0), Mm = vec4(0.0); vec3 c1 = vec3(1.0), c2 = vec3(1.0), C = vec3(0.0), U = vec3(1.0, 0.0, 0.0), V = vec3(0.0, 0.0, 1.0);
-      for (int i = 0; i < 3; i++) if (float(i) == pid) { H = uPH[i]; Mm = uPM[i]; c1 = uPCol1[i]; c2 = uPCol2[i]; C = uPC[i]; U = uPU[i]; V = uPV[i]; }
+      for (int i = 0; i < 6; i++) if (float(i) == pid) { H = uPH[i]; Mm = uPM[i]; c1 = uPCol1[i]; c2 = uPCol2[i]; C = uPC[i]; U = uPU[i]; V = uPV[i]; }
       vec2 g = vec2(dot(p - C, U), dot(p - C, V)) / H.w;
       vec3 c = c1;
       if (Mm.x > 0.5 && Mm.x < 1.5) { vec2 f = floor(g); c = mod(f.x + f.y, 2.0) < 0.5 ? c1 : c2; }
@@ -561,7 +561,7 @@ export class PathTracer {
     { const Lw = lightsWorld(o.lights, bounds); gl.uniform1f(u.uLN, Lw.n); if (Lw.n) { gl.uniform3fv(u.uLP, Lw.P); gl.uniform3fv(u.uLC, Lw.C); gl.uniform3fv(u.uLR, Lw.R); } }
     const act = planes ? activePlanes(planes, bounds, cam.eye) : [];
     const PC = [], PN = [], PU = [], PV = [], C1 = [], C2 = [], PH = [], PM = [];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 6; i++) {
       const g = act[i];
       if (!g) { PC.push(0, 0, 0); PN.push(0, 1, 0); PU.push(1, 0, 0); PV.push(0, 0, 1); C1.push(1, 1, 1); C2.push(1, 1, 1); PH.push(1, 1, 0, 1); PM.push(0, 0, 0, 0); continue; }
       const p = g.p;

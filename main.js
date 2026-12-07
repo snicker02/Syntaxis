@@ -4,7 +4,7 @@ import { generate, VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, makeChaosI
 import { PRIMS } from './engine/meshes.js';
 import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps } from './engine/presets.js';
 import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMeshOBJ } from './engine/export.js';
-import { mulberry32, hexToRgb, affFromMap, decomposeLinear } from './engine/math.js';
+import { mulberry32, hexToRgb, affFromMap, decomposeLinear, placeAff } from './engine/math.js';
 import { TriEditor, triState, PLANES } from './ui/triangles.js';
 import { exportGLB } from './engine/gltf.js';
 import { varPickerBox, closeVarPicker } from './ui/varpicker.js';
@@ -22,7 +22,7 @@ import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.14.0';
+const VERSION = '1.15.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -67,6 +67,7 @@ function sanitize(s) {
   o.maps = (s.maps || []).map(m => Object.assign({}, MAP_DEFAULT, m));
   o.rules = (s.rules || []).map(r => Object.assign({}, RULE_DEFAULT, r, { maps: (r.maps || []).map(m => Object.assign({}, MAP_DEFAULT, m)) }));
   o.copyMap = Object.assign({ tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 }, s.copyMap || {});
+  o.place = Object.assign({ tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 }, s.place || {});
   if (o.mode === 'graph' && !o.rules.length) o.rules = rulesFromMaps(o);
   return o;
 }
@@ -345,7 +346,7 @@ function regen(fit = false) {
   snapshot();
   genFrom(clone(st));
   if (fit) renderer.fit();
-  renderer.setMapOverlay(curMaps(), sel);
+  renderer.setMapOverlay(curMaps(), sel, placeAff(applied && applied.place));
   if (solidMesh) { solidStale = true; updateSolidStatus(); }
   pending = false; updateApply();
   lsSet('state', st);
@@ -413,7 +414,7 @@ function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.
 const syncers = [];
 function onChange(kind) {
   if (kind === 'live') { lsSet('render', R); ptReset = true; requestRender(); }
-  else if (kind === 'map') { renderer.setMapOverlay(curMaps(), sel); requestRender(); requestRegen(); refreshChips(); syncScript(); refreshGraph(); if (triEd) { triEd.draw(); refreshTriFields(); } }
+  else if (kind === 'map') { renderer.setMapOverlay(curMaps(), sel, placeAff(applied && applied.place)); requestRender(); requestRegen(); refreshChips(); syncScript(); refreshGraph(); if (triEd) { triEd.draw(); refreshTriFields(); } }
   else if (kind === 'regen') { requestRegen(); syncScript(); refreshGraph(); }
   else if (kind === 'save') lsSet('render', R);
 }
@@ -583,6 +584,31 @@ function buildStructure() {
     b.append(el('div', 'note', 'Random iteration: maps are picked by weight and may be bent by a flame-style variation. Flame density renders the attractor progressively, like a 3D flame fractal.'));
   }
   if (usesInversion(st)) b.append(el('div', 'note', 'Sphere inversions present: maps compose in world (Möbius) order and an inversion is never applied twice in a row.'));
+  buildPlacement(b);
+}
+
+// Placement: move / turn / scale the finished structure as a whole (after it is grown, so depth, min size and
+// the shape of the structure don't change). Renderers, planes, lights, the solid mesh and every export follow it.
+function buildPlacement(b) {
+  b.append(el('div', 'sub2', 'Placement (whole structure)'));
+  const pl = () => st.place;
+  slider(b, pl, 'ry', 'Turn Y°', -180, 180, 0.5, 'regen'); slider(b, pl, 'rx', 'Turn X°', -180, 180, 0.5, 'regen'); slider(b, pl, 'rz', 'Turn Z°', -180, 180, 0.5, 'regen');
+  slider(b, pl, 's', 'Scale', 0.1, 5, 0.005, 'regen', { title: 'Matters for exports (GLB, OBJ, STL size) — the camera, floor and walls follow the structure' });
+  slider(b, pl, 'tx', 'Move X', -10, 10, 0.005, 'regen'); slider(b, pl, 'ty', 'Move Y', -10, 10, 0.005, 'regen'); slider(b, pl, 'tz', 'Move Z', -10, 10, 0.005, 'regen');
+  const r = el('div', 'btns'); b.append(r);
+  const turn = k => { st.place[k] = ((st.place[k] + 90 + 180) % 360 + 360) % 360 - 180; buildStructure(); regen(true); }; // explicit: applies now
+  button(r, '+90° X', () => turn('rx'), 'Tip it forward a quarter turn'); button(r, '+90° Y', () => turn('ry')); button(r, '+90° Z', () => turn('rz'), 'Tip it sideways a quarter turn');
+  const r2 = el('div', 'btns'); b.append(r2);
+  button(r2, 'Stand on floor', () => {
+    regen(false); // take any pending edits first, so the bounds are the structure you see next
+    if (!result || !result.count) return;
+    const bb = result.bounds, P = st.place;
+    P.ty -= bb.min[1]; P.tx -= bb.center[0]; P.tz -= bb.center[2];
+    const r6 = v => +v.toFixed(6); P.tx = r6(P.tx); P.ty = r6(P.ty); P.tz = r6(P.tz);
+    buildStructure(); regen(true); flash('Lowest point at y = 0, centred on the origin');
+  }, 'Put the lowest point at y = 0 and centre it on x and z — the origin exported models are placed by');
+  button(r2, 'Reset placement', () => { st.place = { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 }; buildStructure(); regen(true); });
+  b.append(el('div', 'note', 'The floor and walls follow the structure wherever it goes; placement sets which way is up and where the origin and size are in exported models.'));
 }
 
 let copyRows = 0, importNotes = [];
@@ -621,7 +647,7 @@ function buildRules() {
   st.rules.forEach((r, i) => {
     const c = el('span', 'chip' + (i === selRule ? ' sel' : ''));
     const sw = el('span', 'sw'); sw.style.background = r.colorOn ? r.color : '#888'; c.append(sw, document.createTextNode((i === 0 ? '▶ ' : '') + (r.name || 'R' + (i + 1))));
-    c.addEventListener('click', () => { selRule = i; sel = 0; buildRules(); buildMaps(); renderer.setMapOverlay(curMaps(), sel); requestRender(); });
+    c.addEventListener('click', () => { selRule = i; sel = 0; buildRules(); buildMaps(); renderer.setMapOverlay(curMaps(), sel, placeAff(applied && applied.place)); requestRender(); });
     chips.append(c);
   });
   const bt = el('div', 'btns'); b.append(bt);
@@ -675,7 +701,7 @@ function refreshChips() {
     let label = 'M' + (i + 1);
     if (st.mode === 'graph') { const t = st.rules[m.target]; label += '→' + (t ? t.name : '?'); }
     c.append(sw, document.createTextNode(label));
-    c.addEventListener('click', () => { sel = i; buildMaps(); renderer.setMapOverlay(curMaps(), sel); requestRender(); });
+    c.addEventListener('click', () => { sel = i; buildMaps(); renderer.setMapOverlay(curMaps(), sel, placeAff(applied && applied.place)); requestRender(); });
     chipsBox.append(c);
   });
 }
@@ -703,7 +729,7 @@ function buildTriGrid() {
 }
 let triEd = null, triBox = null, triFields = null, triRows = [], triMapsRef = null, triHadMat = null, triNeedRebuild = false;
 function triSelect(i) {
-  sel = i; refreshChips(); renderer.setMapOverlay(curMaps(), sel); requestRender();
+  sel = i; refreshChips(); renderer.setMapOverlay(curMaps(), sel, placeAff(applied && applied.place)); requestRender();
   triEd.draw(); triNeedRebuild = true; // the rest of the panel follows when the pointer is released
 }
 function triChanged(final) {
@@ -802,7 +828,7 @@ function buildMaps() {
     maps[sel] = Object.assign(nm, { color: maps[sel].color, target: maps[sel].target }); buildMaps(); onChange('map');
   }, 'Randomize this map');
   const ov = el('div', 'btns'); b.append(ov);
-  check(ov, R, 'showMaps', 'Show maps in view', 'live', () => renderer.setMapOverlay(curMaps(), sel));
+  check(ov, R, 'showMaps', 'Show maps in view', 'live', () => renderer.setMapOverlay(curMaps(), sel, placeAff(applied && applied.place)));
   mountTriBox(b);
   if (!maps.length) { b.append(el('div', 'note', 'This rule has no maps — it only draws (a terminal rule).')); return; }
   const cur = () => curMaps()[sel];
@@ -1091,7 +1117,7 @@ function buildRender() {
 let selPlane = 'floor';
 function buildScene() {
   const b = body('sec-scene');
-  b.append(el('div', 'note', 'Planes sit just outside the structure; walls hide when you orbit behind them. Mirror and metal finishes reflect in both renderers (roughness and shadows show in the path tracer).'));
+  b.append(el('div', 'note', 'Planes sit just outside the structure — floor, ceiling and four walls for a full room; walls hide when you orbit behind them. Mirror and metal finishes reflect in both renderers (roughness and shadows show in the path tracer).'));
   const chips = el('div', 'planechips'); b.append(chips);
   for (const [k, label] of PLANE_NAMES) {
     const c = el('span', 'chip' + (k === selPlane ? ' sel' : '') + (R.planes[k].on ? '' : ' off'));
@@ -1103,7 +1129,11 @@ function buildScene() {
   const p = cur();
   const top = el('div', 'btns'); b.append(top);
   check(top, cur, 'on', 'Enabled', 'live', () => buildScene());
-  if (selPlane === 'floor') button(top, 'Floor + walls', () => { for (const [k] of PLANE_NAMES) R.planes[k].on = true; buildScene(); onChange('live'); }, 'Turn on all three planes');
+  const setOn = keys => { for (const [k] of PLANE_NAMES) R.planes[k].on = keys.includes(k); buildScene(); onChange('live'); };
+  button(top, 'Floor + walls', () => setOn(['floor', 'back', 'side', 'side2']), 'Floor, back wall and both side walls');
+  button(top, 'Full room', () => setOn(['floor', 'back', 'side', 'side2', 'front', 'ceiling']), 'All six: walls you are behind hide themselves, so you can still look in');
+  if (selPlane === 'ceiling') b.append(el('div', 'note', 'Gap is the height above the top of the structure. In the path tracer a ceiling shades the sun and sky — light the room with point lights (Lights below) or Glow materials.'));
+  if (selPlane === 'front') b.append(el('div', 'note', 'The front wall hides while the camera is outside it, so it mostly shows in reflections and when you orbit in close.'));
   slider(b, cur, 'gap', 'Gap', 0, 1, 0.005, 'live', { title: 'Distance from the structure (× its radius)' });
   slider(b, cur, 'size', 'Size', 0.5, 12, 0.05, 'live', { title: 'Half-size (× structure radius)' });
   select(b, cur, 'pattern', 'Pattern', PATTERNS, 'live', () => buildScene());
@@ -1435,7 +1465,7 @@ function animCheck() {
 }
 function animRestore() {
   setCam(animBase.cam);
-  if (R.vidKind !== 'turntable') { genFrom(clone(st)); renderer.setMapOverlay(curMaps(), sel); }
+  if (R.vidKind !== 'turntable') { genFrom(clone(st)); renderer.setMapOverlay(curMaps(), sel, placeAff(applied && applied.place)); }
   animBase = null; ptReset = true; dirty = camDirty = true; updateStats();
 }
 function startPreview() {
@@ -1707,7 +1737,7 @@ $('loadfile').addEventListener('change', e => {
   f.text().then(t => {
     try {
       const j = JSON.parse(t);
-      if (j.render) { R = Object.assign({}, RENDER_DEFAULT, j.render); lsSet('render', R); }
+      if (j.render) { R = loadRender(j.render); lsSet('render', R); renderer.setPlanes(R.planes); }
       loadState(j.state || j);
     } catch (err) { alert('Could not read that preset: ' + err.message); }
   });
@@ -1733,9 +1763,9 @@ function insertBlock(id) {
 // ------------------------------------------------------------------ rule graph
 let graphHost = null;
 const graphCallbacks = {
-  onRule: i => { selRule = i; sel = 0; buildRules(); buildMaps(); renderer.setMapOverlay(curMaps(), sel); requestRender(); refreshBigGraph(); },
+  onRule: i => { selRule = i; sel = 0; buildRules(); buildMaps(); renderer.setMapOverlay(curMaps(), sel, placeAff(applied && applied.place)); requestRender(); refreshBigGraph(); },
   onMap: (i, j) => {
-    selRule = i; sel = j; buildRules(); buildMaps(); renderer.setMapOverlay(curMaps(), sel); requestRender(); refreshBigGraph();
+    selRule = i; sel = j; buildRules(); buildMaps(); renderer.setMapOverlay(curMaps(), sel, placeAff(applied && applied.place)); requestRender(); refreshBigGraph();
     if (document.body.classList.contains('tabbed')) { lsSet('tab', 'sec-maps'); buildTabs(); }
     else $('sec-maps').scrollIntoView({ behavior: 'smooth', block: 'start' });
   },
@@ -1813,7 +1843,7 @@ function applyScript(explicit) {
   scriptHold = !explicit && document.activeElement === ta; // live: don't reformat under the cursor until you leave the box
   buildAll();
   setScriptMsg(explicit ? 'Applied ✓' : 'Live ✓', 0, true);
-  if (explicit) { scriptHold = false; regen(false); } else { requestRegen(); renderer.setMapOverlay(curMaps(), sel); }
+  if (explicit) { scriptHold = false; regen(false); } else { requestRegen(); renderer.setMapOverlay(curMaps(), sel, placeAff(applied && applied.place)); }
   if (explicit) syncScript();
 }
 

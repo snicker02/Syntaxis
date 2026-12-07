@@ -27,6 +27,8 @@ export const HELP = [
 <p>Like EisenScript: several named <b>rules</b>, each with its own maps, and every map points at a target rule. A rule can draw a shape (always, at the leaves, or never), stop after its own <b>maxdepth</b> and hand over to a fallback rule, set a colour on entry or a material. The <b>Rules</b> tab shows a graph of who calls whom.</p>
 <h4>Chaos game</h4>
 <p>Picks one map at random for each of many points, like a flame fractal. Draw each point as a small shape, or switch <b>Render as</b> to <i>Flame density</i> for a glowing point cloud with brightness, gamma and vibrancy.</p>
+<h4>Placement</h4>
+<p>At the bottom of <b>Structure</b>: turn, scale and move the whole finished structure (quarter-turn buttons, <b>Stand on floor</b>, <b>Reset placement</b>). It changes which way is up and where exported models sit, not the structure itself.</p>
 <h4>Copies</h4>
 <p><b>Copies</b> repeats the whole structure through one more transform (a ring of twenty, a spiral staircase).</p>`,
   },
@@ -62,9 +64,9 @@ export const HELP = [
   {
     title: 'Scene, lights & images',
     html: `<h4>Floor and walls</h4>
-<p><b>Scene</b> turns on a floor, back and side walls and a ceiling, each with a colour, pattern (solid, checker, grid lines or the scene image) and finish. Walls hide when you orbit behind them.</p>
+<p><b>Scene</b> has a floor, a ceiling and four walls (back, left, right, front) — <b>Floor + walls</b> or <b>Full room</b> switches them on together. Each has a gap, size, pattern (solid, checker, grid lines or the scene image), colours and a finish (matte, glossy, metal, mirror). Walls hide when you orbit behind them, so you can always see in. In the path tracer a ceiling shades the sun: light a closed room with point lights or Glow.</p>
 <h4>Lights</h4>
-<p>Up to four point lights, placed by clicking the view (<b>◎ Place</b>) or with sliders, each with colour, power and size. <i>Show bulb</i> draws the bulb; hidden bulbs still light the scene.</p>
+<p>Up to four point lights, placed by clicking the view (<b>◎ Place</b>) or with sliders, each with colour, strength, reach and bulb size. <i>Show bulb</i> draws the bulb; a hidden bulb still lights the scene and shows in reflections.</p>
 <h4>Scene image</h4>
 <p>Load a picture (<b>Load image…</b>, drop it on the view, or send it from the <b>⇄ Shelf</b> of another snicker02 app). Use it as the <b>Background</b>, as the path tracer’s <b>Environment</b> (a 2:1 equirectangular panorama lights and reflects best; set strength and turn), or tiled on a floor or wall with pattern <b>Image</b>. It stays in this browser until you remove it.</p>`,
   },
