@@ -2,7 +2,7 @@
 // mirror reflections, screen-space ambient occlusion, flame-image path. MIT © 2026 Brad Stefanov (snicker02)
 
 import { PRIMS, buildMesh } from './meshes.js';
-import { m4Perspective, m4LookAt, m4Mul, hexToRgb, affFromMap } from './math.js';
+import { m4Perspective, m4Ortho, m4LookAt, m4Mul, hexToRgb, affFromMap } from './math.js';
 import { activePlanes, PATTERN_ID } from './planes.js';
 import { lightsWorld } from './lights.js';
 
@@ -140,10 +140,10 @@ const AO_FS = `
 precision highp float;
 varying vec2 vUv;
 uniform sampler2D uDepth; uniform vec2 uTexel;
-uniform float uNear, uFar, uTanH, uAspect, uRadius;
+uniform float uNear, uFar, uTanH, uAspect, uRadius, uOrtho, uOH;
 uniform vec3 uK[16];
-float lin(float d){ float z=d*2.0-1.0; return 2.0*uNear*uFar/(uFar+uNear - z*(uFar-uNear)); }
-vec3 vpos(vec2 uv){ float z=lin(texture2D(uDepth,uv).r); return vec3((uv*2.0-1.0)*vec2(uTanH*uAspect,uTanH)*z, -z); }
+float lin(float d){ if (uOrtho > 0.5) return uNear + d * (uFar - uNear); float z=d*2.0-1.0; return 2.0*uNear*uFar/(uFar+uNear - z*(uFar-uNear)); }
+vec3 vpos(vec2 uv){ float z=lin(texture2D(uDepth,uv).r); return vec3((uv*2.0-1.0)*vec2(uTanH*uAspect,uTanH)*(uOrtho > 0.5 ? uOH / uTanH : z), -z); }
 void main(){
   float d = texture2D(uDepth,vUv).r;
   if (d >= 1.0) { gl_FragColor = vec4(1.0); return; }
@@ -163,7 +163,7 @@ void main(){
     vec3 k = uK[i];
     vec3 S = P + (T*k.x + B*k.y + N*k.z)*uRadius;
     if (S.z > -uNear) continue;
-    vec2 suv = (S.xy/(-S.z))/vec2(uTanH*uAspect,uTanH)*0.5+0.5;
+    vec2 suv = (S.xy/(uOrtho > 0.5 ? uOH / uTanH : -S.z))/vec2(uTanH*uAspect,uTanH)*0.5+0.5;
     if (suv.x<0.0||suv.y<0.0||suv.x>1.0||suv.y>1.0) continue;
     float sz = lin(texture2D(uDepth,suv).r);
     float range = smoothstep(0.0,1.0, uRadius/max(1e-6,abs(-P.z - sz)));
@@ -178,10 +178,10 @@ precision highp float;
 varying vec2 vUv;
 uniform sampler2D uCol, uAO, uDepth;
 uniform vec2 uTexel;
-uniform float uUseAO, uAoStr, uNear, uFar, uFog, uFogStart, uFogScale, uBloom, uBloomR;
+uniform float uUseAO, uAoStr, uNear, uFar, uFog, uFogStart, uFogScale, uBloom, uBloomR, uOrtho;
 uniform vec3 uBgTop, uBgBot;
 uniform sampler2D uImg; uniform float uBgImg; uniform vec2 uBgScale; // the scene image as background ('cover' fit)
-float lin(float d){ float z=d*2.0-1.0; return 2.0*uNear*uFar/(uFar+uNear - z*(uFar-uNear)); }
+float lin(float d){ if (uOrtho > 0.5) return uNear + d * (uFar - uNear); float z=d*2.0-1.0; return 2.0*uNear*uFar/(uFar+uNear - z*(uFar-uNear)); }
 // colour target alpha: 1 solid, 0.5 glow (with depth), else glass coverage over nothing (no depth)
 float isGlow(vec2 uv){ float a = texture2D(uCol, uv).a; return (a > 0.25 && a < 0.75 && texture2D(uDepth, uv).r < 1.0) ? 1.0 : 0.0; }
 void main(){
@@ -425,19 +425,21 @@ export class Renderer {
   }
 
   camera(aspect) {
-    const c = this.cam, b = this.bounds;
-    const cp = Math.cos(c.pitch), eye = [c.target[0] + c.dist * cp * Math.sin(c.yaw), c.target[1] + c.dist * Math.sin(c.pitch), c.target[2] + c.dist * cp * Math.cos(c.yaw)];
+    const c = this.cam, b = this.bounds, SR = this.sceneRadius();
+    // orthographic: the same framing (half height = dist · tan(fov/2)) seen from far back along the view line
+    const ortho = !!c.ortho, back = ortho ? Math.max(SR, b.radius * 1.5) * 2 + c.dist : 0, D = c.dist + back;
+    const cp = Math.cos(c.pitch), eye = [c.target[0] + D * cp * Math.sin(c.yaw), c.target[1] + D * Math.sin(c.pitch), c.target[2] + D * cp * Math.cos(c.yaw)];
     const dc = Math.hypot(eye[0] - b.center[0], eye[1] - b.center[1], eye[2] - b.center[2]);
-    const SR = this.sceneRadius();
     const far = dc + Math.max(b.radius * 1.5, SR) + 1e-3;
     const near = Math.max(far * 2e-5, Math.min(dc - b.radius * 1.5, dc - SR), b.radius * 0.002);
     const fovy = c.fov * Math.PI / 180;
-    const P = m4Perspective(fovy, aspect, near, far), V = m4LookAt(eye, c.target, [0, 1, 0]);
+    const halfH = c.dist * Math.tan(fovy / 2);
+    const P = ortho ? m4Ortho(halfH * aspect, halfH, near, far) : m4Perspective(fovy, aspect, near, far), V = m4LookAt(eye, c.target, [0, 1, 0]);
     // camera basis for the path tracer
     const fwd = [c.target[0] - eye[0], c.target[1] - eye[1], c.target[2] - eye[2]]; const fl = Math.hypot(...fwd) || 1;
     const F = fwd.map(x => x / fl), Rr = [F[2], 0, -F[0]]; const rl = Math.hypot(...Rr) || 1; const Rt = Rr.map(x => -x / rl);
     const U = [Rt[1] * F[2] - Rt[2] * F[1], Rt[2] * F[0] - Rt[0] * F[2], Rt[0] * F[1] - Rt[1] * F[0]];
-    return { eye, near, far, VP: m4Mul(P, V), tanH: Math.tan(fovy / 2), dc, radius: b.radius, fwd: F, right: Rt, up: U, aspect };
+    return { eye, near, far, VP: m4Mul(P, V), tanH: Math.tan(fovy / 2), dc, radius: b.radius, fwd: F, right: Rt, up: U, aspect, ortho, halfH, back };
   }
 
   render(o) {
@@ -470,7 +472,7 @@ export class Renderer {
       const A = this.ao; gl.useProgram(A.p);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.fb.depth); gl.uniform1i(A.u.uDepth, 0);
       gl.uniform2f(A.u.uTexel, 1 / fw, 1 / fh);
-      gl.uniform1f(A.u.uNear, cam.near); gl.uniform1f(A.u.uFar, cam.far);
+      gl.uniform1f(A.u.uNear, cam.near); gl.uniform1f(A.u.uFar, cam.far); gl.uniform1f(A.u.uOrtho, cam.ortho ? 1 : 0); gl.uniform1f(A.u.uOH, cam.halfH);
       gl.uniform1f(A.u.uTanH, cam.tanH); gl.uniform1f(A.u.uAspect, W / H);
       gl.uniform1f(A.u.uRadius, this.bounds.radius * (o.aoRad ?? 0.06));
       gl.uniform3fv(A.u.uK, this.kernel);
@@ -483,7 +485,7 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fb.depth); gl.uniform1i(C.u.uDepth, 2);
     gl.uniform2f(C.u.uTexel, 1 / fw, 1 / fh);
     gl.uniform1f(C.u.uUseAO, useAO ? 1 : 0); gl.uniform1f(C.u.uAoStr, o.aoStr ?? 0.8);
-    gl.uniform1f(C.u.uNear, cam.near); gl.uniform1f(C.u.uFar, cam.far);
+    gl.uniform1f(C.u.uNear, cam.near); gl.uniform1f(C.u.uFar, cam.far); gl.uniform1f(C.u.uOrtho, cam.ortho ? 1 : 0);
     gl.uniform1f(C.u.uFog, o.fog || 0); gl.uniform1f(C.u.uFogStart, fogStart); gl.uniform1f(C.u.uFogScale, fogScale);
     gl.uniform3fv(C.u.uBgTop, bgTop); gl.uniform3fv(C.u.uBgBot, bgBot);
     this.bindImage(C, 3, !!o.imgBg);

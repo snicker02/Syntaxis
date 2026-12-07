@@ -26,6 +26,7 @@
   <button id="resetall" title="Reset everything to defaults: Simple Start structure, render, scene, materials and camera">⟲ Defaults</button>
   <button id="shelfbtn" title="Shared image shelf: send the current view to another snicker02 app" hidden>⇄ Shelf</button>
   <button id="varbtn" title="Variations: 8 mutations of the current design — click one to adopt and breed again">✦ Variations</button>
+  <button id="helpbtn" title="Help (? or F1)">?</button>
   <span data-snicker-theme></span>
 </header>
 <div id="main">
@@ -59,6 +60,12 @@
 <input type="file" id="loadfile" accept=".json,application/json" hidden>
 <input type="file" id="loadimg" accept="image/*" hidden>
 <input type="file" id="loades" accept=".es,.txt,text/plain" hidden>
+<div id="helpdlg" class="modal" hidden>
+  <div class="modalbox helpbox">
+    <h3>Syntaxis help <button id="helpclose" class="close">Close</button></h3>
+    <div class="helpwrap"><nav id="helpnav"></nav><div id="helpbody"></div></div>
+  </div>
+</div>
 <div id="vardlg" class="modal" hidden>
   <div class="modalbox varbox">
     <h3>Variations <span class="note" id="varinfo"></span></h3>

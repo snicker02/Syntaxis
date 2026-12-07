@@ -43,7 +43,7 @@ export function lerpCam(a, b, t) {
   return {
     yaw: a.yaw + dy * t, pitch: a.pitch + (b.pitch - a.pitch) * t,
     dist: Math.exp(Math.log(a.dist) + (Math.log(b.dist) - Math.log(a.dist)) * t),
-    target: a.target.map((v, i) => v + (b.target[i] - v) * t), fov: a.fov + (b.fov - a.fov) * t,
+    target: a.target.map((v, i) => v + (b.target[i] - v) * t), fov: a.fov + (b.fov - a.fov) * t, ortho: t < 0.5 ? !!a.ortho : !!b.ortho,
   };
 }
 

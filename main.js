@@ -8,6 +8,7 @@ import { mulberry32, hexToRgb, affFromMap, decomposeLinear } from './engine/math
 import { TriEditor, triState, PLANES } from './ui/triangles.js';
 import { exportGLB } from './engine/gltf.js';
 import { varPickerBox, closeVarPicker } from './ui/varpicker.js';
+import { HELP } from './ui/help.js';
 import { MAX_LIGHTS, LIGHT_DEFAULT } from './engine/lights.js';
 import { GRID_TYPES, GRID_DEFAULTS, GRID_USES } from './ui/grid.js';
 import { Flame } from './engine/flame.js';
@@ -172,7 +173,7 @@ let ptSceneData = null, pickingFocus = false;
 function focusDist(c) {
   const p = R.ptFocusPt;
   if (p) return Math.max(c.radius * 1e-3, (p[0] - c.eye[0]) * c.fwd[0] + (p[1] - c.eye[1]) * c.fwd[1] + (p[2] - c.eye[2]) * c.fwd[2]);
-  return renderer.cam.dist * (R.ptFocus || 1);
+  return renderer.cam.dist * (R.ptFocus || 1) + (c.back || 0);
 }
 function ptCam(aspect) { const c = renderer.camera(aspect); c.focus = focusDist(c); return c; }
 // Where the focus is, for the on-screen marker (picked point, or the centre of the view at the focus depth).
@@ -186,6 +187,7 @@ function viewRay(cx, cy) {
   const r = canvas.getBoundingClientRect();
   const x = ((cx - r.left) / r.width) * 2 - 1, y = 1 - ((cy - r.top) / r.height) * 2;
   const c = renderer.camera(r.width / r.height);
+  if (c.ortho) return { ro: [0, 1, 2].map(k => c.eye[k] + c.right[k] * x * c.halfH * c.aspect + c.up[k] * y * c.halfH), rd: c.fwd.slice(), cam: c };
   const d = [0, 1, 2].map(k => c.fwd[k] + c.right[k] * x * c.tanH * c.aspect + c.up[k] * y * c.tanH);
   const l = Math.hypot(...d);
   return { ro: c.eye, rd: d.map(v => v / l), cam: c };
@@ -1072,6 +1074,7 @@ function buildRender() {
     slider(b, R, 'aoStr', 'Strength', 0, 1, 0.01, 'live');
     slider(b, R, 'aoRad', 'Radius', 0.005, 0.3, 0.001, 'live');
   }
+  buildCamera(b);
   b.append(el('div', 'sub2', 'View'));
   if (!PT) slider(b, R, 'fog', 'Fog', 0, 4, 0.01, 'live');
   color(b, R, 'bgTop', 'Background top', 'live');
@@ -1367,6 +1370,32 @@ function savePNG() {
   canvas.toBlob(blob => { if (blob) download(blob, 'Syntaxis.png'); }, 'image/png');
   canvas.width = ow; canvas.height = oh; dirty = camDirty = true;
 }
+// ------------------------------------------------------------------ camera: field of view, orthographic, saved views
+function buildCamera(b) {
+  b.append(el('div', 'sub2', 'Camera'));
+  const moved2 = () => { dirty = camDirty = true; ptReset = true; };
+  slider(b, renderer.cam, 'fov', 'Field of view°', 5, 110, 0.5, 'none', { after: moved2, title: 'Narrow = telephoto (flatter), wide = more perspective. In orthographic mode only the framing changes.' });
+  const r = el('div', 'btns'); b.append(r);
+  check(r, renderer.cam, 'ortho', 'Orthographic', 'none', moved2);
+  button(r, 'Save view', () => { R.views = (R.views || []).concat([{ name: 'View ' + ((R.views || []).length + 1), cam: camCopy(renderer.cam) }]).slice(-9); lsSet('render', R); buildRender(); flash('View saved — press its number to return'); },
+    'Remember this camera (up to 9). Keys 1–9 jump to saved views.');
+  if ((R.views || []).length) {
+    const list = el('div', 'viewlist'); b.append(list);
+    R.views.forEach((v, i) => {
+      const row = el('div', 'btns viewrow');
+      button(row, `${i + 1} · ${v.name}${v.cam.ortho ? ' (ortho)' : ''}`, () => gotoView(i), 'Go to this view');
+      button(row, '✎', () => { const n = prompt('View name', v.name); if (n) { v.name = n.slice(0, 40); lsSet('render', R); buildRender(); } }, 'Rename');
+      button(row, '⟳', () => { v.cam = camCopy(renderer.cam); lsSet('render', R); flash('View ' + (i + 1) + ' updated'); }, 'Replace with the current camera');
+      button(row, '✕', () => { R.views.splice(i, 1); lsSet('render', R); buildRender(); }, 'Forget this view');
+      list.append(row);
+    });
+  }
+}
+function gotoView(i) {
+  const v = (R.views || [])[i]; if (!v) return;
+  setCam(v.cam); ptReset = true; buildRender(); flash(v.name);
+}
+
 // ------------------------------------------------------------------ animation + video
 // Turntable (the camera circles), Morph A → B (every number in two saved states blends, camera too) and
 // Growth (the structure builds up level by level). Frames are rendered one at a time at full quality, in any
@@ -1383,7 +1412,7 @@ function vidDims() {
   return { w: Math.max(2, w & ~1), h: Math.max(2, h & ~1) };
 }
 const vidFrames = () => Math.max(2, Math.round(R.vidSecs * R.vidFps));
-const camCopy = c => ({ yaw: c.yaw, pitch: c.pitch, dist: c.dist, target: c.target.slice(), fov: c.fov });
+const camCopy = c => ({ yaw: c.yaw, pitch: c.pitch, dist: c.dist, target: c.target.slice(), fov: c.fov, ortho: !!c.ortho });
 function setCam(c) { Object.assign(renderer.cam, camCopy(c)); dirty = camDirty = true; }
 function animStart() { animBase = { st: clone(applied || st), cam: camCopy(renderer.cam) }; animKey = ''; }
 // put the scene at point p (0..1) of the animation
@@ -1967,6 +1996,7 @@ document.addEventListener('keydown', e => {
   const typing = tag === 'TEXTAREA' || (tag === 'INPUT' && /^(text|number|search|url|email)$/.test(t.type)) || tag === 'SELECT';
   if (e.key === 'Enter' && pending && !(tag === 'BUTTON' || typing) && $('importdlg').hidden) { e.preventDefault(); regen(false); return; }
   if (e.key === 'Escape' && !$('importdlg').hidden) { $('importdlg').hidden = true; return; }
+  if (e.key === 'Escape' && !$('helpdlg').hidden) { $('helpdlg').hidden = true; return; }
   if (e.key === 'Escape' && recBusy) { recCancel = true; return; }
   if (e.key === 'Escape' && animPrev) { stopPreview(); return; }
   if (e.key === 'Escape' && ptJob) { cancelPtJob(); return; }
@@ -1974,11 +2004,35 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('graphdlg').hidden) { $('graphdlg').hidden = true; return; }
   if (e.key === 'Escape' && pickingFocus) { startPickFocus(); return; }
   if (e.key === 'Escape' && placingLight) { startPlaceLight(); return; }
+  if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && !recBusy) {
+    if (/^[1-9]$/.test(e.key) && (R.views || [])[+e.key - 1]) { gotoView(+e.key - 1); return; }
+    if (e.key === '?' || e.key === 'F1') { e.preventDefault(); openHelp(); return; }
+  }
   if ((e.ctrlKey || e.metaKey) && !typing) {
     if (e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
     else if (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }
   }
 });
+
+// ------------------------------------------------------------------ help
+function openHelp(topic) {
+  const d = $('helpdlg'), nav = $('helpnav'), body = $('helpbody');
+  if (!nav.childElementCount) {
+    HELP.forEach((h, i) => {
+      const b = el('button', null, h.title); b.dataset.i = i;
+      b.addEventListener('click', () => showHelp(i)); nav.append(b);
+    });
+  }
+  const showHelp = i => {
+    [...nav.children].forEach((b, k) => b.classList.toggle('sel', k === i));
+    body.innerHTML = HELP[i].html; body.scrollTop = 0; lsSet('helpTopic', i);
+  };
+  showHelp(typeof topic === 'number' ? topic : Math.min(HELP.length - 1, lsGet('helpTopic', 0) | 0));
+  d.hidden = false;
+}
+$('helpbtn').addEventListener('click', () => openHelp());
+$('helpclose').addEventListener('click', () => { $('helpdlg').hidden = true; });
+$('helpdlg').addEventListener('click', e => { if (e.target === $('helpdlg')) $('helpdlg').hidden = true; });
 
 // ------------------------------------------------------------------ boot
 setHint();

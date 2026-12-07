@@ -23,7 +23,7 @@ uniform sampler2D uImg; uniform float uImgBg, uImgEnv, uEnvStr, uEnvRot, uPlaneI
 uniform vec2 uNodeDim, uItemDim, uRes;
 uniform float uHasScene, uMaxIt, uEps;
 uniform vec3 uEye, uFwd, uRight, uUp;
-uniform float uTanH, uAspect, uAperture, uFocus;
+uniform float uTanH, uAspect, uAperture, uFocus, uOrtho, uOH;
 uniform float uFrame, uN, uBandLo, uBandHi, uBounces, uClamp;
 uniform vec3 uSun, uSunCol, uSkyTop, uSkyBot, uBgTop, uBgBot;
 uniform float uSunCos, uSunRad, uBgSky;
@@ -278,11 +278,13 @@ void main(){
   hs = vec3(gl_FragCoord.xy, uFrame * 13.7 + 1.0);
   vec2 px = (gl_FragCoord.xy + vec2(rnd(), rnd()) - 0.5) / uRes * 2.0 - 1.0;
   vec3 dir = normalize(uFwd + uRight * px.x * uTanH * uAspect + uUp * px.y * uTanH);
-  vec3 ro = uEye, rd = dir;
+  vec3 ro0 = uEye;
+  if (uOrtho > 0.5) { dir = uFwd; ro0 = uEye + uRight * px.x * uOH * uAspect + uUp * px.y * uOH; } // parallel rays
+  vec3 ro = ro0, rd = dir;
   if (uAperture > 0.0) {
     float a = rnd() * 6.2831853, r = sqrt(rnd()) * uAperture;
-    vec3 fp = uEye + dir * (uFocus / dot(dir, uFwd));
-    ro = uEye + (uRight * cos(a) + uUp * sin(a)) * r;
+    vec3 fp = ro0 + dir * (uFocus / dot(dir, uFwd));
+    ro = ro0 + (uRight * cos(a) + uUp * sin(a)) * r;
     rd = normalize(fp - ro);
   }
   vec3 acc = vec3(0.0), thr = vec3(1.0);
@@ -531,7 +533,7 @@ export class PathTracer {
     gl.uniform1f(u.uMaxIt, o.ptMaxIt || 4000);
     gl.uniform1f(u.uEps, bounds.radius * 2e-5);
     gl.uniform3fv(u.uEye, cam.eye); gl.uniform3fv(u.uFwd, cam.fwd); gl.uniform3fv(u.uRight, cam.right); gl.uniform3fv(u.uUp, cam.up);
-    gl.uniform1f(u.uTanH, cam.tanH); gl.uniform1f(u.uAspect, cam.aspect);
+    gl.uniform1f(u.uTanH, cam.tanH); gl.uniform1f(u.uAspect, cam.aspect); gl.uniform1f(u.uOrtho, cam.ortho ? 1 : 0); gl.uniform1f(u.uOH, cam.halfH || 1);
     gl.uniform1f(u.uAperture, (o.ptAperture || 0) * bounds.radius * 0.1);
     gl.uniform1f(u.uFocus, cam.focus);
     gl.uniform1f(u.uFrame, (this.frame++ % 100000) + Math.random());
