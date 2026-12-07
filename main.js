@@ -1,12 +1,14 @@
 // Syntaxis — IFS structure synth. MIT © 2026 Brad Stefanov (snicker02)
 import { Renderer } from './engine/renderer.js';
-import { generate, VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, makeChaosIterator, usesInversion, MATERIALS, gradLut } from './engine/ifs.js';
+import { generate, VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, makeChaosIterator, usesInversion, MATERIALS, gradLut, COLOR_POOLS } from './engine/ifs.js';
 import { PRIMS } from './engine/meshes.js';
 import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps } from './engine/presets.js';
 import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMeshOBJ } from './engine/export.js';
 import { mulberry32, hexToRgb, affFromMap, decomposeLinear } from './engine/math.js';
 import { TriEditor, triState, PLANES } from './ui/triangles.js';
+import { exportGLB } from './engine/gltf.js';
 import { varPickerBox, closeVarPicker } from './ui/varpicker.js';
+import { HELP } from './ui/help.js';
 import { MAX_LIGHTS, LIGHT_DEFAULT } from './engine/lights.js';
 import { GRID_TYPES, GRID_DEFAULTS, GRID_USES } from './ui/grid.js';
 import { Flame } from './engine/flame.js';
@@ -16,9 +18,11 @@ import { mutate } from './engine/mutate.js';
 import { BLOCKS, applyBlock } from './engine/blocks.js';
 import { drawRuleGraph } from './ui/graphview.js';
 import { PathTracer } from './engine/pathtracer.js';
+import { encodeVideos, canRecord } from './engine/video.js';
+import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.13.0';
+const VERSION = '1.14.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -34,7 +38,8 @@ const RENDER_DEFAULT = {
   flameBright: 1.2, flameGamma: 2.4, flameVib: 1, flameFade: 0.6, flameSpp: coarse ? 20 : 48, flameExportSpp: 40,
   solidRes: 128, solidDilate: 1, solidSmooth: 1, solidTiny: true, viewSolid: true,
   renderer: 'raster', planes: planeDefaults(), shapeMat: {}, lights: [], showLights: true, lightGap: 0.15,
-  ptFinish: 'matte', ptRough: 0.3, ptIor: 1.5, ptShine: 0.04, ptBounces: 5, ptSpp: 256, ptSun: 1, ptSoft: 3, ptSky: 1, ptExposure: 1,
+  ptFinish: 'matte', ptRough: 0.3, ptIor: 1.5, ptShine: 0.04, glow: 3, bloom: 0.8, bloomR: 18,
+  vidKind: 'turntable', vidSize: '1920x1080', vidSecs: 6, vidFps: 30, vidTurns: 1, vidEase: true, vidPingPong: false, vidSpp: 48, vidFlameSpp: 25, imgBg: false, imgEnv: false, envStr: 1, envRot: 0, ptBounces: 5, ptSpp: 256, ptSun: 1, ptSoft: 3, ptSky: 1, ptExposure: 1,
   ptAperture: 0, ptFocus: 1, ptFocusPt: null, ptFocusMark: true, ptBgSky: false, ptBands: coarse ? 8 : 4, ptScale: coarse ? 0.5 : 1, ptClamp: 20, ptMaxIt: 4000, ptExportSpp: 256,
 };
 function loadRender(saved) {
@@ -49,7 +54,7 @@ function loadRender(saved) {
 let R = loadRender(lsGet('render', {}));
 let st = null;          // state being edited
 let applied = null;     // state the current result was generated from
-let sel = 0, selRule = 0, appliedHasGlass = false;
+let sel = 0, selRule = 0, appliedHasGlass = false, appliedHasGlow = false;
 let result = null;
 let pending = false;
 let confirmMode = lsGet('confirm', true);
@@ -97,8 +102,10 @@ function renderOpts() {
   const o = Object.assign({}, R);
   o.focusMarker = result ? focusPoint() : null;
   // which shapes draw as glass in the fast preview (per-shape table, else the default finish)
-  o.shapeGlass = Array.from({ length: 11 }, (_, i) => { const f = R.shapeMat[i]; return f === 'glass' || ((!f || f === 'default') && R.ptFinish === 'glass'); });
-  o.anyGlass = o.shapeGlass.some(Boolean) || appliedHasGlass;
+  // per shape (from the table, else Default): 0 solid, 1 glass, 2 glow
+  o.shapeKind = Array.from({ length: 11 }, (_, i) => { let f = R.shapeMat[i]; if (!f || f === 'default') f = R.ptFinish; return f === 'glass' ? 1 : f === 'glow' ? 2 : 0; });
+  o.anyGlass = o.shapeKind.includes(1) || appliedHasGlass;
+  o.anyGlow = o.shapeKind.includes(2) || appliedHasGlow;
   if (R.camLight) o.az = R.az + renderer.cam.yaw * 180 / Math.PI;
   o.viewSolid = !!(R.viewSolid && solidMesh && !solidStale);
   o.lightSel = R.lights.length ? Math.min(selLight, R.lights.length - 1) : -1;
@@ -166,7 +173,7 @@ let ptSceneData = null, pickingFocus = false;
 function focusDist(c) {
   const p = R.ptFocusPt;
   if (p) return Math.max(c.radius * 1e-3, (p[0] - c.eye[0]) * c.fwd[0] + (p[1] - c.eye[1]) * c.fwd[1] + (p[2] - c.eye[2]) * c.fwd[2]);
-  return renderer.cam.dist * (R.ptFocus || 1);
+  return renderer.cam.dist * (R.ptFocus || 1) + (c.back || 0);
 }
 function ptCam(aspect) { const c = renderer.camera(aspect); c.focus = focusDist(c); return c; }
 // Where the focus is, for the on-screen marker (picked point, or the centre of the view at the focus depth).
@@ -180,6 +187,7 @@ function viewRay(cx, cy) {
   const r = canvas.getBoundingClientRect();
   const x = ((cx - r.left) / r.width) * 2 - 1, y = 1 - ((cy - r.top) / r.height) * 2;
   const c = renderer.camera(r.width / r.height);
+  if (c.ortho) return { ro: [0, 1, 2].map(k => c.eye[k] + c.right[k] * x * c.halfH * c.aspect + c.up[k] * y * c.halfH), rd: c.fwd.slice(), cam: c };
   const d = [0, 1, 2].map(k => c.fwd[k] + c.right[k] * x * c.tanH * c.aspect + c.up[k] * y * c.tanH);
   const l = Math.hypot(...d);
   return { ro: c.eye, rd: d.map(v => v / l), cam: c };
@@ -308,7 +316,8 @@ function cancelPtJob() { if (!ptJob) return; pt.freeTarget(ptJob.T); ptJob = nul
 let lastT = performance.now();
 function tick(t) {
   const dt = Math.min(0.1, (t - lastT) / 1000); lastT = t;
-  if (thumbBusy) { requestAnimationFrame(tick); return; } // the variations gallery is borrowing the canvas
+  if (thumbBusy || recBusy) { requestAnimationFrame(tick); return; } // the variations gallery / the video recorder is borrowing the canvas
+  if (animPrev) animPreviewStep(t);
   if (R.spin) { renderer.cam.yaw += dt * 0.35; dirty = camDirty = true; }
   if (flameActive()) {
     resize();
@@ -334,16 +343,9 @@ let regenTimer = 0;
 function regen(fit = false) {
   clearTimeout(regenTimer);
   snapshot();
-  applied = clone(st);
-  appliedHasGlass = (applied.mode === 'graph' ? applied.rules : [{ material: 'inherit', maps: applied.maps }]).some(r => r.material === 'glass' || r.maps.some(m => m.on && m.material === 'glass'));
-  renderer.setDetail(st.detail);
-  result = generate(st);
-  resultSerial++;
-  renderer.setInstances(result.groups, result.bounds);
+  genFrom(clone(st));
   if (fit) renderer.fit();
   renderer.setMapOverlay(curMaps(), sel);
-  flameIter = st.mode === 'chaos' && st.chaosRender === 'flame' ? makeChaosIterator(applied, { center: result.bounds.center, radius: result.bounds.radius }) : null;
-  if (flameIter && flameIter.empty) flameIter = null;
   if (solidMesh) { solidStale = true; updateSolidStatus(); }
   pending = false; updateApply();
   lsSet('state', st);
@@ -351,6 +353,18 @@ function regen(fit = false) {
   syncScript(); refreshGraph();
   updateStats();
   dirty = camDirty = true;
+}
+// Generate the structure (and everything that hangs off it) from a state, without touching the editor
+function genFrom(s) {
+  applied = s;
+  const usesMat = mt => (applied.mode === 'graph' ? applied.rules : [{ material: 'inherit', maps: applied.maps }]).some(r => r.material === mt || r.maps.some(m => m.on && m.material === mt));
+  appliedHasGlass = usesMat('glass'); appliedHasGlow = usesMat('glow');
+  renderer.setDetail(s.detail);
+  result = generate(s);
+  resultSerial++;
+  renderer.setInstances(result.groups, result.bounds);
+  flameIter = s.mode === 'chaos' && s.chaosRender === 'flame' ? makeChaosIterator(applied, { center: result.bounds.center, radius: result.bounds.radius }) : null;
+  if (flameIter && flameIter.empty) flameIter = null;
 }
 function scheduleRegen() { clearTimeout(regenTimer); regenTimer = setTimeout(() => regen(false), 70); }
 function requestRegen() {
@@ -884,7 +898,10 @@ function buildMaps() {
   slider(b, cur, 'bri', 'Brightness ×', 0, 1.5, 0.005, 'map');
   if (st.mode !== 'chaos' && st.colorMode === 'hsv') {
     slider(b, cur, 'cb', 'Blend to colour', 0, 0.2, 0.001, 'map', { title: 'Adds this much blend strength toward the map colour each step; mixed in when drawn (EisenScript “blend”)' });
-    const sc = el('div', 'btns'); b.append(sc); check(sc, cur, 'setc', 'Set map colour (EisenScript “color”)', 'map');
+    const sc = el('div', 'btns'); b.append(sc);
+    check(sc, cur, 'setc', 'Set map colour (EisenScript “color”)', 'map', () => { if (cur.setc && cur.rndc) { cur.rndc = false; buildMaps(); } });
+    check(sc, cur, 'rndc', 'Random colour (“color random”)', 'map', () => { if (cur.rndc && cur.setc) cur.setc = false; buildMaps(); buildColour(); });
+    if (cur.rndc) b.append(el('div', 'note', 'Each copy made by this map takes a colour from the colour pool (Colour tab), then this map’s hue / sat / bright.'));
   }
 }
 
@@ -902,7 +919,7 @@ function buildShape() {
   slider(b, st, 'plateAbs', 'Plate thickness', 0, 0.1, 0.001, 'regen', { title: 'Plates (panes) get this thickness in world units however their cell is stretched; 0 = scale with the cell' });
   if (st.mode === 'graph') b.append(el('div', 'note', 'Rules can override the primitive and multiply scale/stretch (Rules tab).'));
   b.append(el('div', 'sub2', 'Materials'));
-  select(b, R, 'ptFinish', 'Default', [...FINISHES, ['glass', 'Glass']], 'live', () => buildShape(), { title: 'Finish for everything without its own material' });
+  select(b, R, 'ptFinish', 'Default', [...FINISHES, ['glass', 'Glass'], ['glow', 'Glow (emissive)']], 'live', () => buildShape(), { title: 'Finish for everything without its own material' });
   slider(b, R, 'ptRough', 'Roughness', 0, 1, 0.01, 'live', { title: 'Glossy / metal / mirror / glass blur — lower is shinier, with tighter highlights' });
   slider(b, R, 'ptShine', 'Glossy shine', 0, 1, 0.01, 'live', { title: 'Path tracer: how much a Glossy surface reflects head-on (0.04 is a plastic or painted coat; edges always reflect more)' });
   slider(b, R, 'ptIor', 'Glass IOR', 1, 2.5, 0.01, 'live');
@@ -912,9 +929,13 @@ function buildShape() {
   for (const i of used) {
     const lab = i === 10 ? 'Solid mesh' : PRIMS[i].label;
     if (!R.shapeMat[i]) R.shapeMat[i] = 'default';
-    select(b, R.shapeMat, String(i), lab, [['default', 'Default'], ...FINISHES, ['glass', 'Glass']], 'live');
+    select(b, R.shapeMat, String(i), lab, [['default', 'Default'], ...FINISHES, ['glass', 'Glass'], ['glow', 'Glow (emissive)']], 'live');
   }
-  b.append(el('div', 'note', 'Priority: rule material → map material → this table → Default. Glass shows see-through in the fast preview; reflections, refraction and glass shadows need the path tracer (Render tab).'));
+  b.append(el('div', 'sub2', 'Glow'));
+  slider(b, R, 'glow', 'Glow strength', 0, 20, 0.1, 'live', { title: 'Path tracer: how much light glowing parts give off (they light the scene). Preview: lifts them toward white' });
+  slider(b, R, 'bloom', 'Bloom', 0, 3, 0.01, 'live', { title: 'Fast preview: the halo around glowing parts' });
+  slider(b, R, 'bloomR', 'Bloom radius', 2, 80, 1, 'live', { int: true, title: 'Fast preview: halo size in pixels (at 900 px tall)' });
+  b.append(el('div', 'note', 'Priority: rule material → map material → this table → Default. Glass shows see-through in the fast preview; reflections, refraction and glass shadows need the path tracer (Render tab). Glow parts are emissive: in the path tracer they light the scene around them.'));
 }
 
 function buildColour() {
@@ -927,6 +948,21 @@ function buildColour() {
     if (gradMode) { color(b, st, 'end', 'End colour', 'regen', () => drawGradStrip()); if (st.colorMode === 'depth' && st.mode !== 'chaos') check(b, st, 'hueLong', 'Long way round the hue wheel', 'regen'); }
   }
   if (st.colorMode === 'map') slider(b, st, 'blend', 'Blend', 0, 1, 0.01, 'regen');
+  if (st.colorMode === 'hsv' && st.mode !== 'chaos') { // the pool for maps with "color random"
+    const used = (st.mode === 'graph' ? st.rules.flatMap(r => r.maps) : st.maps).some(m => m.rndc);
+    const P = { v: String(st.pool || 'randomhue').startsWith('list:') ? 'list' : st.pool || 'randomhue' };
+    select(b, P, 'v', 'Colour pool', [...COLOR_POOLS, ['list', 'List of colours…']], 'none', () => {
+      st.pool = P.v === 'list' ? 'list:' + [st.base, st.end, '#f2c14e', '#3a7bd5'].join(',') : P.v; onChange('regen'); buildColour();
+    }, { title: 'Where maps set to “Random colour” (EisenScript “color random”) take their colours' });
+    if (P.v === 'list') {
+      const L = { t: st.pool.slice(5) };
+      text(b, L, 't', 'Colours', 'none', () => {
+        const ok = L.t.split(',').map(x => x.trim().toLowerCase()).filter(x => /^#[0-9a-f]{3}([0-9a-f]{3})?$/.test(x));
+        if (ok.length) { st.pool = 'list:' + ok.join(','); onChange('regen'); }
+      });
+    }
+    if (!used) b.append(el('div', 'note', 'The pool is used by maps set to “Random colour” (Maps tab) and by imported “color random”.'));
+  }
   if (st.colorMode === 'index') {
     slider(b, st, 'blend', 'Colour speed', 0.02, 1, 0.01, 'regen', { title: 'How far each step moves a copy’s colour toward its map’s spot on the gradient (flames call it colour speed)' });
     b.append(el('div', 'note', 'Each map owns an even spot along the gradient (M1 at the start, the last map at the end); every copy drifts toward the spots of the maps that made it, as flame colouring does.' + (st.mode === 'graph' ? ' Rule colours are not used in this mode.' : '')));
@@ -1038,6 +1074,7 @@ function buildRender() {
     slider(b, R, 'aoStr', 'Strength', 0, 1, 0.01, 'live');
     slider(b, R, 'aoRad', 'Radius', 0.005, 0.3, 0.001, 'live');
   }
+  buildCamera(b);
   b.append(el('div', 'sub2', 'View'));
   if (!PT) slider(b, R, 'fog', 'Fog', 0, 4, 0.01, 'live');
   color(b, R, 'bgTop', 'Background top', 'live');
@@ -1079,6 +1116,47 @@ function buildScene() {
   if (p.finish === 'mirror' || p.finish === 'metal') slider(b, cur, 'mirror', 'Reflectivity', 0, 1, 0.01, 'live');
   if (p.finish !== 'matte') slider(b, cur, 'rough', 'Roughness', 0, 1, 0.01, 'live', { title: 'Blurry reflections (path tracer)' });
   buildLights(b);
+  buildSceneImage(b);
+}
+
+// ------------------------------------------------------------------ scene image (from the shelf, a file or a drop)
+// One image, used as the background, as the path tracer's environment (equirectangular panorama) and/or as a plane
+// texture (pattern "Image"). Kept in this browser (IndexedDB) so it survives a reload; not part of presets.
+let sceneImg = null, sceneImgName = '';
+const idb = (mode, fn) => new Promise((res, rej) => {
+  const rq = indexedDB.open('syntaxis', 1);
+  rq.onupgradeneeded = () => rq.result.createObjectStore('kv');
+  rq.onerror = () => rej(rq.error);
+  rq.onsuccess = () => { const tx = rq.result.transaction('kv', mode), r = fn(tx.objectStore('kv')); tx.oncomplete = () => res(r && r.result); tx.onerror = () => rej(tx.error); };
+});
+async function setSceneImage(blob, name, persist = true) {
+  if (!blob) { sceneImg = null; sceneImgName = ''; renderer.setImage(null); if (persist) idb('readwrite', st => st.delete('sceneImage')).catch(() => {}); }
+  else {
+    const bmp = await createImageBitmap(blob);
+    sceneImg = bmp; sceneImgName = name || 'image';
+    renderer.setImage(bmp);
+    if (persist) idb('readwrite', st => st.put({ blob, name: sceneImgName }, 'sceneImage')).catch(() => {});
+    if (!R.imgBg && !R.imgEnv && !Object.values(R.planes).some(p => p.pattern === 'image')) R.imgBg = true; // first use: show it
+  }
+  lsSet('render', R); ptReset = true; dirty = true; buildScene();
+}
+idb('readonly', st => st.get('sceneImage')).then(v => { if (v && v.blob) setSceneImage(v.blob, v.name, false); }).catch(() => {});
+function buildSceneImage(b) {
+  b.append(el('div', 'sub2', 'Scene image'));
+  const row = el('div', 'btns'); b.append(row);
+  button(row, sceneImg ? 'Replace image…' : 'Load image…', () => $('loadimg').click(), 'Or drop an image on the view, or send one here from the Shelf');
+  if (window.SnickerShelf) button(row, 'From shelf…', () => $('shelfbtn').click());
+  if (sceneImg) button(row, 'Remove', () => setSceneImage(null));
+  if (!sceneImg) { b.append(el('div', 'note', 'Use a photo or render as the background, as the path tracer’s surroundings (an equirectangular 2:1 panorama lights and reflects best), or tiled on a floor or wall (pattern “Image”).')); return; }
+  b.append(el('div', 'note', `${String(sceneImgName).replace(/</g, '&lt;')} · ${sceneImg.width} × ${sceneImg.height}`));
+  const r2 = el('div', 'btns'); b.append(r2);
+  check(r2, R, 'imgBg', 'Background', 'live');
+  check(r2, R, 'imgEnv', 'Environment (path tracer)', 'live', () => buildScene());
+  if (R.imgEnv) {
+    slider(b, R, 'envStr', 'Environment strength', 0, 8, 0.01, 'live', { title: 'How much light the surroundings give in the path tracer' });
+    slider(b, R, 'envRot', 'Environment turn°', -180, 180, 1, 'live');
+  }
+  b.append(el('div', 'note', 'For a textured floor or wall pick it above and set its Pattern to “Image”; Cell size sets the tile size.'));
 }
 
 // ------------------------------------------------------------------ placed lights (Scene tab)
@@ -1196,6 +1274,7 @@ function buildSolidSec() {
     const bb = result.bounds, e = Math.max(bb.max[0] - bb.min[0], bb.max[1] - bb.min[1], bb.max[2] - bb.min[2]) || 1;
     download(exportMeshSTL(solidMesh, R.stlSize / e), `Syntaxis-${slug()}-solid-${stamp()}.stl`);
   }).classList.add('needsolid');
+  button(ex, 'GLB (solid)', () => { if (solidMesh) { try { download(glbBlob(true), `Syntaxis-${slug()}-solid-${stamp()}.glb`); } catch (e) { alert('GLB export failed: ' + e.message); } } }, 'The solid surface as binary glTF, with its colours and the Default material').classList.add('needsolid');
   button(ex, 'OBJ (solid)', () => { if (solidMesh) download(exportMeshOBJ(solidMesh, `Syntaxis-${slug()}-solid`), `Syntaxis-${slug()}-solid-${stamp()}.obj`); }).classList.add('needsolid');
   b.append(el('div', 'note', 'STL size uses the “STL size (mm)” setting in Export. Parts thinner than ~2 voxels vanish when smoothing — raise Resolution or Thicken.'));
   updateSolidStatus();
@@ -1238,14 +1317,16 @@ function exportDims() {
 }
 // An exact size whose shape differs from the view exports what the frame shows: as wide as the view's height allows,
 // or, for a wider image, the view's width with the vertical angle narrowed to match.
-function withExportFov(w, h, fn, va = (canvas.clientWidth || 1) / (canvas.clientHeight || 1)) { // va: the view's shape, taken before any resize
+function withExportFov(w, h, fn, va = (canvas.clientWidth || 1) / (canvas.clientHeight || 1), fixed = exportSize().fixed) { // va: the view's shape, taken before any resize
   const a = w / h, c = renderer.cam, f0 = c.fov;
-  if (exportSize().fixed && a > va) c.fov = 2 * Math.atan(Math.tan(f0 * Math.PI / 360) * va / a) * 180 / Math.PI;
+  if (fixed && a > va) c.fov = 2 * Math.atan(Math.tan(f0 * Math.PI / 360) * va / a) * 180 / Math.PI;
   try { return fn(); } finally { c.fov = f0; }
 }
 // the frame in the view: what an exact-size export will contain
 let frameEl = null;
+const noteRefreshers = {}; // Export-tab notes that quote the view's size, refreshed when the view resizes
 function updateFrame() {
+  for (const f of Object.values(noteRefreshers)) if (f && f.isConnected !== false) try { f(); } catch (e) { /* rebuilt */ }
   if (!frameEl) { frameEl = el('div', 'expframe'); frameEl.append(el('span', 'lbl')); $('viewwrap').append(frameEl); }
   const s = exportSize(), show = s.fixed && R.showFrame && !(ptJob);
   frameEl.hidden = !show; if (!show) return;
@@ -1291,6 +1372,193 @@ function savePNG() {
   canvas.toBlob(blob => { if (blob) download(blob, 'Syntaxis.png'); }, 'image/png');
   canvas.width = ow; canvas.height = oh; dirty = camDirty = true;
 }
+// ------------------------------------------------------------------ camera: field of view, orthographic, saved views
+function buildCamera(b) {
+  b.append(el('div', 'sub2', 'Camera'));
+  const moved2 = () => { dirty = camDirty = true; ptReset = true; };
+  slider(b, renderer.cam, 'fov', 'Field of view°', 5, 110, 0.5, 'none', { after: moved2, title: 'Narrow = telephoto (flatter), wide = more perspective. In orthographic mode only the framing changes.' });
+  const r = el('div', 'btns'); b.append(r);
+  check(r, renderer.cam, 'ortho', 'Orthographic', 'none', moved2);
+  button(r, 'Save view', () => { R.views = (R.views || []).concat([{ name: 'View ' + ((R.views || []).length + 1), cam: camCopy(renderer.cam) }]).slice(-9); lsSet('render', R); buildRender(); flash('View saved — press its number to return'); },
+    'Remember this camera (up to 9). Keys 1–9 jump to saved views.');
+  if ((R.views || []).length) {
+    const list = el('div', 'viewlist'); b.append(list);
+    R.views.forEach((v, i) => {
+      const row = el('div', 'btns viewrow');
+      button(row, `${i + 1} · ${v.name}${v.cam.ortho ? ' (ortho)' : ''}`, () => gotoView(i), 'Go to this view');
+      button(row, '✎', () => { const n = prompt('View name', v.name); if (n) { v.name = n.slice(0, 40); lsSet('render', R); buildRender(); } }, 'Rename');
+      button(row, '⟳', () => { v.cam = camCopy(renderer.cam); lsSet('render', R); flash('View ' + (i + 1) + ' updated'); }, 'Replace with the current camera');
+      button(row, '✕', () => { R.views.splice(i, 1); lsSet('render', R); buildRender(); }, 'Forget this view');
+      list.append(row);
+    });
+  }
+}
+function gotoView(i) {
+  const v = (R.views || [])[i]; if (!v) return;
+  setCam(v.cam); ptReset = true; buildRender(); flash(v.name);
+}
+
+// ------------------------------------------------------------------ animation + video
+// Turntable (the camera circles), Morph A → B (every number in two saved states blends, camera too) and
+// Growth (the structure builds up level by level). Frames are rendered one at a time at full quality, in any
+// renderer (path traced and flame included), then encoded to MP4 (H.264) and/or WebM (VP9).
+let recBusy = false, recCancel = false, animPrev = null, animA = null, animB = null, animBase = null, animKey = '';
+const VID_SIZES = [['view', 'View size'], ['1280x720', '1280 × 720 (HD)'], ['1920x1080', '1920 × 1080 (Full HD)'], ['2560x1440', '2560 × 1440 (QHD)'], ['3840x2160', '3840 × 2160 (4K)'],
+  ['1080x1080', '1080 × 1080 (square)'], ['1080x1350', '1080 × 1350 (4:5)'], ['1080x1920', '1080 × 1920 (9:16)'], ['720x1280', '720 × 1280 (9:16)']];
+try { const ab = lsGet('animAB', null); if (ab) { animA = ab.A ? { st: sanitize(ab.A.st), cam: ab.A.cam } : null; animB = ab.B ? { st: sanitize(ab.B.st), cam: ab.B.cam } : null; } } catch (e) { /* none */ }
+function vidDims() {
+  let w, h;
+  if (R.vidSize === 'view') { const d = Math.min(2, devicePixelRatio || 1); w = Math.round(canvas.clientWidth * d); h = Math.round(canvas.clientHeight * d); }
+  else [w, h] = R.vidSize.split('x').map(Number);
+  const lim = Math.min(gpuLimit(), 4096); if (w > lim || h > lim) { const k = lim / Math.max(w, h); w = Math.floor(w * k); h = Math.floor(h * k); }
+  return { w: Math.max(2, w & ~1), h: Math.max(2, h & ~1) };
+}
+const vidFrames = () => Math.max(2, Math.round(R.vidSecs * R.vidFps));
+const camCopy = c => ({ yaw: c.yaw, pitch: c.pitch, dist: c.dist, target: c.target.slice(), fov: c.fov, ortho: !!c.ortho });
+function setCam(c) { Object.assign(renderer.cam, camCopy(c)); dirty = camDirty = true; }
+function animStart() { animBase = { st: clone(applied || st), cam: camCopy(renderer.cam) }; animKey = ''; }
+// put the scene at point p (0..1) of the animation
+function animAt(p) {
+  const K = R.vidKind, turn = 2 * Math.PI * (+R.vidTurns || 0) * p;
+  let s = null, cam = animBase.cam;
+  if (K === 'morph') {
+    let q = R.vidPingPong ? (p < 0.5 ? p * 2 : 2 - p * 2) : p; if (R.vidEase) q = smooth(q);
+    s = lerpState(animA.st, animB.st, q); cam = lerpCam(animA.cam, animB.cam, q);
+  } else if (K === 'growth') s = growState(animBase.st, p);
+  setCam(cam); renderer.cam.yaw += turn;
+  if (s) { const k = JSON.stringify(s); if (k !== animKey) { animKey = k; genFrom(s); ptReset = true; } }
+}
+function animCheck() {
+  if (R.vidKind === 'morph') { const why = morphProblem(animA && animA.st, animB && animB.st); if (why) { alert('Morph: ' + why); return false; } }
+  if (!result) return false;
+  return true;
+}
+function animRestore() {
+  setCam(animBase.cam);
+  if (R.vidKind !== 'turntable') { genFrom(clone(st)); renderer.setMapOverlay(curMaps(), sel); }
+  animBase = null; ptReset = true; dirty = camDirty = true; updateStats();
+}
+function startPreview() {
+  if (recBusy || !animCheck()) return;
+  if (animPrev) { stopPreview(); return; }
+  animStart(); animPrev = { t0: performance.now() }; buildExport();
+}
+function stopPreview() { if (!animPrev) return; animPrev = null; animRestore(); buildExport(); }
+function animPreviewStep(t) {
+  const p = ((t - animPrev.t0) / 1000 / R.vidSecs) % 1;
+  animAt(p);
+  if (!ptWanted() && !flameActive()) return; // the raster view redraws itself
+  dirty = true;
+}
+
+async function renderVideoFrame(fc, w, h, va) {
+  const fx = fc.getContext('2d');
+  if (flameActive()) {
+    const f = new Flame(); f.reset(w, h);
+    const it = makeChaosIterator(applied, { center: result.bounds.center, radius: result.bounds.radius, salt: 99 });
+    const cam = withExportFov(w, h, () => renderer.camera(w / h), va, true), target = w * h * (R.vidFlameSpp || 25);
+    while (f.samples < target) { f.run(it, cam, flameOpts(), 1e9, Math.min(2e6, target - f.samples)); await new Promise(r => setTimeout(r, 0)); }
+    const pix = new Uint8ClampedArray(w * h * 4);
+    f.tone(pix, flameOpts(), hexToRgb(R.bgTop), hexToRgb(R.bgBot));
+    fx.putImageData(new ImageData(pix, w, h), 0, 0);
+    return;
+  }
+  if (ptWanted() && ensurePT()) {
+    while (!ptSceneReady()) { if (recCancel) return; await new Promise(r => setTimeout(r, 30)); }
+    const T = recTarget && recTarget.w === w && recTarget.h === h ? recTarget : (recTarget = pt.makeTarget(w, h));
+    pt.resetTarget(T, R.ptBands);
+    const cam = withExportFov(w, h, () => ptCam(w / h), va, true), o = renderOpts();
+    let last = performance.now();
+    while (T.spp < R.vidSpp) {
+      if (recCancel) return;
+      pt.step(T, cam, o, result.bounds, R.planes);
+      if (performance.now() - last > 60) { last = performance.now(); await new Promise(r => setTimeout(r, 0)); }
+    }
+    const px = pt.readPixels(T, R.ptExposure), img = new ImageData(w, h), row = w * 4;
+    for (let y = 0; y < h; y++) img.data.set(px.subarray((h - 1 - y) * row, (h - y) * row), y * row);
+    fx.putImageData(img, 0, 0);
+    return;
+  }
+  canvas.width = w; canvas.height = h;
+  const o = renderOpts(); o.hideOverlay = true;
+  if (w * h * (+o.ss || 1) ** 2 > gpuLimit() ** 2) o.ss = 1;
+  withExportFov(w, h, () => renderer.render(o), va, true);
+  fx.drawImage(canvas, 0, 0); // same task as the render, so the drawing buffer is still there
+}
+let recTarget = null;
+async function recordVideo(formats) {
+  if (recBusy || !animCheck()) return;
+  formats = formats.filter(canRecord);
+  if (!formats.length) { alert('This browser can’t record video.'); return; }
+  stopPreview();
+  const { w, h } = vidDims(), n = vidFrames(), fps = +R.vidFps;
+  const ow = canvas.width, oh = canvas.height, va = canvas.clientWidth / canvas.clientHeight;
+  const fc = document.createElement('canvas'); fc.width = w; fc.height = h;
+  recBusy = true; recCancel = false; animStart(); buildExport();
+  const bar = el('div', 'recbar'), txt = el('span'); bar.append(txt);
+  button(bar, 'Cancel', () => { recCancel = true; });
+  $('viewwrap').append(bar);
+  try {
+    const res = await encodeVideos({
+      formats, w, h, fps, count: n, canvas: fc,
+      drawFrame: async i => { animAt(i / n); await renderVideoFrame(fc, w, h, va); },
+      onProgress: (i, c, f) => { txt.textContent = `Recording ${String(f).toUpperCase()} · frame ${i} / ${c}`; },
+      cancelled: () => recCancel,
+    });
+    if (res && !recCancel) for (const f of formats) if (res[f]) download(res[f], `Syntaxis.${f}`);
+    if (recCancel) flash('Recording cancelled');
+  } catch (e) { alert('Recording failed: ' + e.message); }
+  finally {
+    bar.remove();
+    if (recTarget) { pt.freeTarget(recTarget); recTarget = null; }
+    canvas.width = ow; canvas.height = oh;
+    recBusy = false; animRestore(); buildExport();
+  }
+}
+function buildVideo(b) {
+  b.append(el('div', 'sub2', 'Animation & video'));
+  select(b, R, 'vidKind', 'Animation', [['turntable', 'Turntable'], ['morph', 'Morph A → B'], ['growth', 'Growth']], 'save', () => buildExport());
+  if (R.vidKind === 'morph') {
+    const r = el('div', 'btns'); b.append(r);
+    const save = () => lsSet('animAB', { A: animA, B: animB });
+    button(r, animA ? 'A ✓ (set again)' : 'Set A', () => { animA = { st: clone(st), cam: camCopy(renderer.cam) }; save(); buildExport(); }, 'Store the current structure and camera as the start');
+    button(r, animB ? 'B ✓ (set again)' : 'Set B', () => { animB = { st: clone(st), cam: camCopy(renderer.cam) }; save(); buildExport(); }, 'Store the current structure and camera as the end');
+    if (animA) button(r, 'Go to A', () => { loadState(animA.st, false); setCam(animA.cam); });
+    if (animB) button(r, 'Go to B', () => { loadState(animB.st, false); setCam(animB.cam); });
+    const why = morphProblem(animA && animA.st, animB && animB.st);
+    b.append(el('div', 'note', why && animA && animB ? '⚠ ' + why + ' Change B from a copy of A (Set A, edit, Set B) so every map has a partner.'
+      : 'Set A, change maps, colours, variation amounts or the camera, then Set B. Every number blends; on/off switches, shapes and materials swap halfway.'));
+    const r2 = el('div', 'btns'); b.append(r2);
+    check(r2, R, 'vidEase', 'Ease in/out', 'save'); check(r2, R, 'vidPingPong', 'There and back (loops)', 'save');
+  } else if (R.vidKind === 'growth') b.append(el('div', 'note', (st.mode === 'chaos' ? 'The point cloud fills in' : 'The structure builds up one level at a time') + ' over the first 85%, then holds.'));
+  slider(b, R, 'vidTurns', R.vidKind === 'turntable' ? 'Turns' : 'Turns while it plays', -3, 3, 0.25, 'save', { title: 'Times the camera circles the structure; negative turns the other way' });
+  slider(b, R, 'vidSecs', 'Length (s)', 1, 60, 0.5, 'save', { after: () => refreshVidNote() });
+  select(b, R, 'vidFps', 'Frame rate', [[24, '24 fps'], [30, '30 fps'], [60, '60 fps']], 'save', () => refreshVidNote());
+  select(b, R, 'vidSize', 'Video size', VID_SIZES, 'save', () => refreshVidNote());
+  if (ptWanted()) slider(b, R, 'vidSpp', 'Samples per frame', 4, 1024, 4, 'save', { int: true, title: 'Path-traced samples for every frame (more = cleaner, slower)' });
+  if (flameActive()) slider(b, R, 'vidFlameSpp', 'Flame quality per frame', 4, 200, 1, 'save', { int: true });
+  const note = el('div', 'note'); b.append(note);
+  const refreshVidNote = () => { const d = vidDims(); note.innerHTML = `<b>${vidFrames()}</b> frames at <b>${d.w} × ${d.h}</b>. Frames render one at a time at full quality, so a path-traced video takes a while; Esc cancels.`; };
+  refreshVidNote(); noteRefreshers.vid = refreshVidNote;
+  const r3 = el('div', 'btns'); b.append(r3);
+  button(r3, animPrev ? 'Stop preview' : 'Preview', startPreview, 'Play it in the view (raster preview, real time)');
+  if (recBusy) button(r3, 'Cancel recording', () => { recCancel = true; });
+  else {
+    button(r3, 'Record MP4 + WebM', () => recordVideo(['mp4', 'webm']));
+    button(r3, 'MP4', () => recordVideo(['mp4']));
+    button(r3, 'WebM', () => recordVideo(['webm']));
+  }
+}
+
+// GLB: the instances (materials from each copy, else the shape table, else Default) or the solid mesh
+function glbBlob(solidOnly) {
+  const cls = f => (!f || f === 'default' ? R.ptFinish : f) || 'matte';
+  return exportGLB({
+    groups: solidOnly ? [] : result.groups, detail: applied.detail, name: st.name || 'Syntaxis',
+    resolve: gi => cls(R.shapeMat[gi]), rough: R.ptRough, ior: R.ptIor, glow: R.glow,
+    solid: solidOnly ? solidMesh : null, solidClass: cls(R.shapeMat[10]),
+  });
+}
 function bigWarn(kind) {
   const { tris } = countTris(result.groups, applied.detail);
   if (tris > 3e6) return confirm(`This ${kind} will hold ${(tris / 1e6).toFixed(1)} M triangles and may take a while (and a lot of memory). Continue?`);
@@ -1328,7 +1596,7 @@ function buildExport() {
     sizeNote.innerHTML = `Saves <b>${d.w} × ${d.h}</b> px` + (d.capped ? ` — scaled down from ${d.want.w} × ${d.want.h}: this GPU renders at most ${gpuLimit()} px a side (the flame render has no limit).` : '.') +
       (d.want.fixed ? ' The frame in the view shows what it will contain.' : '');
   };
-  refreshSizeNote();
+  refreshSizeNote(); noteRefreshers.size = refreshSizeNote;
   if (exportSize().fixed) { const fr = el('div', 'btns'); b.append(fr); check(fr, R, 'showFrame', 'Show frame in the view', 'save', () => updateFrame()); }
   updateFrame();
   if (R.renderer === 'pt' && !(st.mode === 'chaos' && st.chaosRender === 'flame')) {
@@ -1338,8 +1606,13 @@ function buildExport() {
   if (ptJob) { const cb2 = el('div', 'btns'); b.append(cb2); button(cb2, 'Cancel render', cancelPtJob); }
   if (st.mode === 'chaos' && st.chaosRender === 'flame') slider(b, R, 'flameExportSpp', 'Flame quality', 8, 400, 1, 'save', { int: true, title: 'Samples per pixel for the exported flame image' });
   const b1 = el('div', 'btns'); b.append(b1); button(b1, 'Save PNG', savePNG);
+  buildVideo(b);
   b.append(el('div', 'sub2', '3D model (instances)'));
   const b2 = el('div', 'btns'); b.append(b2);
+  button(b2, 'GLB (glTF)', () => {
+    if (!result || !result.count || !bigWarn('GLB')) return;
+    try { download(glbBlob(false), `Syntaxis-${slug()}-${stamp()}.glb`); } catch (e) { alert('GLB export failed: ' + e.message); }
+  }, 'Binary glTF with materials (matte, glossy, metal, mirror, glass, glow) and vertex colours — opens in Blender, three.js, Windows 3D Viewer');
   button(b2, 'OBJ + MTL', () => {
     if (!result || !result.count || !bigWarn('OBJ')) return;
     const name = `Syntaxis-${slug()}-${stamp()}`;
@@ -1410,6 +1683,25 @@ $('loades').addEventListener('change', e => {
   e.target.value = '';
 });
 
+$('loadimg').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  setSceneImage(f, f.name).catch(err => alert('Could not read that image: ' + err.message));
+  e.target.value = '';
+});
+// drop on the view: an image becomes the scene image, .es is imported, .json loads as a preset
+{
+  const vw = $('viewwrap');
+  vw.addEventListener('dragover', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { e.preventDefault(); vw.classList.add('dropping'); } });
+  vw.addEventListener('dragleave', () => vw.classList.remove('dropping'));
+  vw.addEventListener('drop', e => {
+    vw.classList.remove('dropping');
+    const f = e.dataTransfer && e.dataTransfer.files[0]; if (!f) return;
+    e.preventDefault();
+    if (/^image\//.test(f.type)) setSceneImage(f, f.name).then(() => flash('Scene image loaded — see Scene → Scene image')).catch(err => alert('Could not read that image: ' + err.message));
+    else if (/\.es$|\.txt$/i.test(f.name)) f.text().then(t => { try { doImport(t); } catch (err) { alert('Could not import: ' + err.message); } });
+    else if (/\.json$/i.test(f.name)) { const dt = new DataTransfer(); dt.items.add(f); $('loadfile').files = dt.files; $('loadfile').dispatchEvent(new Event('change')); }
+  });
+}
 $('loadfile').addEventListener('change', e => {
   const f = e.target.files[0]; if (!f) return;
   f.text().then(t => {
@@ -1594,6 +1886,7 @@ if (window.SnickerShelf) {
     app: 'Syntaxis', button: bs,
     getImage: () => new Promise((res, rej) => { renderNow(); canvas.toBlob(b => (b ? res(b) : rej(new Error('encode failed'))), 'image/png'); }),
     getMeta: () => ({ name: slug() + '.png' }),
+    onImage: async (file, item) => { await setSceneImage(file, (item && item.name) || file.name || 'shelf image'); flash('Scene image loaded — see Scene → Scene image'); },
   });
 }
 $('varbreed').addEventListener('click', () => { if (!thumbBusy) breed(varBase || clone(st)); });
@@ -1705,16 +1998,43 @@ document.addEventListener('keydown', e => {
   const typing = tag === 'TEXTAREA' || (tag === 'INPUT' && /^(text|number|search|url|email)$/.test(t.type)) || tag === 'SELECT';
   if (e.key === 'Enter' && pending && !(tag === 'BUTTON' || typing) && $('importdlg').hidden) { e.preventDefault(); regen(false); return; }
   if (e.key === 'Escape' && !$('importdlg').hidden) { $('importdlg').hidden = true; return; }
+  if (e.key === 'Escape' && !$('helpdlg').hidden) { $('helpdlg').hidden = true; return; }
+  if (e.key === 'Escape' && recBusy) { recCancel = true; return; }
+  if (e.key === 'Escape' && animPrev) { stopPreview(); return; }
   if (e.key === 'Escape' && ptJob) { cancelPtJob(); return; }
   if (e.key === 'Escape' && !$('vardlg').hidden) { $('vardlg').hidden = true; return; }
   if (e.key === 'Escape' && !$('graphdlg').hidden) { $('graphdlg').hidden = true; return; }
   if (e.key === 'Escape' && pickingFocus) { startPickFocus(); return; }
   if (e.key === 'Escape' && placingLight) { startPlaceLight(); return; }
+  if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && !recBusy) {
+    if (/^[1-9]$/.test(e.key) && (R.views || [])[+e.key - 1]) { gotoView(+e.key - 1); return; }
+    if (e.key === '?' || e.key === 'F1') { e.preventDefault(); openHelp(); return; }
+  }
   if ((e.ctrlKey || e.metaKey) && !typing) {
     if (e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
     else if (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }
   }
 });
+
+// ------------------------------------------------------------------ help
+function openHelp(topic) {
+  const d = $('helpdlg'), nav = $('helpnav'), body = $('helpbody');
+  if (!nav.childElementCount) {
+    HELP.forEach((h, i) => {
+      const b = el('button', null, h.title); b.dataset.i = i;
+      b.addEventListener('click', () => showHelp(i)); nav.append(b);
+    });
+  }
+  const showHelp = i => {
+    [...nav.children].forEach((b, k) => b.classList.toggle('sel', k === i));
+    body.innerHTML = HELP[i].html; body.scrollTop = 0; lsSet('helpTopic', i);
+  };
+  showHelp(typeof topic === 'number' ? topic : Math.min(HELP.length - 1, lsGet('helpTopic', 0) | 0));
+  d.hidden = false;
+}
+$('helpbtn').addEventListener('click', () => openHelp());
+$('helpclose').addEventListener('click', () => { $('helpdlg').hidden = true; });
+$('helpdlg').addEventListener('click', e => { if (e.target === $('helpdlg')) $('helpdlg').hidden = true; });
 
 // ------------------------------------------------------------------ boot
 setHint();
@@ -1727,5 +2047,5 @@ requestAnimationFrame(tick);
 window.__triPts = i => { const T = triEd.tri(curMaps()[i]); return { O: triEd.w2s(...T.O), X: triEd.w2s(...T.X), Y: triEd.w2s(...T.Y) }; };
 window.__syntaxis = {
   get st() { return st; }, get result() { return result; }, get flame() { return flame; }, get solid() { return solidMesh; },
-  renderer, loadState, regen, PRESETS, presetState, buildSolidMesh, doImport, R: () => R, get pt() { return pt; }, get ptJob() { return ptJob; }, savePNG,
+  renderer, loadState, regen, PRESETS, presetState, buildSolidMesh, doImport, R: () => R, get pt() { return pt; }, get ptJob() { return ptJob; }, savePNG, buildAll, get animBusy() { return recBusy; },
 };

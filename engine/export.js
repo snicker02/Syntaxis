@@ -173,7 +173,7 @@ const trOf = (m, st) => {
   }
   if (!st) return t.join(' ');
   if (st.colorMode === 'hsv') {
-    if (m.setc) t.push('color ' + m.color);
+    if (m.rndc) t.push('color random'); else if (m.setc) t.push('color ' + m.color);
     if (m.hue) t.push('hue ' + f(m.hue)); if (m.sat !== 1) t.push('sat ' + f(m.sat)); if (m.bri !== 1) t.push('b ' + f(m.bri));
     if (m.cb > 0) t.push(`blend ${m.color} ${f(m.cb)}`);
   } else if (st.colorMode === 'map') t.push(`blend ${m.color} ${f(st.blend)}`);
@@ -223,7 +223,7 @@ export function exportEisen(st, version) {
   const one = st.pick === 'one';
   const L = header(st, version, `IFS with ${maps.length} map(s), depth ${st.depth}, ${one ? 'one random map per step' : 'all maps per step'}.`, commonNotes(st, st.maps.filter(m => m.on)));
   L.push('', `set maxdepth ${st.depth + 3}`, `set maxobjects ${st.maxObjects}`);
-  L.push(`set minsize ${f(st.minSize || 0)}`, `set seed ${st.seed}`, `set background ${st.bg || '#202020'}`, '');
+  L.push(`set minsize ${f(st.minSize || 0)}`, `set seed ${st.seed}`, `set background ${st.bg || '#202020'}`, ...(st.pool && st.pool !== 'randomhue' ? [`set colorpool ${st.pool}`] : []), '');
   L.push(startLine(st, st.base, 'R1'), '');
   const shape = shapeOf(st, null);
   const all = st.draw === 'all';
@@ -262,7 +262,7 @@ function exportEisenGraphCompact(st, version, rules) {
   // BrowserSynth's global depth counts transform pushes; the start line pushes once per loop
   const startLoops = (st.copies | 0) > 1 ? 2 : 1;
   out.push('', `set maxdepth ${st.depth + 1 + startLoops}`, `set maxobjects ${st.maxObjects}`);
-  out.push(`set minsize ${f(st.minSize || 0)}`, `set seed ${st.seed}`, `set background ${st.bg || '#202020'}`, '');
+  out.push(`set minsize ${f(st.minSize || 0)}`, `set seed ${st.seed}`, `set background ${st.bg || '#202020'}`, ...(st.pool && st.pool !== 'randomhue' ? [`set colorpool ${st.pool}`] : []), '');
   out.push(startLine(st, rules[0].colorOn ? rules[0].color : st.base, names[0]), '');
   rules.forEach((R, r) => {
     const maps = R.maps.filter(m => m.on && m.kind !== 'invert');
@@ -321,7 +321,7 @@ function exportEisenGraph(st, version) {
   const notes = commonNotes(st, allMaps);
   const out = header(st, version, `Graph-directed IFS with ${rules.length} rule(s), depth ${D}, unrolled by level (Rule_level[_counters]).`, notes);
   out.push('', `set maxdepth ${D + 3}`, `set maxobjects ${st.maxObjects}`);
-  out.push(`set minsize ${f(st.minSize || 0)}`, `set seed ${st.seed}`, `set background ${st.bg || '#202020'}`, '');
+  out.push(`set minsize ${f(st.minSize || 0)}`, `set seed ${st.seed}`, `set background ${st.bg || '#202020'}`, ...(st.pool && st.pool !== 'randomhue' ? [`set colorpool ${st.pool}`] : []), '');
   const c0 = new Array(K).fill(0); if (slot[0] >= 0) c0[slot[0]] = 1;
   const start = resolve(0, c0);
   if (!start) return out.join('\n') + '\n// (start rule is dropped immediately)\n';

@@ -2,9 +2,9 @@
 // MIT © 2026 Brad Stefanov (snicker02)
 
 export const FINISHES = [['matte', 'Matte'], ['glossy', 'Glossy'], ['metal', 'Metal'], ['mirror', 'Mirror']];
-export const FINISH_ID = { matte: 0, glossy: 1, metal: 2, mirror: 3, glass: 4 };
-export const PATTERNS = [['solid', 'Solid'], ['checker', 'Checker'], ['grid', 'Grid lines']];
-export const PATTERN_ID = { solid: 0, checker: 1, grid: 2 };
+export const FINISH_ID = { matte: 0, glossy: 1, metal: 2, mirror: 3, glass: 4, glow: 5 };
+export const PATTERNS = [['solid', 'Solid'], ['checker', 'Checker'], ['grid', 'Grid lines'], ['image', 'Image (scene image)']];
+export const PATTERN_ID = { solid: 0, checker: 1, grid: 2, image: 3 };
 
 export const PLANE_NAMES = [['floor', 'Floor'], ['back', 'Back wall'], ['side', 'Side wall']];
 

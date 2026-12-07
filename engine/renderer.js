@@ -2,7 +2,7 @@
 // mirror reflections, screen-space ambient occlusion, flame-image path. MIT © 2026 Brad Stefanov (snicker02)
 
 import { PRIMS, buildMesh } from './meshes.js';
-import { m4Perspective, m4LookAt, m4Mul, hexToRgb, affFromMap } from './math.js';
+import { m4Perspective, m4Ortho, m4LookAt, m4Mul, hexToRgb, affFromMap } from './math.js';
 import { activePlanes, PATTERN_ID } from './planes.js';
 import { lightsWorld } from './lights.js';
 
@@ -10,11 +10,12 @@ import { lightsWorld } from './lights.js';
 const SCENE_VS = `
 attribute vec3 aPos; attribute vec3 aNrm;
 attribute vec4 i0; attribute vec4 i1; attribute vec4 i2; attribute vec4 i3;
-uniform mat4 uVP; uniform mat4 uRefl; uniform float uShapeGlass;
-varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR; varying float vGlass;
+uniform mat4 uVP; uniform mat4 uRefl; uniform float uShapeGlass; // per-shape class from the table: 0 solid, 1 glass, 2 glow
+varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR; varying float vGlass; varying float vGlow;
 void main(){
-  float m = floor(i3.w + 0.5);  // material code: 5 = glass, 0 = default (per-shape table)
-  vGlass = (m > 4.5 && m < 5.5) || (m < 0.5 && uShapeGlass > 0.5) ? 1.0 : 0.0;
+  float m = floor(i3.w + 0.5);  // material code: 5 = glass, 6 = glow, 0 = default (per-shape table)
+  vGlass = (m > 4.5 && m < 5.5) || (m < 0.5 && uShapeGlass > 0.5 && uShapeGlass < 1.5) ? 1.0 : 0.0;
+  vGlow = (m > 5.5 && m < 6.5) || (m < 0.5 && uShapeGlass > 1.5) ? 1.0 : 0.0;
   vec3 a=i0.xyz, b=i1.xyz, c=i2.xyz;
   vec3 w = a*aPos.x + b*aPos.y + c*aPos.z + i3.xyz;
   vec3 bc=cross(b,c), ca=cross(c,a), ab=cross(a,b);
@@ -29,14 +30,14 @@ void main(){
 const SOLID_VS = `
 attribute vec3 aPos; attribute vec3 aNrm; attribute vec3 aCol;
 uniform mat4 uVP; uniform mat4 uRefl; uniform float uShapeGlass;
-varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR; varying float vGlass;
-void main(){ vGlass=uShapeGlass; vN=aNrm; vC=aCol; vW=aPos; vWR=(uRefl*vec4(aPos,1.0)).xyz; gl_Position=uVP*vec4(vWR,1.0); }`;
+varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR; varying float vGlass; varying float vGlow;
+void main(){ vGlass=uShapeGlass > 0.5 && uShapeGlass < 1.5 ? 1.0 : 0.0; vGlow=uShapeGlass > 1.5 ? 1.0 : 0.0; vN=aNrm; vC=aCol; vW=aPos; vWR=(uRefl*vec4(aPos,1.0)).xyz; gl_Position=uVP*vec4(vWR,1.0); }`;
 
 const SCENE_FS = `
 precision highp float;
-varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR; varying float vGlass;
+varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR; varying float vGlass; varying float vGlow;
 uniform vec3 uEye, uL, uL2, uSky, uGround, uFogCol;
-uniform float uAmb, uKey, uFill, uSpec, uShin, uFog, uFogStart, uFogScale, uPass;
+uniform float uAmb, uKey, uFill, uSpec, uShin, uFog, uFogStart, uFogScale, uPass, uGlowLift;
 uniform float uClipOn; uniform vec3 uClipN, uClipC, uClipU, uClipV, uEyeC; uniform vec2 uClipH;
 uniform float uLN; uniform vec3 uLP[4], uLC[4], uLR[4]; // placed lights: position, colour·power, (reach, size, bulb)
 void main(){
@@ -79,6 +80,11 @@ void main(){
     gl_FragColor = vec4(mix(col, vec3(1.0), fr * 0.6), 0.22 + 0.55 * fr + sp * 0.3);
     return;
   }
+  if (vGlow > 0.5) { // glow: unlit, its own colour at full strength; alpha 0.5 marks it for the bloom (COMP_FS)
+    vec3 g = clamp(vC, 0.0, 1.0);
+    gl_FragColor = vec4(mix(g, vec3(1.0), 0.15 * uGlowLift), 0.5);
+    return;
+  }
   gl_FragColor = vec4(col,1.0);
 }`;
 
@@ -94,6 +100,7 @@ varying vec3 vW; varying vec2 vUV;
 uniform vec3 uN, uEye, uL, uSky, uGround, uCol1, uCol2, uBgTop, uBgBot, uFogCol;
 uniform float uPat, uCell, uAmb, uKey, uRefl, uSpec, uMode, uFog, uFogStart, uFogScale;
 uniform float uLN; uniform vec3 uLP[4], uLC[4], uLR[4];
+uniform sampler2D uImg; uniform float uImgOn; // the scene image, tiled when the pattern is 'image'
 void main(){
   vec3 V = normalize(uEye - vW);
   if (uMode < 0.5) { // environment fill behind reflections
@@ -104,6 +111,7 @@ void main(){
   vec2 g = vUV / uCell;
   vec3 c = uCol1;
   if (uPat > 0.5 && uPat < 1.5) { vec2 f = floor(g); c = mod(f.x + f.y, 2.0) < 0.5 ? uCol1 : uCol2; }
+  else if (uPat > 2.5) c = uImgOn > 0.5 ? texture2D(uImg, vec2(g.x, -g.y)).rgb : uCol1;
   else if (uPat > 1.5) { vec2 f = abs(fract(g) - 0.5); float e = 0.5 - max(f.x, f.y); c = e < 0.04 ? uCol2 : uCol1; }
   vec3 alb = pow(c, vec3(2.2));
   float ndl = max(dot(uN, uL), 0.0);
@@ -132,10 +140,10 @@ const AO_FS = `
 precision highp float;
 varying vec2 vUv;
 uniform sampler2D uDepth; uniform vec2 uTexel;
-uniform float uNear, uFar, uTanH, uAspect, uRadius;
+uniform float uNear, uFar, uTanH, uAspect, uRadius, uOrtho, uOH;
 uniform vec3 uK[16];
-float lin(float d){ float z=d*2.0-1.0; return 2.0*uNear*uFar/(uFar+uNear - z*(uFar-uNear)); }
-vec3 vpos(vec2 uv){ float z=lin(texture2D(uDepth,uv).r); return vec3((uv*2.0-1.0)*vec2(uTanH*uAspect,uTanH)*z, -z); }
+float lin(float d){ if (uOrtho > 0.5) return uNear + d * (uFar - uNear); float z=d*2.0-1.0; return 2.0*uNear*uFar/(uFar+uNear - z*(uFar-uNear)); }
+vec3 vpos(vec2 uv){ float z=lin(texture2D(uDepth,uv).r); return vec3((uv*2.0-1.0)*vec2(uTanH*uAspect,uTanH)*(uOrtho > 0.5 ? uOH / uTanH : z), -z); }
 void main(){
   float d = texture2D(uDepth,vUv).r;
   if (d >= 1.0) { gl_FragColor = vec4(1.0); return; }
@@ -155,7 +163,7 @@ void main(){
     vec3 k = uK[i];
     vec3 S = P + (T*k.x + B*k.y + N*k.z)*uRadius;
     if (S.z > -uNear) continue;
-    vec2 suv = (S.xy/(-S.z))/vec2(uTanH*uAspect,uTanH)*0.5+0.5;
+    vec2 suv = (S.xy/(uOrtho > 0.5 ? uOH / uTanH : -S.z))/vec2(uTanH*uAspect,uTanH)*0.5+0.5;
     if (suv.x<0.0||suv.y<0.0||suv.x>1.0||suv.y>1.0) continue;
     float sz = lin(texture2D(uDepth,suv).r);
     float range = smoothstep(0.0,1.0, uRadius/max(1e-6,abs(-P.z - sz)));
@@ -170,19 +178,32 @@ precision highp float;
 varying vec2 vUv;
 uniform sampler2D uCol, uAO, uDepth;
 uniform vec2 uTexel;
-uniform float uUseAO, uAoStr, uNear, uFar, uFog, uFogStart, uFogScale;
+uniform float uUseAO, uAoStr, uNear, uFar, uFog, uFogStart, uFogScale, uBloom, uBloomR, uOrtho;
 uniform vec3 uBgTop, uBgBot;
-float lin(float d){ float z=d*2.0-1.0; return 2.0*uNear*uFar/(uFar+uNear - z*(uFar-uNear)); }
+uniform sampler2D uImg; uniform float uBgImg; uniform vec2 uBgScale; // the scene image as background ('cover' fit)
+float lin(float d){ if (uOrtho > 0.5) return uNear + d * (uFar - uNear); float z=d*2.0-1.0; return 2.0*uNear*uFar/(uFar+uNear - z*(uFar-uNear)); }
+// colour target alpha: 1 solid, 0.5 glow (with depth), else glass coverage over nothing (no depth)
+float isGlow(vec2 uv){ float a = texture2D(uCol, uv).a; return (a > 0.25 && a < 0.75 && texture2D(uDepth, uv).r < 1.0) ? 1.0 : 0.0; }
 void main(){
-  vec3 bg = mix(uBgBot, uBgTop, vUv.y);
+  vec3 bg = uBgImg > 0.5 ? texture2D(uImg, (vUv - 0.5) * uBgScale + 0.5).rgb : mix(uBgBot, uBgTop, vUv.y);
+  vec3 bloom = vec3(0.0);
+  if (uBloom > 0.0) { // glow parts spill light around them: a golden-angle spiral of taps
+    for (int i = 0; i < 24; i++) {
+      float a = float(i) * 2.399963, t = (float(i) + 0.5) / 24.0, rr = sqrt(t) * uBloomR;
+      vec2 uv = vUv + vec2(cos(a), sin(a)) * rr * uTexel;
+      bloom += texture2D(uCol, uv).rgb * isGlow(uv) * (1.0 - t);
+    }
+    bloom *= uBloom / 6.0;
+  }
   float d = texture2D(uDepth, vUv).r;
   if (d >= 1.0) { // no depth: background, under any glass drawn here (colour premultiplied by its coverage)
     vec4 g = texture2D(uCol, vUv);
-    gl_FragColor = vec4(g.rgb + bg * (1.0 - g.a), 1.0); return;
+    gl_FragColor = vec4(g.rgb + bg * (1.0 - g.a) + bloom, 1.0); return;
   }
   vec3 c = texture2D(uCol, vUv).rgb;
+  float glow = isGlow(vUv);
   float zc = lin(d);
-  if (uUseAO > 0.5) {
+  if (uUseAO > 0.5 && glow < 0.5) {
     float s = 0.0, w = 0.0;
     for (int i=-2;i<2;i++) for (int j=-2;j<2;j++){
       vec2 o = (vec2(float(i),float(j))+0.5)*uTexel;
@@ -197,7 +218,7 @@ void main(){
     float f = 1.0 - exp(-uFog*max(0.0, zc-uFogStart)/uFogScale);
     c = mix(c, bg, f);
   }
-  gl_FragColor = vec4(c,1.0);
+  gl_FragColor = vec4(c + bloom, 1.0);
 }`;
 
 const IMG_FS = `precision mediump float; varying vec2 vUv; uniform sampler2D uImg; void main(){ gl_FragColor = vec4(texture2D(uImg, vec2(vUv.x, 1.0-vUv.y)).rgb, 1.0); }`;
@@ -404,19 +425,21 @@ export class Renderer {
   }
 
   camera(aspect) {
-    const c = this.cam, b = this.bounds;
-    const cp = Math.cos(c.pitch), eye = [c.target[0] + c.dist * cp * Math.sin(c.yaw), c.target[1] + c.dist * Math.sin(c.pitch), c.target[2] + c.dist * cp * Math.cos(c.yaw)];
+    const c = this.cam, b = this.bounds, SR = this.sceneRadius();
+    // orthographic: the same framing (half height = dist · tan(fov/2)) seen from far back along the view line
+    const ortho = !!c.ortho, back = ortho ? Math.max(SR, b.radius * 1.5) * 2 + c.dist : 0, D = c.dist + back;
+    const cp = Math.cos(c.pitch), eye = [c.target[0] + D * cp * Math.sin(c.yaw), c.target[1] + D * Math.sin(c.pitch), c.target[2] + D * cp * Math.cos(c.yaw)];
     const dc = Math.hypot(eye[0] - b.center[0], eye[1] - b.center[1], eye[2] - b.center[2]);
-    const SR = this.sceneRadius();
     const far = dc + Math.max(b.radius * 1.5, SR) + 1e-3;
     const near = Math.max(far * 2e-5, Math.min(dc - b.radius * 1.5, dc - SR), b.radius * 0.002);
     const fovy = c.fov * Math.PI / 180;
-    const P = m4Perspective(fovy, aspect, near, far), V = m4LookAt(eye, c.target, [0, 1, 0]);
+    const halfH = c.dist * Math.tan(fovy / 2);
+    const P = ortho ? m4Ortho(halfH * aspect, halfH, near, far) : m4Perspective(fovy, aspect, near, far), V = m4LookAt(eye, c.target, [0, 1, 0]);
     // camera basis for the path tracer
     const fwd = [c.target[0] - eye[0], c.target[1] - eye[1], c.target[2] - eye[2]]; const fl = Math.hypot(...fwd) || 1;
     const F = fwd.map(x => x / fl), Rr = [F[2], 0, -F[0]]; const rl = Math.hypot(...Rr) || 1; const Rt = Rr.map(x => -x / rl);
     const U = [Rt[1] * F[2] - Rt[2] * F[1], Rt[2] * F[0] - Rt[0] * F[2], Rt[0] * F[1] - Rt[1] * F[0]];
-    return { eye, near, far, VP: m4Mul(P, V), tanH: Math.tan(fovy / 2), dc, radius: b.radius, fwd: F, right: Rt, up: U, aspect };
+    return { eye, near, far, VP: m4Mul(P, V), tanH: Math.tan(fovy / 2), dc, radius: b.radius, fwd: F, right: Rt, up: U, aspect, ortho, halfH, back };
   }
 
   render(o) {
@@ -449,7 +472,7 @@ export class Renderer {
       const A = this.ao; gl.useProgram(A.p);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.fb.depth); gl.uniform1i(A.u.uDepth, 0);
       gl.uniform2f(A.u.uTexel, 1 / fw, 1 / fh);
-      gl.uniform1f(A.u.uNear, cam.near); gl.uniform1f(A.u.uFar, cam.far);
+      gl.uniform1f(A.u.uNear, cam.near); gl.uniform1f(A.u.uFar, cam.far); gl.uniform1f(A.u.uOrtho, cam.ortho ? 1 : 0); gl.uniform1f(A.u.uOH, cam.halfH);
       gl.uniform1f(A.u.uTanH, cam.tanH); gl.uniform1f(A.u.uAspect, W / H);
       gl.uniform1f(A.u.uRadius, this.bounds.radius * (o.aoRad ?? 0.06));
       gl.uniform3fv(A.u.uK, this.kernel);
@@ -462,9 +485,12 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fb.depth); gl.uniform1i(C.u.uDepth, 2);
     gl.uniform2f(C.u.uTexel, 1 / fw, 1 / fh);
     gl.uniform1f(C.u.uUseAO, useAO ? 1 : 0); gl.uniform1f(C.u.uAoStr, o.aoStr ?? 0.8);
-    gl.uniform1f(C.u.uNear, cam.near); gl.uniform1f(C.u.uFar, cam.far);
+    gl.uniform1f(C.u.uNear, cam.near); gl.uniform1f(C.u.uFar, cam.far); gl.uniform1f(C.u.uOrtho, cam.ortho ? 1 : 0);
     gl.uniform1f(C.u.uFog, o.fog || 0); gl.uniform1f(C.u.uFogStart, fogStart); gl.uniform1f(C.u.uFogScale, fogScale);
     gl.uniform3fv(C.u.uBgTop, bgTop); gl.uniform3fv(C.u.uBgBot, bgBot);
+    this.bindImage(C, 3, !!o.imgBg);
+    if (o.imgBg && this.img) { const ia = this.img.w / this.img.h, va = fw / fh; gl.uniform2f(C.u.uBgScale, ia > va ? va / ia : 1, ia > va ? 1 : ia / va); }
+    gl.uniform1f(C.u.uBloom, o.anyGlow ? Math.max(0, o.bloom ?? 0.8) : 0); gl.uniform1f(C.u.uBloomR, Math.max(1, (o.bloomR ?? 18) * fh / 900));
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.activeTexture(gl.TEXTURE0);
     if (o.showMaps && !o.hideOverlay) this.drawLines(cam);
@@ -554,6 +580,7 @@ export class Renderer {
     gl.uniform3fv(P.u.uCol1, hexToRgb(p.color)); gl.uniform3fv(P.u.uCol2, hexToRgb(p.color2));
     gl.uniform3fv(P.u.uBgTop, ctx.bgTop); gl.uniform3fv(P.u.uBgBot, ctx.bgBot);
     gl.uniform1f(P.u.uPat, PATTERN_ID[p.pattern] || 0);
+    this.bindImage(P, 4, p.pattern === 'image');
     gl.uniform1f(P.u.uCell, Math.max(1e-6, 2 * g.hu / Math.max(1, p.scale)));
     gl.uniform1f(P.u.uAmb, o.amb ?? 0.5); gl.uniform1f(P.u.uKey, o.key ?? 1);
     gl.uniform1f(P.u.uRefl, refl); gl.uniform1f(P.u.uSpec, p.finish === 'matte' ? 0 : p.finish === 'glossy' ? 0.35 : 0.6);
@@ -564,6 +591,32 @@ export class Renderer {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
+  // the scene image (background, path-traced environment, plane texture): padded to a power of two so it can tile
+  setImage(src) {
+    const gl = this.gl;
+    if (this.img) { gl.deleteTexture(this.img.t); this.img = null; }
+    if (!src) return;
+    const max = Math.min(4096, this.maxTex), p2 = v => Math.min(max, 2 ** Math.round(Math.log2(Math.max(2, v))));
+    const w = p2(src.width), h = p2(src.height), c = document.createElement('canvas'); c.width = w; c.height = h;
+    c.getContext('2d').drawImage(src, 0, 0, w, h);
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, c);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    this.img = { t, w: src.width, h: src.height };
+  }
+  bindImage(S, unit, on) {
+    const gl = this.gl, ok = on && !!this.img;
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, ok ? this.img.t : null);
+    gl.uniform1i(S.u.uImg, unit);
+    if (S.u.uImgOn !== undefined) gl.uniform1f(S.u.uImgOn, ok ? 1 : 0);
+    if (S.u.uBgImg !== undefined) gl.uniform1f(S.u.uBgImg, ok ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE0);
+  }
   lightUniforms(S, ctx) {
     const gl = this.gl, Lw = ctx.lightsW;
     gl.uniform1f(S.u.uLN, Lw ? Lw.n : 0);
@@ -581,7 +634,7 @@ export class Renderer {
     if (clip) { gl.uniform3fv(S.u.uClipN, clip.n); gl.uniform3fv(S.u.uClipC, clip.c); gl.uniform3fv(S.u.uClipU, clip.u); gl.uniform3fv(S.u.uClipV, clip.v); gl.uniform2fv(S.u.uClipH, clip.h); }
     gl.uniform3fv(S.u.uSky, hexToRgb(o.sky || '#c9d6ff')); gl.uniform3fv(S.u.uGround, hexToRgb(o.ground || '#5a4a3c'));
     gl.uniform1f(S.u.uAmb, o.amb ?? 0.55); gl.uniform1f(S.u.uKey, o.key ?? 1.0); gl.uniform1f(S.u.uFill, o.fill ?? 0.25);
-    gl.uniform1f(S.u.uSpec, o.spec ?? 0.25); gl.uniform1f(S.u.uShin, o.shin ?? 40);
+    gl.uniform1f(S.u.uSpec, o.spec ?? 0.25); gl.uniform1f(S.u.uShin, o.shin ?? 40); gl.uniform1f(S.u.uGlowLift, Math.min(1, Math.max(0, ((o.glow ?? 3) - 1) / 6)));
     gl.uniform1f(S.u.uFog, ctx.fog || 0); gl.uniform1f(S.u.uFogStart, ctx.fogStart); gl.uniform1f(S.u.uFogScale, ctx.fogScale);
     gl.uniform3fv(S.u.uFogCol, ctx.fogCol || [0, 0, 0]);
   }
@@ -601,11 +654,11 @@ export class Renderer {
 
   drawStructurePass(ctx, Rm, clip, pass) {
     const gl = this.gl, I = this.inst, o = ctx.o;
-    const sg = o.shapeGlass || [];
+    const sg = o.shapeKind || []; // per shape: 0 solid, 1 glass, 2 glow
     if (o.viewSolid && this.solid) {
       const S = this.solidP, s = this.solid;
       this.sceneUniforms(S, ctx, Rm, clip);
-      gl.uniform1f(S.u.uPass, pass); gl.uniform1f(S.u.uShapeGlass, sg[10] ? 1 : 0);
+      gl.uniform1f(S.u.uPass, pass); gl.uniform1f(S.u.uShapeGlass, sg[10] || 0);
       for (let k = 3; k < 6; k++) gl.disableVertexAttribArray(k);
       gl.bindBuffer(gl.ARRAY_BUFFER, s.vb);
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0);
@@ -624,7 +677,7 @@ export class Renderer {
     for (let i = 0; i < PRIMS.length; i++) {
       const G = this.groups[i]; if (!G.n) continue;
       const M = this.mesh(PRIMS[i].id);
-      gl.uniform1f(S.u.uShapeGlass, sg[i] ? 1 : 0);
+      gl.uniform1f(S.u.uShapeGlass, sg[i] || 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, M.vb);
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
       gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);

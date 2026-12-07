@@ -19,14 +19,15 @@ const PT_FS = `
 precision highp float;
 varying vec2 vUv;
 uniform sampler2D uNodes, uItems, uPrev;
+uniform sampler2D uImg; uniform float uImgBg, uImgEnv, uEnvStr, uEnvRot, uPlaneImg; uniform vec2 uBgScale; // the scene image
 uniform vec2 uNodeDim, uItemDim, uRes;
 uniform float uHasScene, uMaxIt, uEps;
 uniform vec3 uEye, uFwd, uRight, uUp;
-uniform float uTanH, uAspect, uAperture, uFocus;
+uniform float uTanH, uAspect, uAperture, uFocus, uOrtho, uOH;
 uniform float uFrame, uN, uBandLo, uBandHi, uBounces, uClamp;
 uniform vec3 uSun, uSunCol, uSkyTop, uSkyBot, uBgTop, uBgBot;
 uniform float uSunCos, uSunRad, uBgSky;
-uniform float uMatFinish, uMatRough, uMatIor, uShine;
+uniform float uMatFinish, uMatRough, uMatIor, uShine, uGlow;
 uniform float uShapeMat[11]; // per primitive id (10 = solid-mesh triangles): finish id, or −1 = default
 uniform vec4 uPoly[32];
 uniform vec3 uPC[3], uPN[3], uPU[3], uPV[3], uPCol1[3], uPCol2[3];
@@ -214,7 +215,13 @@ float structFinish(vec2 mp){
   for (int i = 0; i < 11; i++) if (float(i) == mp.y && uShapeMat[i] > -0.5) f = uShapeMat[i];
   return f;
 }
-vec3 sky(vec3 d){ return mix(uSkyBot, uSkyTop, clamp(d.y * 0.5 + 0.5, 0.0, 1.0)); }
+vec3 sky(vec3 d){
+  if (uImgEnv > 0.5) { // equirectangular environment: longitude around Y (turned by uEnvRot), latitude up
+    float u = atan(d.z, d.x) / 6.2831853 + 0.5 + uEnvRot, v = acos(clamp(d.y, -1.0, 1.0)) / 3.1415927;
+    return pow(texture2D(uImg, vec2(fract(u), 1.0 - v)).rgb, vec3(2.2)) * uEnvStr;
+  }
+  return mix(uSkyBot, uSkyTop, clamp(d.y * 0.5 + 0.5, 0.0, 1.0));
+}
 vec3 cosHemi(vec3 n){
   float r1 = rnd() * 6.2831853, r2 = rnd(), r = sqrt(r2);
   vec3 t = normalize(abs(n.x) > 0.5 ? cross(n, vec3(0.0, 1.0, 0.0)) : cross(n, vec3(1.0, 0.0, 0.0)));
@@ -256,7 +263,7 @@ vec3 sampleLight(vec3 ro, out vec3 Ld){
     vec3 dn, dc; float dk, dp; vec2 dm;
     float st = trace(so, Ld, left, false, dn, dc, dk, dp, dm);
     if (dk < 0.5) return lc * att * tr * uLN;
-    if (dk > 1.5 || structFinish(dm) < 3.5 || g == 4) return vec3(0.0);
+    if (dk > 1.5 || abs(structFinish(dm) - 4.0) > 0.5 || g == 4) return vec3(0.0); // only glass lets light through
     tr *= pow(clamp(dc, 0.0, 1.0), vec3(2.2)) * 0.9;
     so = so + Ld * (st + uEps * 4.0); left -= st + uEps * 4.0;
     if (left <= 0.0) return lc * att * tr * uLN;
@@ -271,11 +278,13 @@ void main(){
   hs = vec3(gl_FragCoord.xy, uFrame * 13.7 + 1.0);
   vec2 px = (gl_FragCoord.xy + vec2(rnd(), rnd()) - 0.5) / uRes * 2.0 - 1.0;
   vec3 dir = normalize(uFwd + uRight * px.x * uTanH * uAspect + uUp * px.y * uTanH);
-  vec3 ro = uEye, rd = dir;
+  vec3 ro0 = uEye;
+  if (uOrtho > 0.5) { dir = uFwd; ro0 = uEye + uRight * px.x * uOH * uAspect + uUp * px.y * uOH; } // parallel rays
+  vec3 ro = ro0, rd = dir;
   if (uAperture > 0.0) {
     float a = rnd() * 6.2831853, r = sqrt(rnd()) * uAperture;
-    vec3 fp = uEye + dir * (uFocus / dot(dir, uFwd));
-    ro = uEye + (uRight * cos(a) + uUp * sin(a)) * r;
+    vec3 fp = ro0 + dir * (uFocus / dot(dir, uFwd));
+    ro = ro0 + (uRight * cos(a) + uUp * sin(a)) * r;
     rd = normalize(fp - ro);
   }
   vec3 acc = vec3(0.0), thr = vec3(1.0);
@@ -291,7 +300,8 @@ void main(){
       if (tb < (kind < 0.5 ? 1e30 : t)) { acc += thr * (lc * 2.0 + vec3(0.5)); break; }
     }
     if (kind < 0.5) {
-      if (bnc == 0 && uBgSky < 0.5) acc += thr * invTone(mix(uBgBot, uBgTop, gl_FragCoord.y / uRes.y));
+      if (bnc == 0 && uImgBg > 0.5) acc += thr * invTone(texture2D(uImg, (gl_FragCoord.xy / uRes - 0.5) * uBgScale + 0.5).rgb);
+      else if (bnc == 0 && uBgSky < 0.5) acc += thr * invTone(mix(uBgBot, uBgTop, gl_FragCoord.y / uRes.y));
       else {
         acc += thr * sky(rd);
         if (spec && dot(rd, uSun) > uSunCos) acc += thr * uSunCol * uSunRad;
@@ -308,11 +318,13 @@ void main(){
       vec2 g = vec2(dot(p - C, U), dot(p - C, V)) / H.w;
       vec3 c = c1;
       if (Mm.x > 0.5 && Mm.x < 1.5) { vec2 f = floor(g); c = mod(f.x + f.y, 2.0) < 0.5 ? c1 : c2; }
+      else if (Mm.x > 2.5) c = uPlaneImg > 0.5 ? texture2D(uImg, vec2(g.x, -g.y)).rgb : c1;
       else if (Mm.x > 1.5) { vec2 f = abs(fract(g) - 0.5); c = 0.5 - max(f.x, f.y) < 0.04 ? c2 : c1; }
       alb = pow(c, vec3(2.2)); finish = Mm.y; rough = Mm.z; mstr = Mm.w;
     } else { alb = pow(clamp(col, 0.0, 1.0), vec3(2.2)); finish = structFinish(mp); }
     bool inside = dot(n, rd) > 0.0;
     vec3 nf = inside ? -n : n; // facing the incoming ray
+    if (finish > 4.5 && kind < 1.5) { acc += thr * alb * uGlow; break; } // glow: an emitter (found by every path, so it lights the scene)
     if (finish > 3.5 && kind < 1.5) { // glass
       float eta = inside ? uMatIor : 1.0 / uMatIor;
       float cosi = -dot(rd, nf);
@@ -352,7 +364,7 @@ void main(){
           vec3 dn, dc; float dk, dp; vec2 dm;
           float st = trace(so, L, 1e30, false, dn, dc, dk, dp, dm);
           if (dk < 0.5) { acc += thr * alb * uSunCol * ndl * tr; break; }
-          if (dk > 1.5 || structFinish(dm) < 3.5 || g == 4) break;
+          if (dk > 1.5 || abs(structFinish(dm) - 4.0) > 0.5 || g == 4) break;
           tr *= pow(clamp(dc, 0.0, 1.0), vec3(2.2)) * 0.9;
           so = so + L * (st + uEps * 4.0);
         }
@@ -506,13 +518,22 @@ export class PathTracer {
     const has = this.nItems > 0 && this.nodesTex;
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, has ? this.nodesTex.t : T.a.t); gl.uniform1i(u.uNodes, 1);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, has ? this.itemsTex.t : T.a.t); gl.uniform1i(u.uItems, 2);
+    { // the scene image (background, environment, plane texture)
+      const img = this.r.img, ok = !!img;
+      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, ok ? img.t : T.a.t); gl.uniform1i(u.uImg, 3);
+      gl.uniform1f(u.uImgBg, ok && o.imgBg ? 1 : 0); gl.uniform1f(u.uImgEnv, ok && o.imgEnv ? 1 : 0);
+      gl.uniform1f(u.uEnvStr, o.envStr ?? 1); gl.uniform1f(u.uEnvRot, (o.envRot ?? 0) / 360);
+      gl.uniform1f(u.uPlaneImg, ok ? 1 : 0);
+      if (ok) { const ia = img.w / img.h, va = T.w / T.h; gl.uniform2f(u.uBgScale, ia > va ? va / ia : 1, ia > va ? 1 : ia / va); }
+      gl.activeTexture(gl.TEXTURE0);
+    }
     gl.uniform2fv(u.uNodeDim, has ? this.nodesTex.dim : [1, 1]); gl.uniform2fv(u.uItemDim, has ? this.itemsTex.dim : [1, 1]);
     gl.uniform1f(u.uHasScene, has ? 1 : 0);
     gl.uniform2f(u.uRes, T.w, T.h);
     gl.uniform1f(u.uMaxIt, o.ptMaxIt || 4000);
     gl.uniform1f(u.uEps, bounds.radius * 2e-5);
     gl.uniform3fv(u.uEye, cam.eye); gl.uniform3fv(u.uFwd, cam.fwd); gl.uniform3fv(u.uRight, cam.right); gl.uniform3fv(u.uUp, cam.up);
-    gl.uniform1f(u.uTanH, cam.tanH); gl.uniform1f(u.uAspect, cam.aspect);
+    gl.uniform1f(u.uTanH, cam.tanH); gl.uniform1f(u.uAspect, cam.aspect); gl.uniform1f(u.uOrtho, cam.ortho ? 1 : 0); gl.uniform1f(u.uOH, cam.halfH || 1);
     gl.uniform1f(u.uAperture, (o.ptAperture || 0) * bounds.radius * 0.1);
     gl.uniform1f(u.uFocus, cam.focus);
     gl.uniform1f(u.uFrame, (this.frame++ % 100000) + Math.random());
@@ -533,7 +554,7 @@ export class PathTracer {
     gl.uniform3fv(u.uSkyBot, hexToRgb(o.ground || '#5d4c3d').map(x => x * amb));
     gl.uniform3fv(u.uBgTop, hexToRgb(o.bgTop || '#2b2f38')); gl.uniform3fv(u.uBgBot, hexToRgb(o.bgBot || '#0c0d11'));
     gl.uniform1f(u.uBgSky, o.ptBgSky ? 1 : 0);
-    gl.uniform1f(u.uMatFinish, FINISH_ID[o.ptFinish || 'matte'] ?? 0); gl.uniform1f(u.uMatRough, o.ptRough ?? 0.3); gl.uniform1f(u.uMatIor, o.ptIor ?? 1.5); gl.uniform1f(u.uShine, Math.min(1, Math.max(0, o.ptShine ?? 0.04)));
+    gl.uniform1f(u.uMatFinish, FINISH_ID[o.ptFinish || 'matte'] ?? 0); gl.uniform1f(u.uMatRough, o.ptRough ?? 0.3); gl.uniform1f(u.uMatIor, o.ptIor ?? 1.5); gl.uniform1f(u.uShine, Math.min(1, Math.max(0, o.ptShine ?? 0.04))); gl.uniform1f(u.uGlow, Math.max(0, o.glow ?? 3));
     const sm = o.shapeMat || {};
     gl.uniform1fv(u.uShapeMat, Array.from({ length: 11 }, (_, i) => { const f = sm[i]; return f && f !== 'default' ? (FINISH_ID[f] ?? -1) : -1; }));
     gl.uniform4fv(u.uPoly, this.poly);

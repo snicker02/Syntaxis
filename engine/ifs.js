@@ -20,8 +20,8 @@ import { PRIMS, PRIM_INDEX, PLATE_T } from './meshes.js';
 import { compileVar } from './variations.js';
 
 // Material codes stored in each instance's last slot (0 = default: shape table / global finish).
-export const MATERIALS = [['inherit', 'Default'], ['matte', 'Matte'], ['glossy', 'Glossy'], ['metal', 'Metal'], ['mirror', 'Mirror'], ['glass', 'Glass']];
-export const MAT_CODE = { inherit: 0, matte: 1, glossy: 2, metal: 3, mirror: 4, glass: 5 };
+export const MATERIALS = [['inherit', 'Default'], ['matte', 'Matte'], ['glossy', 'Glossy'], ['metal', 'Metal'], ['mirror', 'Mirror'], ['glass', 'Glass'], ['glow', 'Glow (emissive)']];
+export const MAT_CODE = { inherit: 0, matte: 1, glossy: 2, metal: 3, mirror: 4, glass: 5, glow: 6 };
 
 export { VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, varParams } from './variations.js';
 export const usesVariations = st => (st.mode === 'chaos' ? st.maps : rulesFor(st).flatMap(r => r.maps)).some(m => m.on && compileVar(m));
@@ -163,6 +163,21 @@ function affApply(A, o, pt, J) {
   }
 }
 
+// EisenScript colour pools for "color random": randomhue (full saturation and value), randomrgb, greyscale,
+// or list:#f00,#0f0,… (any CSS hex). Returns rnd → [h°, s, v].
+export const COLOR_POOLS = [['randomhue', 'Random hue'], ['randomrgb', 'Random RGB'], ['greyscale', 'Greyscale']];
+export function colorPool(spec) {
+  spec = String(spec || 'randomhue').toLowerCase();
+  if (spec === 'randomrgb') return r => rgbToHsv(r(), r(), r());
+  if (spec === 'greyscale' || spec === 'grayscale') return r => [0, 0, r()];
+  if (spec.startsWith('list:')) {
+    const L = spec.slice(5).split(',').map(x => x.trim()).filter(x => /^#[0-9a-f]{3}([0-9a-f]{3})?$/.test(x))
+      .map(x => (x.length === 4 ? '#' + [...x.slice(1)].map(c => c + c).join('') : x)).map(hsvOf);
+    if (L.length) return r => L[Math.min(L.length - 1, Math.floor(r() * L.length))];
+  }
+  return r => [r() * 360, 1, 1];
+}
+
 // ---------------------------------------------------------------- tree / graph
 function tree(st, buckets, res) {
   const vslots = [null]; // compiled variations of this run (index 0 = none)
@@ -183,6 +198,7 @@ function tree(st, buckets, res) {
   const rootPrim = PRIM_INDEX[st.prim] ?? 0;
   const mode = st.colorMode, blend = +st.blend;
   const lut = mode === 'index' ? gradLut(st) : mode === 'depth' ? gradLut(st, false) : null;
+  const pool = colorPool(st.pool);
   const plateIdx = PRIM_INDEX.plate, plateAbs = Math.max(0, +st.plateAbs || 0);
 
   let gid = 0;
@@ -363,6 +379,11 @@ function tree(st, buckets, res) {
           hsvToRgb(h, s, v, ca); const mh = R.hsv[j]; hsvToRgb(mh[0], mh[1], mh[2], cb);
           const hh = rgbToHsv(ca[0] + (cb[0] - ca[0]) * blend, ca[1] + (cb[1] - ca[1]) * blend, ca[2] + (cb[2] - ca[2]) * blend);
           nxt.C[c] = hh[0]; nxt.C[c + 1] = hh[1]; nxt.C[c + 2] = hh[2];
+        } else if (m.rndc) { // EisenScript "color random": a colour from the pool, then this map's hue/sat/b
+          const pc = pool(rnd);
+          nxt.C[c] = pc[0] + m.hue;
+          nxt.C[c + 1] = Math.min(1, Math.max(0, pc[1] * m.sat));
+          nxt.C[c + 2] = Math.min(1, Math.max(0, pc[2] * m.bri));
         } else if (m.setc) { // EisenScript "color X": set the colour, then this map's hue/sat/b
           const mh = R.hsv[j];
           nxt.C[c] = mh[0] + m.hue;

@@ -19,7 +19,7 @@ import { PRIMS } from './meshes.js';
 import { VARIATIONS, VAR_BY_ID } from './ifs.js';
 
 const PRIM_IDS = PRIMS.map(p => p.id);
-const MATS = ['inherit', 'matte', 'glossy', 'metal', 'mirror', 'glass'];
+const MATS = ['inherit', 'matte', 'glossy', 'metal', 'mirror', 'glass', 'glow'];
 const fmt = v => { const r = +(+v).toFixed(6); return Object.is(r, -0) ? '0' : String(r); };
 const safeName = (n, i) => { const s = String(n || '').replace(/[^A-Za-z0-9_]/g, ''); return /^[A-Za-z_]/.test(s) ? s : 'R' + (i + 1); };
 
@@ -53,7 +53,8 @@ function trBlock(m, opts) {
   if (m.hue) t.push('hue ' + fmt(m.hue));
   if (m.sat !== 1) t.push('sat ' + fmt(m.sat));
   if (m.bri !== 1) t.push('b ' + fmt(m.bri));
-  if (m.setc) t.push('color ' + m.color);
+  if (m.rndc) t.push('color random');
+  else if (m.setc) t.push('color ' + m.color);
   if (m.cb > 0) t.push(`blend ${m.color} ${fmt(m.cb)}`);
   if (!m.setc && !(m.cb > 0) && m.color && m.color.toLowerCase() !== '#ffffff') t.push('mapcolor ' + m.color);
   if ((m.vari && m.vari !== 'linear') || m.vamt) {
@@ -87,6 +88,7 @@ export function serialize(st) {
     L.push(`set ${k} ${kind === 'num' ? fmt(v) : kind === 'bool' ? (v ? 'true' : 'false') : v}`);
   }
   if (st.jitR || st.jitS) L.push(`set jitter ${fmt(st.jitR || 0)} ${fmt(st.jitS || 0)}`);
+  if (st.pool && st.pool !== 'randomhue') L.push('set colorpool ' + st.pool);
   if (st.grad && st.grad.stops && st.grad.stops.length) L.push(`set gradient "${String(st.grad.name || 'gradient').replace(/"/g, "'")}" ${st.grad.stops.map(([t, c]) => `${fmt(t)} ${c}`).join('  ')}`);
   if ((st.copies | 0) > 1) {
     const c = st.copyMap || {};
@@ -184,7 +186,7 @@ export function parse(src, prev) {
         case 'hue': case 'h': m.hue = num('hue'); break;
         case 'sat': m.sat = num('sat'); break;
         case 'b': case 'brightness': m.bri = num('b'); break;
-        case 'color': m.color = hex('color'); m.setc = true; break;
+        case 'color': if (String(peek()).toLowerCase() === 'random') { next(); m.rndc = true; m.setc = false; } else { m.color = hex('color'); m.setc = true; m.rndc = false; } break;
         case 'blend': m.color = hex('blend'); m.cb = num('blend amount'); break;
         case 'mapcolor': m.color = hex('mapcolor'); break;
         case 'var': {
@@ -227,6 +229,12 @@ export function parse(src, prev) {
           while (isNum(peek())) stops.push([num('gradient position'), hex('gradient colour')]);
           if (stops.length < 2) fail('set gradient: needs at least two "position #colour" pairs', l);
           st.grad = { name, stops };
+          continue;
+        }
+        if (key === 'colorpool') { // EisenScript colour pool for "color random"
+          const v = String(next() || '').toLowerCase();
+          if (!/^(randomhue|randomrgb|greyscale|grayscale|list:\S+)$/.test(v)) fail('set colorpool: randomhue, randomrgb, greyscale or list:#hex,#hex,…', l);
+          st.pool = v === 'grayscale' ? 'greyscale' : v;
           continue;
         }
         if (key === 'copytransform') {
@@ -341,6 +349,7 @@ rule Name [pick one] [draw leaf|always|never] [prim plate]
 
 transform:  x y z  rx ry rz  s k  |  s kx ky kz  |  invert x y z r
             m a b c  d e f  g h i   (matrix row by row, replaces rx ry rz s; shear from the triangles)
-colour:     hue 10   sat 1.1   b .95   color #hex   blend #hex .02
+colour:     hue 10   sat 1.1   b .95   color #hex   color random   blend #hex .02
+            (set colorpool randomhue | randomrgb | greyscale | list:#f00,#0f0,#00f   for color random)
             mapcolor #hex      var twist .5   (bend)   var waves .4 ampx .5 freqx 6   (with parameters)
 w = weight (pick one / chaos)   p = branch probability   off = disabled`;

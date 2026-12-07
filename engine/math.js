@@ -112,6 +112,10 @@ export function m4Perspective(fovy, aspect, near, far) {
   const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
   return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
 }
+export function m4Ortho(halfW, halfH, near, far) {
+  const nf = 1 / (near - far);
+  return new Float32Array([1 / halfW, 0, 0, 0, 0, 1 / halfH, 0, 0, 0, 0, 2 * nf, 0, 0, 0, (far + near) * nf, 1]);
+}
 export function m4LookAt(e, c, up) {
   let zx = e[0] - c[0], zy = e[1] - c[1], zz = e[2] - c[2];
   let l = Math.hypot(zx, zy, zz) || 1; zx /= l; zy /= l; zz /= l;

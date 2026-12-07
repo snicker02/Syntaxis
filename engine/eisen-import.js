@@ -3,7 +3,9 @@
 //
 // Supported: rules (with w / weight, maxdepth / md, "> fallback"), ambiguous rules (several definitions =
 // random choice by weight), transformation loops "N * { … }", nested loops, x y z rx ry rz s (1 or 3) fx fy fz m,
-// hue/h sat b/brightness color blend, primitives, set maxdepth/maxobjects/minsize/seed/background.
+// hue/h sat b/brightness color blend, color random + set colorpool, alpha (→ glass), primitives with their own
+// transforms (placed through small leaf rules), triangle[…] (an exactly flattened tetrahedron),
+// set maxdepth/maxobjects/minsize/seed/background.
 // Each EisenScript transform block is composed in order and decomposed into Syntaxis's
 // { x y z rx ry rz s } form (exact for rotations, uniform scales and scales applied last).
 
@@ -13,9 +15,28 @@ import { setMapLinear } from './math.js';
 const PRIM_MAP = {
   box: 'box', sphere: 'sphere', cylinder: 'cylinder', cone: 'cone', torus: 'torus', grid: 'frame',
   tetra: 'tetra', tetrahedron: 'tetra', octa: 'octa', octahedron: 'octa', icosa: 'icosa', icosahedron: 'icosa',
-  dot: 'sphere', point: 'sphere', line: 'cylinder',
+  dot: 'sphere', point: 'sphere', line: 'cylinder', triangle: 'tetra',
 };
-const SKIP_PRIMS = new Set(['triangle', 'mesh', 'cmesh', 'template', 'cgrid', 'cbox']);
+// Structure Synth's triangle[x,y,z;x,y,z;x,y,z]: the tetrahedron primitive squashed (exactly, by an affine map) onto the
+// triangle, its fourth corner a hair above the middle — flat, double-sided and lit in both renderers.
+const TET = [[.5, .5, .5], [.5, -.5, -.5], [-.5, .5, -.5], [-.5, -.5, .5]];
+function triAffine(P) {
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], crs = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const e1 = sub(P[1], P[0]), e2 = sub(P[2], P[0]), n = crs(e1, e2), nl = Math.hypot(...n);
+  if (!(nl > 1e-12)) return null;
+  const size = Math.max(Math.hypot(...e1), Math.hypot(...e2)), k = 0.004 * size / nl;
+  const P3 = [0, 1, 2].map(i => (P[0][i] + P[1][i] + P[2][i]) / 3 + n[i] * k);
+  // L·(Vj − V0) = Pj − P0 for j = 1..3  →  L = Pd · Vd⁻¹
+  const Vd = [1, 2, 3].map(j => sub(TET[j], TET[0])), Pd = [sub(P[1], P[0]), sub(P[2], P[0]), sub(P3, P[0])];
+  const [a, b, c] = Vd, det = a[0] * (b[1] * c[2] - b[2] * c[1]) - b[0] * (a[1] * c[2] - a[2] * c[1]) + c[0] * (a[1] * b[2] - a[2] * b[1]);
+  // inverse of the matrix whose columns are a, b, c (rows of the inverse = cross products / det)
+  const r0 = crs(b, c).map(v => v / det), r1 = crs(c, a).map(v => v / det), r2 = crs(a, b).map(v => v / det);
+  const L = new Array(9); // column-major: L[3*col + row]
+  for (let col = 0; col < 3; col++) for (let row = 0; row < 3; row++) L[3 * col + row] = Pd[0][row] * r0[col] + Pd[1][row] * r1[col] + Pd[2][row] * r2[col];
+  const t = [0, 1, 2].map(i => P[0][i] - (L[i] * TET[0][0] + L[3 + i] * TET[0][1] + L[6 + i] * TET[0][2]));
+  return [...L, ...t];
+}
+const SKIP_PRIMS = new Set(['mesh', 'cmesh', 'template', 'cgrid', 'cbox']);
 const BASIC_COLORS = { red: '#ff0000', green: '#008000', blue: '#0000ff', white: '#ffffff', black: '#000000', yellow: '#ffff00', cyan: '#00ffff', magenta: '#ff00ff', orange: '#ffa500', purple: '#800080', grey: '#808080', gray: '#808080' };
 
 const isNum = t => t != null && /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t);
@@ -75,7 +96,7 @@ export function importEisen(src, colorOf) {
   const notes = new Set();
   const col = name => {
     if (!name) return '#ffffff';
-    if (name === 'random') return '#' + Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0');
+    if (name === 'random') return 'random';
     if (/^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(name)) return name.length === 4 ? '#' + name.slice(1).split('').map(c => c + c).join('') : name.toLowerCase();
     const r = colorOf ? colorOf(name) : BASIC_COLORS[name.toLowerCase()];
     if (!r) { notes.add(`unknown colour "${name}" → white`); return '#ffffff'; }
@@ -103,8 +124,8 @@ export function importEisen(src, colorOf) {
         }
         case 'fx': case 'fy': case 'fz': ops.push([k]); break;
         case 'm': { const v = []; for (let i = 0; i < 9; i++) v.push(num()); ops.push(['m', v]); break; }
-        case 'color': ops.push(['color', col(next())]); break;
-        case 'blend': { const c = col(next()); ops.push(['blend', c, num()]); break; }
+        case 'color': { const c = col(next()); ops.push(c === 'random' ? ['crand'] : ['color', c]); break; }
+        case 'blend': { let c = col(next()); if (c === 'random') c = '#ffffff'; ops.push(['blend', c, num()]); break; }
         default: notes.add(`transform "${k}" is not supported (ignored)`);
       }
     }
@@ -119,7 +140,8 @@ export function importEisen(src, colorOf) {
       else break;
     }
     const target = next();
-    return { loops, target };
+    const args = peek() && peek().startsWith('[') ? next() : null; // triangle[…]
+    return { loops, target, args };
   };
   const isPrim = t => t && (PRIM_MAP[t.toLowerCase()] || SKIP_PRIMS.has(t.toLowerCase()) || /^(box|sphere|grid|line|dot|point|cylinder|triangle|mesh)::/i.test(t));
 
@@ -154,7 +176,7 @@ export function importEisen(src, colorOf) {
 
   // ---- compose an action's loops into frames (+ accumulated colour ops)
   const framesOf = loops => {
-    let frames = [{ M: I(), hue: 0, sat: 1, bri: 1, color: null, cb: 0, blendColor: null }];
+    let frames = [{ M: I(), hue: 0, sat: 1, bri: 1, color: null, cb: 0, blendColor: null, rndc: false, alpha: 1 }];
     for (const L of loops) {
       const out = [];
       for (const f of frames) {
@@ -171,9 +193,10 @@ export function importEisen(src, colorOf) {
             else if (k === 'hue' || k === 'h') cur.hue += op[1];
             else if (k === 'sat') cur.sat *= op[1];
             else if (k === 'b' || k === 'brightness') cur.bri *= op[1];
-            else if (k === 'color') { cur.color = op[1]; cur.hue = 0; cur.sat = 1; cur.bri = 1; }
+            else if (k === 'color') { cur.color = op[1]; cur.rndc = false; cur.hue = 0; cur.sat = 1; cur.bri = 1; }
+            else if (k === 'crand') { cur.rndc = true; cur.color = null; cur.hue = 0; cur.sat = 1; cur.bri = 1; }
             else if (k === 'blend') { cur.blendColor = op[1]; cur.cb = Math.min(1, cur.cb + op[2]); }
-            else if (k === 'a' || k === 'alpha') notes.add('alpha is not supported (ignored)');
+            else if (k === 'a' || k === 'alpha') cur.alpha *= op[1];
           }
           if (L.n > 1 || loops.length > 1) out.push(cur); else out.push(cur);
         }
@@ -182,18 +205,22 @@ export function importEisen(src, colorOf) {
     }
     return frames;
   };
-  const toMap = (fr, target, w = 1) => {
+  let usedRandom = false;
+  const toMap = (fr, target, w = 1, quiet = false) => {
     const d = decompose(fr.M);
     const m = Object.assign({}, MAP_DEFAULT, d, { lock: d.sx === d.sy && d.sy === d.sz, target, w, hue: fr.hue, sat: fr.sat, bri: fr.bri });
     delete m.exact;
+    if (fr.alpha < 0.999) { m.material = 'glass'; notes.add('alpha (transparency) became the Glass material'); }
     // shear (a non-uniform scale before a rotation, or an "m" matrix) is kept exactly as the map's own matrix
-    if (!d.exact) { setMapLinear(m, fr.M.slice(0, 9)); notes.add('a sheared transform was kept as a matrix (m)'); }
-    if (fr.color) { m.color = fr.color; m.setc = true; if (fr.blendColor) notes.add('a block with both color and blend keeps the color'); }
+    if (!d.exact) { setMapLinear(m, fr.M.slice(0, 9)); if (!quiet) notes.add('a sheared transform was kept as a matrix (m)'); }
+    if (fr.rndc) { m.rndc = true; usedRandom = true; }
+    else if (fr.color) { m.color = fr.color; m.setc = true; if (fr.blendColor) notes.add('a block with both color and blend keeps the color'); }
     else if (fr.blendColor) { m.color = fr.blendColor; m.cb = fr.cb; }
     return m;
   };
   const primOf = a => {
     const id = a.target.toLowerCase().split('::')[0];
+    if (id === 'triangle') { notes.add('a triangle inside a random-choice rule was skipped'); return null; }
     if (SKIP_PRIMS.has(id)) { notes.add(`primitive "${id}" is not supported (skipped)`); return null; }
     if (id === 'dot' || id === 'point') notes.add('dot/point became a small sphere');
     if (id === 'line') notes.add('line became a thin cylinder');
@@ -260,11 +287,49 @@ export function importEisen(src, colorOf) {
   const tgt = name => { if (!index.has(name)) { missing.add(name); return -1; } return idx(name); };
   const fallbackOf = def => (def.fallback != null ? (index.has(def.fallback) ? idx(def.fallback) : (missing.add(def.fallback), -1)) : -1);
 
+  // A primitive with only a scale (and no colour change) is drawn by its rule itself; anything else — offsets,
+  // rotations, loops, colours, triangles, a second primitive — is drawn through a small leaf rule reached by a map.
+  const plainPrim = a => {
+    const id = a.target.toLowerCase().split('::')[0];
+    if (id === 'triangle' || SKIP_PRIMS.has(id)) return false;
+    if (!a.loops.length) return true;
+    const fr = framesOf(a.loops);
+    if (fr.length > 1 || fr[0].color || fr[0].rndc || fr[0].hue || fr[0].blendColor || fr[0].alpha < 0.999 || fr[0].sat !== 1 || fr[0].bri !== 1) return false;
+    const d = decompose(fr[0].M);
+    return d.exact && Math.abs(d.tx) + Math.abs(d.ty) + Math.abs(d.tz) + Math.abs(d.rx) + Math.abs(d.ry) + Math.abs(d.rz) < 1e-6;
+  };
+  const leafCache = new Map();
+  const leafRule = id => { // one shared leaf rule per primitive kind
+    if (leafCache.has(id)) return leafCache.get(id);
+    const k = n++;
+    let shapeScale = id === 'dot' || id === 'point' ? .1 : 1, shapeStretch = 1;
+    if (id === 'line') { shapeScale = .08; shapeStretch = 12; }
+    out[k] = Object.assign({}, RULE_DEFAULT, { name: 'draw_' + id, maps: [], draw: 'always', prim: PRIM_MAP[id], shapeScale, shapeStretch, pick: 'all' });
+    leafCache.set(id, k); usedLeaves = true;
+    return k;
+  };
+  const primMaps = a => {
+    const id = a.target.toLowerCase().split('::')[0];
+    if (SKIP_PRIMS.has(id)) { notes.add(`primitive "${id}" is not supported (skipped)`); return []; }
+    let pre = null;
+    if (id === 'triangle') {
+      const P = (a.args || '').replace(/^\[|\]$/g, '').split(';').map(v => v.split(',').map(Number));
+      if (P.length !== 3 || P.some(v => v.length !== 3 || v.some(x => !isFinite(x)))) { notes.add('a triangle without three x,y,z corners was skipped'); return []; }
+      pre = triAffine(P); if (!pre) { notes.add('a zero-area triangle was skipped'); return []; }
+      notes.add('triangles became flattened tetrahedra');
+    }
+    if (id === 'dot' || id === 'point') notes.add('dot/point became a small sphere');
+    if (id === 'line') notes.add('line became a thin cylinder');
+    const t = leafRule(id);
+    return framesOf(a.loops).map(fr => toMap(pre ? Object.assign({}, fr, { M: mul(fr.M, pre) }) : fr, t, 1, !!pre));
+  };
+  let usedLeaves = false;
   const bodyRule = (name, def) => {
     const prims = def.body.filter(a => isPrim(a.target)), calls = def.body.filter(a => !isPrim(a.target));
-    if (prims.length > 1) notes.add(`rule ${name} draws several primitives — only the first is kept`);
-    const pr = prims.length ? primOf(prims[0]) : null;
+    const own = prims.length && plainPrim(prims[0]) ? prims[0] : null;
+    const pr = own ? primOf(own) : null;
     const maps = [];
+    for (const a of prims) if (a !== own) maps.push(...primMaps(a));
     for (const a of calls) {
       const t = tgt(a.target); if (t < 0) continue;
       for (const fr of framesOf(a.loops)) maps.push(toMap(fr, t));
@@ -306,20 +371,31 @@ export function importEisen(src, colorOf) {
   }
   if (missing.size) notes.add(`undefined rule(s) skipped: ${[...missing].join(', ')}`);
 
+  function poolOf() {
+    const v = sets.colorpool && sets.colorpool[0] ? String(sets.colorpool[0]).toLowerCase() : 'randomhue';
+    if (v === 'randomhue' || v === 'randomrgb') return v;
+    if (v === 'greyscale' || v === 'grayscale') return 'greyscale';
+    if (v.startsWith('list:')) {
+      const L = v.slice(5).split(',').map(x => col(x.trim())).filter(x => x !== 'random');
+      return L.length ? 'list:' + L.join(',') : 'randomhue';
+    }
+    if (v.startsWith('image:')) notes.add('colorpool image: is not supported — using random hues');
+    return 'randomhue';
+  }
   const num = (k, d) => (sets[k] && isNum(sets[k][0]) ? parseFloat(sets[k][0]) : d);
   const anyHop = plan.some(P => P.kind === 'hop');
   const md = Math.min(1000, Math.max(1, Math.round(num('maxdepth', 1000))));
   if (!sets.maxdepth) notes.add('no maxdepth set — using Structure Synth’s default of 1000');
   const state = Object.assign(JSON.parse(JSON.stringify(STATE_DEFAULT)), {
-    name: 'Imported', mode: 'graph', depth: anyHop ? Math.min(1000, md * 2) : md,
+    name: 'Imported', mode: 'graph', depth: Math.min(1001, (anyHop ? Math.min(1000, md * 2) : md) + (usedLeaves ? 1 : 0)),
     maxObjects: Math.max(1000, Math.min(1000000, Math.round(num('maxobjects', 200000)))),
     minSize: num('minsize', 0.2), seed: Math.max(1, Math.round(num('seed', 1))) || 1,
     colorMode: 'hsv', base, prim: 'box', primScale: 1, primAspect: 1, detail: 12,
-    copies, copyMap, rules: out, maps: (out[0] ? out[0].maps : []).map(m => Object.assign({}, m, { target: 0 })),
+    copies, copyMap, rules: out, pool: poolOf(), maps: (out[0] ? out[0].maps : []).map(m => Object.assign({}, m, { target: 0 })),
   });
   if (!sets.minsize) notes.add('no minsize set — using Structure Synth’s default of 0.2');
   const bg = sets.background && sets.background[0] ? col(sets.background[0]) : null;
-  const ignored = Object.keys(sets).filter(k => !['maxdepth', 'maxobjects', 'minsize', 'seed', 'background', 'maxsize'].includes(k));
+  const ignored = Object.keys(sets).filter(k => !['maxdepth', 'maxobjects', 'minsize', 'seed', 'background', 'maxsize', 'colorpool'].includes(k));
   if (ignored.length) notes.add(`set ${ignored.join(', ')} ignored`);
   return { state, background: bg, notes: [...notes] };
 }
