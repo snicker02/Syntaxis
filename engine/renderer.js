@@ -100,6 +100,7 @@ varying vec3 vW; varying vec2 vUV;
 uniform vec3 uN, uEye, uL, uSky, uGround, uCol1, uCol2, uBgTop, uBgBot, uFogCol;
 uniform float uPat, uCell, uAmb, uKey, uRefl, uSpec, uMode, uFog, uFogStart, uFogScale;
 uniform float uLN; uniform vec3 uLP[4], uLC[4], uLR[4];
+uniform sampler2D uImg; uniform float uImgOn; // the scene image, tiled when the pattern is 'image'
 void main(){
   vec3 V = normalize(uEye - vW);
   if (uMode < 0.5) { // environment fill behind reflections
@@ -110,6 +111,7 @@ void main(){
   vec2 g = vUV / uCell;
   vec3 c = uCol1;
   if (uPat > 0.5 && uPat < 1.5) { vec2 f = floor(g); c = mod(f.x + f.y, 2.0) < 0.5 ? uCol1 : uCol2; }
+  else if (uPat > 2.5) c = uImgOn > 0.5 ? texture2D(uImg, vec2(g.x, -g.y)).rgb : uCol1;
   else if (uPat > 1.5) { vec2 f = abs(fract(g) - 0.5); float e = 0.5 - max(f.x, f.y); c = e < 0.04 ? uCol2 : uCol1; }
   vec3 alb = pow(c, vec3(2.2));
   float ndl = max(dot(uN, uL), 0.0);
@@ -178,11 +180,12 @@ uniform sampler2D uCol, uAO, uDepth;
 uniform vec2 uTexel;
 uniform float uUseAO, uAoStr, uNear, uFar, uFog, uFogStart, uFogScale, uBloom, uBloomR;
 uniform vec3 uBgTop, uBgBot;
+uniform sampler2D uImg; uniform float uBgImg; uniform vec2 uBgScale; // the scene image as background ('cover' fit)
 float lin(float d){ float z=d*2.0-1.0; return 2.0*uNear*uFar/(uFar+uNear - z*(uFar-uNear)); }
 // colour target alpha: 1 solid, 0.5 glow (with depth), else glass coverage over nothing (no depth)
 float isGlow(vec2 uv){ float a = texture2D(uCol, uv).a; return (a > 0.25 && a < 0.75 && texture2D(uDepth, uv).r < 1.0) ? 1.0 : 0.0; }
 void main(){
-  vec3 bg = mix(uBgBot, uBgTop, vUv.y);
+  vec3 bg = uBgImg > 0.5 ? texture2D(uImg, (vUv - 0.5) * uBgScale + 0.5).rgb : mix(uBgBot, uBgTop, vUv.y);
   vec3 bloom = vec3(0.0);
   if (uBloom > 0.0) { // glow parts spill light around them: a golden-angle spiral of taps
     for (int i = 0; i < 24; i++) {
@@ -483,6 +486,8 @@ export class Renderer {
     gl.uniform1f(C.u.uNear, cam.near); gl.uniform1f(C.u.uFar, cam.far);
     gl.uniform1f(C.u.uFog, o.fog || 0); gl.uniform1f(C.u.uFogStart, fogStart); gl.uniform1f(C.u.uFogScale, fogScale);
     gl.uniform3fv(C.u.uBgTop, bgTop); gl.uniform3fv(C.u.uBgBot, bgBot);
+    this.bindImage(C, 3, !!o.imgBg);
+    if (o.imgBg && this.img) { const ia = this.img.w / this.img.h, va = fw / fh; gl.uniform2f(C.u.uBgScale, ia > va ? va / ia : 1, ia > va ? 1 : ia / va); }
     gl.uniform1f(C.u.uBloom, o.anyGlow ? Math.max(0, o.bloom ?? 0.8) : 0); gl.uniform1f(C.u.uBloomR, Math.max(1, (o.bloomR ?? 18) * fh / 900));
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.activeTexture(gl.TEXTURE0);
@@ -573,6 +578,7 @@ export class Renderer {
     gl.uniform3fv(P.u.uCol1, hexToRgb(p.color)); gl.uniform3fv(P.u.uCol2, hexToRgb(p.color2));
     gl.uniform3fv(P.u.uBgTop, ctx.bgTop); gl.uniform3fv(P.u.uBgBot, ctx.bgBot);
     gl.uniform1f(P.u.uPat, PATTERN_ID[p.pattern] || 0);
+    this.bindImage(P, 4, p.pattern === 'image');
     gl.uniform1f(P.u.uCell, Math.max(1e-6, 2 * g.hu / Math.max(1, p.scale)));
     gl.uniform1f(P.u.uAmb, o.amb ?? 0.5); gl.uniform1f(P.u.uKey, o.key ?? 1);
     gl.uniform1f(P.u.uRefl, refl); gl.uniform1f(P.u.uSpec, p.finish === 'matte' ? 0 : p.finish === 'glossy' ? 0.35 : 0.6);
@@ -583,6 +589,32 @@ export class Renderer {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
+  // the scene image (background, path-traced environment, plane texture): padded to a power of two so it can tile
+  setImage(src) {
+    const gl = this.gl;
+    if (this.img) { gl.deleteTexture(this.img.t); this.img = null; }
+    if (!src) return;
+    const max = Math.min(4096, this.maxTex), p2 = v => Math.min(max, 2 ** Math.round(Math.log2(Math.max(2, v))));
+    const w = p2(src.width), h = p2(src.height), c = document.createElement('canvas'); c.width = w; c.height = h;
+    c.getContext('2d').drawImage(src, 0, 0, w, h);
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, c);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    this.img = { t, w: src.width, h: src.height };
+  }
+  bindImage(S, unit, on) {
+    const gl = this.gl, ok = on && !!this.img;
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, ok ? this.img.t : null);
+    gl.uniform1i(S.u.uImg, unit);
+    if (S.u.uImgOn !== undefined) gl.uniform1f(S.u.uImgOn, ok ? 1 : 0);
+    if (S.u.uBgImg !== undefined) gl.uniform1f(S.u.uBgImg, ok ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE0);
+  }
   lightUniforms(S, ctx) {
     const gl = this.gl, Lw = ctx.lightsW;
     gl.uniform1f(S.u.uLN, Lw ? Lw.n : 0);

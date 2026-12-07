@@ -19,6 +19,7 @@ const PT_FS = `
 precision highp float;
 varying vec2 vUv;
 uniform sampler2D uNodes, uItems, uPrev;
+uniform sampler2D uImg; uniform float uImgBg, uImgEnv, uEnvStr, uEnvRot, uPlaneImg; uniform vec2 uBgScale; // the scene image
 uniform vec2 uNodeDim, uItemDim, uRes;
 uniform float uHasScene, uMaxIt, uEps;
 uniform vec3 uEye, uFwd, uRight, uUp;
@@ -214,7 +215,13 @@ float structFinish(vec2 mp){
   for (int i = 0; i < 11; i++) if (float(i) == mp.y && uShapeMat[i] > -0.5) f = uShapeMat[i];
   return f;
 }
-vec3 sky(vec3 d){ return mix(uSkyBot, uSkyTop, clamp(d.y * 0.5 + 0.5, 0.0, 1.0)); }
+vec3 sky(vec3 d){
+  if (uImgEnv > 0.5) { // equirectangular environment: longitude around Y (turned by uEnvRot), latitude up
+    float u = atan(d.z, d.x) / 6.2831853 + 0.5 + uEnvRot, v = acos(clamp(d.y, -1.0, 1.0)) / 3.1415927;
+    return pow(texture2D(uImg, vec2(fract(u), 1.0 - v)).rgb, vec3(2.2)) * uEnvStr;
+  }
+  return mix(uSkyBot, uSkyTop, clamp(d.y * 0.5 + 0.5, 0.0, 1.0));
+}
 vec3 cosHemi(vec3 n){
   float r1 = rnd() * 6.2831853, r2 = rnd(), r = sqrt(r2);
   vec3 t = normalize(abs(n.x) > 0.5 ? cross(n, vec3(0.0, 1.0, 0.0)) : cross(n, vec3(1.0, 0.0, 0.0)));
@@ -291,7 +298,8 @@ void main(){
       if (tb < (kind < 0.5 ? 1e30 : t)) { acc += thr * (lc * 2.0 + vec3(0.5)); break; }
     }
     if (kind < 0.5) {
-      if (bnc == 0 && uBgSky < 0.5) acc += thr * invTone(mix(uBgBot, uBgTop, gl_FragCoord.y / uRes.y));
+      if (bnc == 0 && uImgBg > 0.5) acc += thr * invTone(texture2D(uImg, (gl_FragCoord.xy / uRes - 0.5) * uBgScale + 0.5).rgb);
+      else if (bnc == 0 && uBgSky < 0.5) acc += thr * invTone(mix(uBgBot, uBgTop, gl_FragCoord.y / uRes.y));
       else {
         acc += thr * sky(rd);
         if (spec && dot(rd, uSun) > uSunCos) acc += thr * uSunCol * uSunRad;
@@ -308,6 +316,7 @@ void main(){
       vec2 g = vec2(dot(p - C, U), dot(p - C, V)) / H.w;
       vec3 c = c1;
       if (Mm.x > 0.5 && Mm.x < 1.5) { vec2 f = floor(g); c = mod(f.x + f.y, 2.0) < 0.5 ? c1 : c2; }
+      else if (Mm.x > 2.5) c = uPlaneImg > 0.5 ? texture2D(uImg, vec2(g.x, -g.y)).rgb : c1;
       else if (Mm.x > 1.5) { vec2 f = abs(fract(g) - 0.5); c = 0.5 - max(f.x, f.y) < 0.04 ? c2 : c1; }
       alb = pow(c, vec3(2.2)); finish = Mm.y; rough = Mm.z; mstr = Mm.w;
     } else { alb = pow(clamp(col, 0.0, 1.0), vec3(2.2)); finish = structFinish(mp); }
@@ -507,6 +516,15 @@ export class PathTracer {
     const has = this.nItems > 0 && this.nodesTex;
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, has ? this.nodesTex.t : T.a.t); gl.uniform1i(u.uNodes, 1);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, has ? this.itemsTex.t : T.a.t); gl.uniform1i(u.uItems, 2);
+    { // the scene image (background, environment, plane texture)
+      const img = this.r.img, ok = !!img;
+      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, ok ? img.t : T.a.t); gl.uniform1i(u.uImg, 3);
+      gl.uniform1f(u.uImgBg, ok && o.imgBg ? 1 : 0); gl.uniform1f(u.uImgEnv, ok && o.imgEnv ? 1 : 0);
+      gl.uniform1f(u.uEnvStr, o.envStr ?? 1); gl.uniform1f(u.uEnvRot, (o.envRot ?? 0) / 360);
+      gl.uniform1f(u.uPlaneImg, ok ? 1 : 0);
+      if (ok) { const ia = img.w / img.h, va = T.w / T.h; gl.uniform2f(u.uBgScale, ia > va ? va / ia : 1, ia > va ? 1 : ia / va); }
+      gl.activeTexture(gl.TEXTURE0);
+    }
     gl.uniform2fv(u.uNodeDim, has ? this.nodesTex.dim : [1, 1]); gl.uniform2fv(u.uItemDim, has ? this.itemsTex.dim : [1, 1]);
     gl.uniform1f(u.uHasScene, has ? 1 : 0);
     gl.uniform2f(u.uRes, T.w, T.h);

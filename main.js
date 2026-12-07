@@ -35,7 +35,7 @@ const RENDER_DEFAULT = {
   flameBright: 1.2, flameGamma: 2.4, flameVib: 1, flameFade: 0.6, flameSpp: coarse ? 20 : 48, flameExportSpp: 40,
   solidRes: 128, solidDilate: 1, solidSmooth: 1, solidTiny: true, viewSolid: true,
   renderer: 'raster', planes: planeDefaults(), shapeMat: {}, lights: [], showLights: true, lightGap: 0.15,
-  ptFinish: 'matte', ptRough: 0.3, ptIor: 1.5, ptShine: 0.04, glow: 3, bloom: 0.8, bloomR: 18, ptBounces: 5, ptSpp: 256, ptSun: 1, ptSoft: 3, ptSky: 1, ptExposure: 1,
+  ptFinish: 'matte', ptRough: 0.3, ptIor: 1.5, ptShine: 0.04, glow: 3, bloom: 0.8, bloomR: 18, imgBg: false, imgEnv: false, envStr: 1, envRot: 0, ptBounces: 5, ptSpp: 256, ptSun: 1, ptSoft: 3, ptSky: 1, ptExposure: 1,
   ptAperture: 0, ptFocus: 1, ptFocusPt: null, ptFocusMark: true, ptBgSky: false, ptBands: coarse ? 8 : 4, ptScale: coarse ? 0.5 : 1, ptClamp: 20, ptMaxIt: 4000, ptExportSpp: 256,
 };
 function loadRender(saved) {
@@ -1087,6 +1087,47 @@ function buildScene() {
   if (p.finish === 'mirror' || p.finish === 'metal') slider(b, cur, 'mirror', 'Reflectivity', 0, 1, 0.01, 'live');
   if (p.finish !== 'matte') slider(b, cur, 'rough', 'Roughness', 0, 1, 0.01, 'live', { title: 'Blurry reflections (path tracer)' });
   buildLights(b);
+  buildSceneImage(b);
+}
+
+// ------------------------------------------------------------------ scene image (from the shelf, a file or a drop)
+// One image, used as the background, as the path tracer's environment (equirectangular panorama) and/or as a plane
+// texture (pattern "Image"). Kept in this browser (IndexedDB) so it survives a reload; not part of presets.
+let sceneImg = null, sceneImgName = '';
+const idb = (mode, fn) => new Promise((res, rej) => {
+  const rq = indexedDB.open('syntaxis', 1);
+  rq.onupgradeneeded = () => rq.result.createObjectStore('kv');
+  rq.onerror = () => rej(rq.error);
+  rq.onsuccess = () => { const tx = rq.result.transaction('kv', mode), r = fn(tx.objectStore('kv')); tx.oncomplete = () => res(r && r.result); tx.onerror = () => rej(tx.error); };
+});
+async function setSceneImage(blob, name, persist = true) {
+  if (!blob) { sceneImg = null; sceneImgName = ''; renderer.setImage(null); if (persist) idb('readwrite', st => st.delete('sceneImage')).catch(() => {}); }
+  else {
+    const bmp = await createImageBitmap(blob);
+    sceneImg = bmp; sceneImgName = name || 'image';
+    renderer.setImage(bmp);
+    if (persist) idb('readwrite', st => st.put({ blob, name: sceneImgName }, 'sceneImage')).catch(() => {});
+    if (!R.imgBg && !R.imgEnv && !Object.values(R.planes).some(p => p.pattern === 'image')) R.imgBg = true; // first use: show it
+  }
+  lsSet('render', R); ptReset = true; dirty = true; buildScene();
+}
+idb('readonly', st => st.get('sceneImage')).then(v => { if (v && v.blob) setSceneImage(v.blob, v.name, false); }).catch(() => {});
+function buildSceneImage(b) {
+  b.append(el('div', 'sub2', 'Scene image'));
+  const row = el('div', 'btns'); b.append(row);
+  button(row, sceneImg ? 'Replace image…' : 'Load image…', () => $('loadimg').click(), 'Or drop an image on the view, or send one here from the Shelf');
+  if (window.SnickerShelf) button(row, 'From shelf…', () => $('shelfbtn').click());
+  if (sceneImg) button(row, 'Remove', () => setSceneImage(null));
+  if (!sceneImg) { b.append(el('div', 'note', 'Use a photo or render as the background, as the path tracer’s surroundings (an equirectangular 2:1 panorama lights and reflects best), or tiled on a floor or wall (pattern “Image”).')); return; }
+  b.append(el('div', 'note', `${String(sceneImgName).replace(/</g, '&lt;')} · ${sceneImg.width} × ${sceneImg.height}`));
+  const r2 = el('div', 'btns'); b.append(r2);
+  check(r2, R, 'imgBg', 'Background', 'live');
+  check(r2, R, 'imgEnv', 'Environment (path tracer)', 'live', () => buildScene());
+  if (R.imgEnv) {
+    slider(b, R, 'envStr', 'Environment strength', 0, 8, 0.01, 'live', { title: 'How much light the surroundings give in the path tracer' });
+    slider(b, R, 'envRot', 'Environment turn°', -180, 180, 1, 'live');
+  }
+  b.append(el('div', 'note', 'For a textured floor or wall pick it above and set its Pattern to “Image”; Cell size sets the tile size.'));
 }
 
 // ------------------------------------------------------------------ placed lights (Scene tab)
@@ -1432,6 +1473,25 @@ $('loades').addEventListener('change', e => {
   e.target.value = '';
 });
 
+$('loadimg').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  setSceneImage(f, f.name).catch(err => alert('Could not read that image: ' + err.message));
+  e.target.value = '';
+});
+// drop on the view: an image becomes the scene image, .es is imported, .json loads as a preset
+{
+  const vw = $('viewwrap');
+  vw.addEventListener('dragover', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { e.preventDefault(); vw.classList.add('dropping'); } });
+  vw.addEventListener('dragleave', () => vw.classList.remove('dropping'));
+  vw.addEventListener('drop', e => {
+    vw.classList.remove('dropping');
+    const f = e.dataTransfer && e.dataTransfer.files[0]; if (!f) return;
+    e.preventDefault();
+    if (/^image\//.test(f.type)) setSceneImage(f, f.name).then(() => flash('Scene image loaded — see Scene → Scene image')).catch(err => alert('Could not read that image: ' + err.message));
+    else if (/\.es$|\.txt$/i.test(f.name)) f.text().then(t => { try { doImport(t); } catch (err) { alert('Could not import: ' + err.message); } });
+    else if (/\.json$/i.test(f.name)) { const dt = new DataTransfer(); dt.items.add(f); $('loadfile').files = dt.files; $('loadfile').dispatchEvent(new Event('change')); }
+  });
+}
 $('loadfile').addEventListener('change', e => {
   const f = e.target.files[0]; if (!f) return;
   f.text().then(t => {
@@ -1616,6 +1676,7 @@ if (window.SnickerShelf) {
     app: 'Syntaxis', button: bs,
     getImage: () => new Promise((res, rej) => { renderNow(); canvas.toBlob(b => (b ? res(b) : rej(new Error('encode failed'))), 'image/png'); }),
     getMeta: () => ({ name: slug() + '.png' }),
+    onImage: async (file, item) => { await setSceneImage(file, (item && item.name) || file.name || 'shelf image'); flash('Scene image loaded — see Scene → Scene image'); },
   });
 }
 $('varbreed').addEventListener('click', () => { if (!thumbBusy) breed(varBase || clone(st)); });

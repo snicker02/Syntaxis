@@ -183,3 +183,4 @@ canvas.gradstrip { display: block; width: 100%; height: 18px; border-radius: 4px
 .expframe .lbl { position: absolute; right: 4px; bottom: 3px; font-size: 11px; color: #f1c27a; background: rgba(0, 0, 0, .55); padding: 1px 5px; border-radius: 3px; }
 .sizerow input[type=number] { width: 72px; flex: 1; min-width: 0; }
 .sizerow .x { color: #9aa0ab; padding: 0 2px; }
+#viewwrap.dropping { outline: 2px dashed #f1c27a; outline-offset: -6px; }
