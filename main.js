@@ -1,11 +1,12 @@
 // Syntaxis — IFS structure synth. MIT © 2026 Brad Stefanov (snicker02)
 import { Renderer } from './engine/renderer.js';
-import { generate, VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, makeChaosIterator, usesInversion, MATERIALS, gradLut } from './engine/ifs.js';
+import { generate, VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, makeChaosIterator, usesInversion, MATERIALS, gradLut } from './engine/ifs.js';
 import { PRIMS } from './engine/meshes.js';
 import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps } from './engine/presets.js';
 import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMeshOBJ } from './engine/export.js';
 import { mulberry32, hexToRgb, affFromMap, decomposeLinear } from './engine/math.js';
 import { TriEditor, triState, PLANES } from './ui/triangles.js';
+import { varPickerBox, closeVarPicker } from './ui/varpicker.js';
 import { MAX_LIGHTS, LIGHT_DEFAULT } from './engine/lights.js';
 import { GRID_TYPES, GRID_DEFAULTS, GRID_USES } from './ui/grid.js';
 import { Flame } from './engine/flame.js';
@@ -17,7 +18,7 @@ import { drawRuleGraph } from './ui/graphview.js';
 import { PathTracer } from './engine/pathtracer.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.11.1';
+const VERSION = '1.12.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -848,7 +849,17 @@ function buildMaps() {
   }
   if (!inv) {
     b.append(el('div', 'sub2', 'Variation (bend)'));
-    select(b, cur, 'vari', 'Variation', VAR_GROUPS.flatMap(g => VARS.filter(v => v.group === g).map(v => [v.id, v.label, g])), 'map', () => { delete cur().vp; buildMaps(); }, { title: 'Flame-style nonlinear warp applied after this map’s transform. The Structure warps group suits buildings and towers; boxfold and spherefold are the Mandelbox folds.' });
+    { // Campfire-style picker: search box + big list (desktop) or full-screen sheet (phones)
+      const row = el('div', 'row wide'); row.append(el('span', 'lab', 'Variation'));
+      row.title = 'Flame-style nonlinear warp applied after this map’s transform. Structure warps suit buildings and towers; boxfold and spherefold are the Mandelbox folds.';
+      row.append(varPickerBox({ menu: VAR_MENU, value: cur().vari || 'linear', title: `M${sel + 1}`, onPick: id => {
+        const mm = cur(); if (mm.vari === id) return;
+        mm.vari = id; delete mm.vp;
+        if (id !== 'linear' && !(mm.vamt > 0)) mm.vamt = 0.5; // a pick should show something
+        buildMaps(); onChange('map');
+      } }));
+      b.append(row);
+    }
     slider(b, cur, 'vamt', 'Var. amount', 0, 1, 0.01, 'map', { title: '0 = plain affine map, 1 = full variation' });
     const V = VAR_BY_ID[cur().vari];
     if (V && V.params.length) {

@@ -316,8 +316,10 @@ function set(o, x, y, z) { o[0] = x; o[1] = y; o[2] = z; return o; }
 // menu groups
 const STRUCT = ['twist', 'bend', 'taper', 'ripple', 'bulge', 'vortex', 'fold', 'cylinder', 'boxfold', 'spherefold', 'kaleido', 'spherize', 'helix'];
 const CLASSIC3D = ['linear', 'sinusoidal', 'spherical', 'swirl', 'bubble', 'waves', 'pdj', 'popcorn', 'modulus', 'splits'];
-for (const v of VARS) v.group = STRUCT.includes(v.id) ? 'Structure warps (3D)' : CLASSIC3D.includes(v.id) ? 'Classic, 3D' : 'Classic flame, XY plane';
-export const VAR_GROUPS = ['Classic, 3D', 'Structure warps (3D)', 'Classic flame, XY plane'];
+for (const v of VARS) v.group = STRUCT.includes(v.id) ? 'Structure warps (3D)' : CLASSIC3D.includes(v.id) ? '3D classics' : 'Flame 2D (XY plane)';
+// types in alphabetical order; names alphabetical within each type
+export const VAR_GROUPS = ['3D classics', 'Flame 2D (XY plane)', 'Structure warps (3D)'];
+export const VAR_MENU = VAR_GROUPS.map(g => ({ label: g, items: VARS.filter(v => v.group === g).sort((a, b) => a.id.localeCompare(b.id)) }));
 export const VARIATIONS = VARS.map(v => v.id);
 export const VAR_BY_ID = Object.fromEntries(VARS.map((v, i) => [v.id, Object.assign({ index: i }, v)]));
 
