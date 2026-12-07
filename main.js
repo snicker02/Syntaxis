@@ -22,7 +22,7 @@ import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.14.0';
+const VERSION = '1.14.1';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -1091,7 +1091,7 @@ function buildRender() {
 let selPlane = 'floor';
 function buildScene() {
   const b = body('sec-scene');
-  b.append(el('div', 'note', 'Planes sit just outside the structure; walls hide when you orbit behind them. Mirror and metal finishes reflect in both renderers (roughness and shadows show in the path tracer).'));
+  b.append(el('div', 'note', 'Planes sit just outside the structure — floor, ceiling and four walls for a full room; walls hide when you orbit behind them. Mirror and metal finishes reflect in both renderers (roughness and shadows show in the path tracer).'));
   const chips = el('div', 'planechips'); b.append(chips);
   for (const [k, label] of PLANE_NAMES) {
     const c = el('span', 'chip' + (k === selPlane ? ' sel' : '') + (R.planes[k].on ? '' : ' off'));
@@ -1103,7 +1103,11 @@ function buildScene() {
   const p = cur();
   const top = el('div', 'btns'); b.append(top);
   check(top, cur, 'on', 'Enabled', 'live', () => buildScene());
-  if (selPlane === 'floor') button(top, 'Floor + walls', () => { for (const [k] of PLANE_NAMES) R.planes[k].on = true; buildScene(); onChange('live'); }, 'Turn on all three planes');
+  const setOn = keys => { for (const [k] of PLANE_NAMES) R.planes[k].on = keys.includes(k); buildScene(); onChange('live'); };
+  button(top, 'Floor + walls', () => setOn(['floor', 'back', 'side', 'side2']), 'Floor, back wall and both side walls');
+  button(top, 'Full room', () => setOn(['floor', 'back', 'side', 'side2', 'front', 'ceiling']), 'All six: walls you are behind hide themselves, so you can still look in');
+  if (selPlane === 'ceiling') b.append(el('div', 'note', 'Gap is the height above the top of the structure. In the path tracer a ceiling shades the sun and sky — light the room with point lights (Lights below) or Glow materials.'));
+  if (selPlane === 'front') b.append(el('div', 'note', 'The front wall hides while the camera is outside it, so it mostly shows in reflections and when you orbit in close.'));
   slider(b, cur, 'gap', 'Gap', 0, 1, 0.005, 'live', { title: 'Distance from the structure (× its radius)' });
   slider(b, cur, 'size', 'Size', 0.5, 12, 0.05, 'live', { title: 'Half-size (× structure radius)' });
   select(b, cur, 'pattern', 'Pattern', PATTERNS, 'live', () => buildScene());
@@ -1707,7 +1711,7 @@ $('loadfile').addEventListener('change', e => {
   f.text().then(t => {
     try {
       const j = JSON.parse(t);
-      if (j.render) { R = Object.assign({}, RENDER_DEFAULT, j.render); lsSet('render', R); }
+      if (j.render) { R = loadRender(j.render); lsSet('render', R); renderer.setPlanes(R.planes); }
       loadState(j.state || j);
     } catch (err) { alert('Could not read that preset: ' + err.message); }
   });

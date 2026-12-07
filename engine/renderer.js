@@ -3,7 +3,7 @@
 
 import { PRIMS, buildMesh } from './meshes.js';
 import { m4Perspective, m4Ortho, m4LookAt, m4Mul, hexToRgb, affFromMap } from './math.js';
-import { activePlanes, PATTERN_ID } from './planes.js';
+import { activePlanes, PATTERN_ID, PLANE_NAMES } from './planes.js';
 import { lightsWorld } from './lights.js';
 
 // Shading happens in the original (unreflected) space; uRefl moves the geometry into the mirror.
@@ -420,7 +420,7 @@ export class Renderer {
   // Scene radius for clipping includes enabled planes.
   sceneRadius() {
     let R = this.bounds.radius;
-    if (this.planes) for (const k of ['floor', 'back', 'side']) { const p = this.planes[k]; if (p && p.on) R = Math.max(R, this.bounds.radius * (p.size * 1.5 + p.gap + 1)); }
+    if (this.planes) for (const [k] of PLANE_NAMES) { const p = this.planes[k]; if (p && p.on) R = Math.max(R, this.bounds.radius * (p.size * 1.5 + p.gap + 1)); }
     return R;
   }
 
