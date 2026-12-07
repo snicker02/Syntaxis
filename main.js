@@ -22,7 +22,7 @@ import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes } from './engine/planes.js';
 
-const VERSION = '1.13.0';
+const VERSION = '1.14.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -1324,7 +1324,9 @@ function withExportFov(w, h, fn, va = (canvas.clientWidth || 1) / (canvas.client
 }
 // the frame in the view: what an exact-size export will contain
 let frameEl = null;
+const noteRefreshers = {}; // Export-tab notes that quote the view's size, refreshed when the view resizes
 function updateFrame() {
+  for (const f of Object.values(noteRefreshers)) if (f && f.isConnected !== false) try { f(); } catch (e) { /* rebuilt */ }
   if (!frameEl) { frameEl = el('div', 'expframe'); frameEl.append(el('span', 'lbl')); $('viewwrap').append(frameEl); }
   const s = exportSize(), show = s.fixed && R.showFrame && !(ptJob);
   frameEl.hidden = !show; if (!show) return;
@@ -1537,7 +1539,7 @@ function buildVideo(b) {
   if (flameActive()) slider(b, R, 'vidFlameSpp', 'Flame quality per frame', 4, 200, 1, 'save', { int: true });
   const note = el('div', 'note'); b.append(note);
   const refreshVidNote = () => { const d = vidDims(); note.innerHTML = `<b>${vidFrames()}</b> frames at <b>${d.w} × ${d.h}</b>. Frames render one at a time at full quality, so a path-traced video takes a while; Esc cancels.`; };
-  refreshVidNote();
+  refreshVidNote(); noteRefreshers.vid = refreshVidNote;
   const r3 = el('div', 'btns'); b.append(r3);
   button(r3, animPrev ? 'Stop preview' : 'Preview', startPreview, 'Play it in the view (raster preview, real time)');
   if (recBusy) button(r3, 'Cancel recording', () => { recCancel = true; });
@@ -1594,7 +1596,7 @@ function buildExport() {
     sizeNote.innerHTML = `Saves <b>${d.w} × ${d.h}</b> px` + (d.capped ? ` — scaled down from ${d.want.w} × ${d.want.h}: this GPU renders at most ${gpuLimit()} px a side (the flame render has no limit).` : '.') +
       (d.want.fixed ? ' The frame in the view shows what it will contain.' : '');
   };
-  refreshSizeNote();
+  refreshSizeNote(); noteRefreshers.size = refreshSizeNote;
   if (exportSize().fixed) { const fr = el('div', 'btns'); b.append(fr); check(fr, R, 'showFrame', 'Show frame in the view', 'save', () => updateFrame()); }
   updateFrame();
   if (R.renderer === 'pt' && !(st.mode === 'chaos' && st.chaosRender === 'flame')) {

@@ -52,9 +52,16 @@ Per-map **blend** (EisenScript `blend`, an HSV step toward the map colour each t
 - ambiguous rules
 - `N * { … }` loops, including nested ones
 - transforms: `x y z rx ry rz s fx fy fz m`
-- colour: `hue/h sat b color blend`
-- primitives
-- `set maxdepth/maxobjects/minsize/seed/background`
+- colour: `hue/h sat b color blend`, `color random` with `set colorpool` (randomhue, randomrgb, greyscale, `list:#f00,#0f0,…`)
+- `alpha` / `a`: transparent parts become the **Glass** material
+- primitives: box, sphere, cylinder, grid, line, point/dot and `triangle[x,y,z;x,y,z;x,y,z]` (an exactly flattened
+  tetrahedron, so it renders and path-traces like any shape)
+- primitives with their own offsets, rotations, loops or colours, and several primitives in one rule (each is drawn through a
+  small leaf rule)
+- `set maxdepth/maxobjects/minsize/seed/background/colorpool`
+
+Maps can also use **Random colour** themselves (Maps tab), drawing from the **Colour pool** (Colour tab); the Syntaxis script
+and the EisenScript export write them as `color random` and `set colorpool`.
 
 Each transform block is composed in order and decomposed exactly into `{ x y z rx ry rz s }`.
 Anything that can't be mapped is listed in a note on the Structure tab.
@@ -185,6 +192,36 @@ shared snicker02 gradient library (your saved gradients plus its community colle
 ## Shelf
 **⇄ Shelf** (header) puts the current view on the shared snicker02 image shelf: the raster, path-traced or flame image, whichever is
 showing. From there it can go to any other shelf app. Images stay in your browser.
+
+Syntaxis also **takes images** from the shelf: one sent here becomes the scene image (below).
+
+## Scene image (Scene tab)
+Load a picture with **Load image…**, drop it on the view, or send it from the shelf. One image, three uses (each a switch):
+- **Background** behind the structure, in the preview and the path tracer (cover fit).
+- **Environment** (path tracer): the surroundings that light and reflect in the scene. A 2:1 equirectangular panorama works
+  best; **Environment strength** and **turn** adjust it.
+- **Plane texture**: set a floor or wall's **Pattern** to *Image*; **Cell size** sets the tile size.
+
+The image is kept in this browser (IndexedDB) until you remove it; it isn't saved in presets.
+
+## Animation & video (Export tab)
+- **Turntable**: the camera circles the structure (**Turns**, negative for the other way).
+- **Morph A → B**: **Set A**, change anything numeric (maps, colours, variation amounts, depth, the camera), **Set B**. Numbers blend,
+  colours mix, switches and shapes swap halfway. *Ease in/out* and *There and back* (a seamless loop). A and B need the same rules
+  and map counts.
+- **Growth**: the structure builds up one level at a time (chaos mode: the cloud fills in), then holds.
+
+Morph and Growth can turn the camera too. **Preview** plays it in the view. **Record** renders every frame at full quality in the
+current renderer (fast preview, path traced with **Samples per frame**, or flame), so frames are never dropped, then encodes
+**MP4 (H.264)** and **WebM (VP9)** in one pass with WebCodecs and a built-in muxer (MediaRecorder where WebCodecs is missing).
+Sizes from HD to 4K, square and vertical; 24, 30 or 60 fps. Esc cancels.
+
+## Camera (Render tab)
+**Field of view**, **Orthographic** (no perspective; works in the preview, AO, the path tracer and clicking) and **Save view**: up
+to nine named cameras, recalled with keys **1–9**. Saved views are part of the render settings, so they travel in .json presets.
+
+## Help
+**?** in the header (or the ? / F1 keys) opens the in-app help.
 
 ## Flame-style variations in every mode
 A map with a variation is `V ∘ A`: the affine transform, then a nonlinear warp, blended by **Var. amount**
@@ -322,7 +359,7 @@ or OBJ with vertex colours. This solves the overlapping-shells problem for print
 
 ## Controls
 Desktop: drag to orbit · right-drag or Shift-drag to pan · wheel to zoom · double-click to fit · Enter applies ·
-Ctrl+Z / Ctrl+Y for undo/redo.
+Ctrl+Z / Ctrl+Y for undo/redo · 1–9 saved views · ? or F1 help · Esc cancels a render or recording.
 Touch: one finger orbits · pinch zooms · two fingers pan · double-tap fits.
 
 With **Confirm changes before applying** on (the default), structural edits wait for **Apply** (or Enter).
@@ -351,11 +388,20 @@ engine/planes.js   scene planes
 engine/bvh.js      BVH builder (stackless layout)
 engine/pt-worker.js
 engine/pathtracer.js  WebGL1 progressive path tracer
+engine/gltf.js     GLB (binary glTF 2.0) export
+engine/video.js    WebCodecs encoding + MP4 / WebM muxers
+engine/anim.js     morph / growth / camera blending
+ui/help.js         in-app help
 snicker-ui.js      shared themes + export naming
 ```
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.14.0**: **Glow** (emissive) material with bloom; **GLB (glTF)** export with materials; **scene image** from the shelf, a file
+  or a drop (background, path-traced environment, plane texture); **animation & video** (turntable, morph A → B, growth;
+  frame-accurate MP4 + WebM); **Structure Synth** import of `color random` / `colorpool`, `alpha`, `triangle[…]`, primitives with
+  their own transforms and several per rule; **orthographic camera**, field of view and **saved views**; in-app **help**.
+  New **Neon City** preset.
 - **1.13.0**: Campfire's **image size** choices (view multiples, presets grouped by aspect, custom width × height), with an
   export frame in the view that every renderer matches.
 - **1.12.0**: Campfire-style **variation picker**: a search box with a big multi-column list on desktop and a full-screen sheet
