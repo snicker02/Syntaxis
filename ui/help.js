@@ -17,6 +17,7 @@ export const HELP = [
 </ol>
 <h4>The two panels</h4>
 <p>The structure side holds <b>Structure</b>, <b>Rules</b>, <b>Maps</b> and the <b>Script</b>. The look side holds <b>Shape</b>, <b>Colour</b>, <b>Scene</b>, <b>Render</b>, <b>Solid</b> and <b>Export</b>. ◧ and ◨ hide either panel. On a phone the sections become tabs under the view.</p>
+<p><b>🎲 Build</b> picks a new random seed and rebuilds, like Structure Synth’s Build: rules with several versions, <i>Pick one</i> and chances below 1 come out differently each press.</p>
 <p><b>✦ Variations</b> shows eight mutations of the current design; click one to adopt it and breed again. ${k('Ctrl')}+${k('Z')} / ${k('Ctrl')}+${k('Y')} undo and redo.</p>`,
   },
   {
@@ -108,6 +109,7 @@ export const HELP = [
 <tr><td>${k('Enter')}</td><td>Apply pending changes</td></tr>
 <tr><td>${k('Ctrl')}+${k('Z')} / ${k('Ctrl')}+${k('Y')}</td><td>Undo / redo</td></tr>
 <tr><td>${k('Ctrl')}+${k('Enter')}</td><td>Apply the script</td></tr>
+<tr><td>${k('B')}</td><td>Build: a new random seed (rules with several versions come out differently)</td></tr>
 <tr><td>${k('1')}–${k('9')}</td><td>Go to a saved view</td></tr>
 <tr><td>${k('Esc')}</td><td>Cancel a render or recording, close a dialog</td></tr>
 <tr><td>${k('?')} or ${k('F1')}</td><td>This help</td></tr>

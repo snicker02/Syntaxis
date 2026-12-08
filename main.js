@@ -24,7 +24,7 @@ import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '1.21.2';
+const VERSION = '1.21.3';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -654,6 +654,7 @@ function buildStructure() {
     slider(b, st, 'jitR', 'Jitter rotate°', 0, 45, 0.5, 'regen');
     slider(b, st, 'jitS', 'Jitter scale', 0, 0.4, 0.005, 'regen');
     slider(b, st, 'seed', 'Seed', 1, 9999, 1, 'regen', { int: true });
+    { const rb = el('div', 'btns'); b.append(rb); button(rb, '🎲 Build (new seed)', buildNew, 'A new random seed and a rebuild, like Structure Synth’s Build. Key: B'); }
     b.append(el('div', 'sub2', 'Start copies'));
     slider(b, st, 'copies', 'Copies', 1, 200, 1, 'regen', { int: true, title: 'EisenScript “N * { T } R1”: start N copies, copy i gets the transform below applied i times', after: () => { if ((st.copies > 1) !== (copyRows > 0)) buildStructure(); } });
     copyRows = 0;
@@ -677,6 +678,7 @@ function buildStructure() {
     slider(b, st, 'chaosN', 'Points', 1000, 1000000, 1000, 'regen', { int: true, title: 'Primitives placed (the flame renderer keeps iterating on its own)' });
     slider(b, st, 'chaosSize', 'Point size', 0.001, 0.2, 0.001, 'regen');
     slider(b, st, 'seed', 'Seed', 1, 9999, 1, 'regen', { int: true });
+    { const rb = el('div', 'btns'); b.append(rb); button(rb, '🎲 Build (new seed)', buildNew, 'A new random seed and a rebuild, like Structure Synth’s Build. Key: B'); }
     select(b, st, 'chaosRender', 'Render as', [['prims', 'Primitives (solid)'], ['flame', 'Flame density (glow)']], 'none', () => { buildRender(); buildMaps(); buildTabs(); regen(false); });
     b.append(el('div', 'note', 'Random iteration: maps are picked by weight and may be bent by a flame-style variation. Flame density renders the attractor progressively, like a 3D flame fractal.'));
   }
@@ -1857,13 +1859,28 @@ function cssColor(name) {
   if (v.startsWith('#')) return v;
   const m = v.match(/[\d.]+/g); return m ? '#' + m.slice(0, 3).map(x => (+x | 0).toString(16).padStart(2, '0')).join('') : null;
 }
-function doImport(text) {
-  const r = importEisen(text, cssColor);
+let lastImport = null; // { text, json }: the EisenScript the current design came from, while it is unedited
+function doImport(text, pseed = 1, fit = true) {
+  const r = importEisen(text, cssColor, pseed);
   if (r.background) { R.bgTop = r.background; R.bgBot = r.background; lsSet('render', R); }
   importNotes = r.notes;
-  loadState(r.state);
-  flash('EisenScript imported');
+  loadState(r.state, fit);
+  lastImport = { text, json: JSON.stringify(st) };
+  if (fit) flash('EisenScript imported');
   return r;
+}
+// Build (as in Structure Synth): a new random seed and a rebuild, so ambiguous rules (several rules with one name),
+// "pick one", chances below 1 and the chaos game all come out differently. An unedited EisenScript import with
+// random[a,b] values is imported again, so those are picked afresh too. The camera stays put.
+function buildNew() {
+  if (recBusy) return;
+  const seed = 1 + Math.floor(Math.random() * 9999);
+  const unedited = lastImport && JSON.stringify(st) === lastImport.json;
+  if (unedited && /random\s*\[/i.test(lastImport.text)) doImport(lastImport.text, seed, false);
+  st.seed = seed;
+  buildStructure(); regen(false);
+  if (unedited) lastImport.json = JSON.stringify(st);
+  flash(`🎲 Seed ${seed}`);
 }
 function openImport() {
   const dlg = $('importdlg'); dlg.hidden = false; $('importerr').textContent = '';
@@ -2080,6 +2097,7 @@ function adoptVariation(i) {
   breed(clone(st));
 }
 $('varbtn').addEventListener('click', openVariations);
+$('buildbtn').addEventListener('click', buildNew);
 $('resetall').addEventListener('click', resetDefaults);
 // shared image shelf (snicker02.github.io/shared/bridge.js): "Save current" takes the current view as a PNG
 // (the path-traced or flame image when that's what's showing). Syntaxis doesn't take images in.
@@ -2212,6 +2230,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && placingLight) { startPlaceLight(); return; }
   if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && !recBusy) {
     if (/^[1-9]$/.test(e.key) && (R.views || [])[+e.key - 1]) { gotoView(+e.key - 1); return; }
+    if (e.key === 'b' || e.key === 'B') { e.preventDefault(); buildNew(); return; }
     if (e.key === '?' || e.key === 'F1') { e.preventDefault(); openHelp(); return; }
   }
   if ((e.ctrlKey || e.metaKey) && !typing) {

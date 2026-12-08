@@ -47,6 +47,8 @@ Per-map **blend** (EisenScript `blend`, an HSV step toward the map colour each t
 (`color`) round out the colour model. Presets: Tentacles, Corkscrews, Kelp Forest.
 
 ## EisenScript import
+Scripts with several rules of one name (or random[a,b]) come out differently every time in Structure Synth's Build; here that
+is **🎲 Build** (or key B) — a new seed each press.
 Case doesn't matter (as in Structure Synth), and the preprocessor is applied first: `#define NAME value` (GUI hints like
 `(float:0-90)` are ignored), `random[a,b]` (picked once, at import) and `#` comment lines.
 **Export → Import script…** (or **Load .es**) reads Structure Synth / BrowserSynth scripts:
@@ -427,7 +429,7 @@ or OBJ with vertex colours. This solves the overlapping-shells problem for print
 
 ## Controls
 Desktop: drag to orbit · right-drag or Shift-drag to pan · wheel to zoom · double-click to fit · Enter applies ·
-Ctrl+Z / Ctrl+Y for undo/redo · 1–9 saved views · ? or F1 help · Esc cancels a render or recording.
+Ctrl+Z / Ctrl+Y for undo/redo · B Build (new seed) · 1–9 saved views · ? or F1 help · Esc cancels a render or recording.
 Touch: one finger orbits · pinch zooms · two fingers pan · double-tap fits.
 
 With **Confirm changes before applying** on (the default), structural edits wait for **Apply** (or Enter).
@@ -468,6 +470,9 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.21.3**: **🎲 Build** (header, Structure tab, key B), as in Structure Synth: a new random seed and a rebuild, so rules
+  with several versions, Pick one, chances below 1 and chaos points all come out differently. An unedited EisenScript import
+  with `random[a,b]` is imported again so those values are picked afresh. The camera stays put.
 - **1.21.2**: **EisenScript import fixes.** Scripts that work in Structure Synth no longer fail with “Rule … is not defined”:
   keywords and rule names are case-insensitive (`Rule R1` / `r1`), and the preprocessor runs first — `#define NAME value` (with
   or without a GUI hint like `(float:0-90)`, nested defines allowed), `random[a,b]`, `#` comment lines; other `#` commands are
