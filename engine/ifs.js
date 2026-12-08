@@ -27,7 +27,7 @@ export const MAT_CODE = { inherit: 0, matte: 1, glossy: 2, metal: 3, mirror: 4, 
 export { VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, varParams } from './variations.js';
 import { makeFlameIterator, setAffOf } from './campfire.js';
 setAffOf(affFromMap);
-export const usesVariations = st => (st.mode === 'chaos' ? st.maps : rulesFor(st).flatMap(r => r.maps)).some(m => m.on && compileVar(m));
+export const usesVariations = st => (st.mode === 'chaos' ? st.maps : rulesFor(st).flatMap(r => r.maps)).some(m => m.on && compileVar(m, st.mode !== 'chaos'));
 
 class Bucket {
   constructor() { this.a = new Float32Array(16 * 1024); this.n = 0; }
@@ -237,7 +237,7 @@ function tree(st, buckets, res) {
       maps, mats: maps.map(m => affFromMap(m)), hsv: maps.map(m => hsvOf(m.color)), rgb: maps.map(m => hexToRgb(m.color || '#ffffff')),
       mprim: maps.map(m => m.prim && m.prim !== 'inherit' ? PRIM_INDEX[m.prim] : -1),
       gids: maps.map(() => gid++),
-      vid: maps.map(m => { const c = compileVar(m); if (!c) return 0; vslots.push(c); return vslots.length - 1; }), vamt: maps.map(m => Math.min(1, Math.max(0, +m.vamt || 0))),
+      vid: maps.map(m => { const c = compileVar(m, true); if (!c) return 0; vslots.push(c); return vslots.length - 1; }), vamt: maps.map(m => Math.min(1, Math.max(0, +m.vamt || 0))),
       spot: mapSpots(maps),
       tgt: maps.map(m => (graph ? Math.min(src.length - 1, Math.max(0, m.target | 0)) : 0)),
       one: r.pick === 'one' && maps.length > 0, cum, tw,

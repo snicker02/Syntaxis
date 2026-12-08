@@ -9,6 +9,8 @@
 // handedness), so a flame looks in Syntaxis's front view as Campfire draws it.
 // MIT © 2026 Brad Stefanov (snicker02)
 
+import { CF_SMOOTH, CF_NOT_SMOOTH } from './cf-smooth.js';
+
 export const CF_PREFIX = 'cf:';
 let CF = null, loading = null;
 export const cfReady = () => !!CF;
@@ -45,6 +47,34 @@ export function cfMenuItems() {
   }
   return infos;
 }
+// Tree / Graph mode place copies with the variation's local linearisation, so they take only the variations that
+// tools/cf-classify.mjs found deterministic, finite and smooth (engine/cf-smooth.js, default parameters). Changed
+// parameters are checked again here (same call twice, two seeds, finite), once per parameter set.
+export const cfTreeReason = id => (CF_SMOOTH.has(cfName(id)) ? '' : CF_NOT_SMOOTH[cfName(id)] || 'not tested');
+const treeOk = new Map();
+export function cfTreeOk(id, vp) {
+  if (!CF_SMOOTH.has(cfName(id))) return false;
+  const keys = vp ? Object.keys(vp).filter(k => typeof vp[k] === 'number') : [];
+  if (!keys.length) return true;
+  const key = id + JSON.stringify(vp);
+  if (treeOk.has(key)) return treeOk.get(key);
+  let ok = !!CF;
+  if (ok) {
+    const a = cfCompile(id, vp, 1), b = cfCompile(id, vp, 777);
+    ok = !!(a && b);
+    const o1 = [0, 0, 0], o2 = [0, 0, 0], o3 = [0, 0, 0];
+    for (let i = 0; ok && i < 12; i++) {
+      const x = Math.sin(i * 1.7) * 1.2, y = Math.cos(i * 2.3) * 1.1, z = Math.sin(i * 0.9 + 1) * 0.8;
+      a.f(x, y, z, [], o1); a.f(x, y, z, [], o2); b.f(x, y, z, [], o3);
+      ok = o1.every((v, k) => isFinite(v) && v === o2[k] && v === o3[k]);
+    }
+  }
+  if (treeOk.size > 200) treeOk.clear();
+  treeOk.set(key, ok);
+  return ok;
+}
+export const cfTreeCount = () => CF_SMOOTH.size;
+
 export function cfParams(id) {
   if (!CF) return [];
   const it = cfMenuItems().find(v => v.id === id);
@@ -71,7 +101,11 @@ export function cfCompile(id, vp, seed = 1) {
   const { newXForm, newVariation, newLayer } = CF.fl;
   const params = {};
   for (const [k, v] of Object.entries(vp || {})) if (typeof v === 'number' && isFinite(v)) params[k] = v;
-  const model = newXForm({ variations: [newVariation(name, 1, params)], colorType: 'NONE' });
+  // a pre_ / post_ variation works on the point the normal variations made: linear3D gives it the point itself
+  let pri = 0; try { const inf = CF.reg.variationInfo(name); pri = inf ? inf.priority : 0; } catch (e) { pri = 0; }
+  const vars = [newVariation(name, 1, params)];
+  if (pri !== 0) vars.push(newVariation('linear3D', 1));
+  const model = newXForm({ variations: vars, colorType: 'NONE' });
   const L = newLayer(); L.xforms = [model];
   const layerProxy = { getXForms: () => L.xforms, getFinalXForms: () => L.finalXForms, getPalette: () => L.palette, getWeight: () => 1 };
   const warnings = new Set(), ctx = makeCtx(xorRand(seed));
