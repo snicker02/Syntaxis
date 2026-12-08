@@ -67,7 +67,7 @@ Each transform block is composed in order and decomposed exactly into `{ x y z r
 Anything that can't be mapped is listed in a note on the Structure tab.
 
 ## Detail / greebles (Shape tab)
-**Add detail to box faces** covers every box with small parts — "greebles", or artistic gizmology — that make a structure read
+**Add detail (greebles)** covers the shapes with small parts — "greebles", or artistic gizmology — that make a structure read
 as huge and machined. They are real geometry made of the ordinary shapes, so they shadow, reflect and glow in the path tracer and
 go into the solid mesh and every export. The face layouts follow Brad's Greeb map generator:
 - **Panels**: the face split recursively into raised plates, inset micro-plates, vents, standing blocks and bolted hatches
@@ -81,6 +81,11 @@ go into the solid mesh and every export. The face layouts follow Brad's Greeb ma
 - **Kitbash scatter**: mixed boxes, cylinders, domes, cones and polyhedra scattered and turned (Mixed Geometry Scatter)
 - **Branch circuits**: branching traces from the edges with glowing tips (Fractal Branch Network)
 - **Mixed**: each face picks one — or, with **One style per block**, each block does
+
+Which shapes: **boxes** by their six faces; **plates** on both sides; **cylinders** in strips around the side (pipes run along
+it; Ribs line up into rings) plus both end caps; **cones** in slanted strips plus the base; **spheres** in latitude bands of
+patches; **tetra-, octa- and icosahedra** on every triangular face (the largest rectangle that fits it). Tori and frames stay
+plain. Shapes smaller than about one detail unit are skipped, so lower **Detail size** for structures of many small shapes.
 
 **Detail size** is relative to the whole structure, so the parts keep one scale and big blocks get more of them. **Relief** sets
 how far they stand out; **Tops / Sides / Undersides** pick faces; parts take their block's colour with some **Shade variation**,
@@ -434,6 +439,7 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.19.0**: greebles on **plates, cylinders, cones, spheres and the polyhedra**, not just boxes.
 - **1.18.0**: **greebles on the floor, walls and ceiling** — per-plane style and settings, tiled, hidden with their wall,
   path traced with the scene.
 - **1.17.0**: six more greeble styles — **Hex pads**, **Radial**, **Rooftop**, **Ribs & trusses**, **Kitbash scatter**,

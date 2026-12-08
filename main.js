@@ -23,7 +23,7 @@ import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '1.18.0';
+const VERSION = '1.19.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -1455,8 +1455,8 @@ function buildGizmo(b) {
   b.append(el('div', 'sub2', 'Detail (greebles)'));
   const G = st.giz;
   const r0 = el('div', 'btns'); b.append(r0);
-  check(r0, G, 'on', 'Add detail to box faces', 'regen', () => buildShape());
-  if (!G.on) { b.append(el('div', 'note', 'Panels, pipes, wiring and chip cells on the faces of every box — real geometry, so it shadows, path traces and exports. Best on boxy structures (the City presets).')); return; }
+  check(r0, G, 'on', 'Add detail (greebles)', 'regen', () => buildShape());
+  if (!G.on) { b.append(el('div', 'note', 'Panels, pipes, wiring, dishes and more on boxes, plates, cylinders, cones, spheres and the polyhedra — real geometry, so it shadows, path traces and exports. Tori and frames stay plain. Lower Detail size for structures made of many small shapes.')); return; }
   select(b, G, 'style', 'Style', GIZ_STYLES, 'regen', () => buildShape(), { title: 'Mixed picks a style for each face (or each block)' });
   if (G.style === 'mixed') { const rm = el('div', 'btns'); b.append(rm); check(rm, G, 'perBlock', 'One style per block', 'regen'); }
   slider(b, G, 'density', 'Density', 0, 1, 0.01, 'regen');
