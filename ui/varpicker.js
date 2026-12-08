@@ -14,7 +14,7 @@ function filtered(q) {
   q = q.trim().toLowerCase();
   return menu.map(g => {
     if (!q) return { label: g.label, items: g.items };
-    const a = g.items.filter(v => v.id.toLowerCase().startsWith(q));
+    const a = g.items.filter(v => (v.name || v.id).toLowerCase().startsWith(q));
     const b = g.items.filter(v => !a.includes(v) && (v.id.toLowerCase().includes(q) || v.label.toLowerCase().includes(q)));
     return { label: g.label, items: [...a, ...b] };
   }).filter(g => g.items.length);
@@ -50,7 +50,7 @@ function fill(host, q, opt) {
     for (const v of g.items) {
       const o = mk('div', 'opt' + (v.id === current ? ' cur' : '') + (flat.length === opt ? ' on' : ''));
       o.setAttribute('role', 'option'); o.dataset.i = String(flat.length);
-      o.append(mk('span', 'nm', v.id));
+      o.append(mk('span', 'nm', v.name || v.id));
       if (v.params.length) o.append(mk('span', 'np', String(v.params.length)));
       o.title = v.label + (v.params.length ? ` — ${v.params.length} parameter${v.params.length > 1 ? 's' : ''}: ${v.params.map(p => p.label).join(', ')}` : '') + (v.note ? ` (${v.note})` : '');
       frag.append(o); flat.push(v.id);
@@ -105,7 +105,7 @@ export function varPickerBox(opts) {
   wrap.append(inp, drop);
   const activate = () => { menu = opts.menu; current = opts.value; onPick = opts.onPick; title = opts.title || ''; boxInput = inp; };
   const useSheet = () => !big() && (document.body.classList.contains('tabbed') || matchMedia('(pointer: coarse)').matches);
-  const mode = () => { const m = useSheet(); inp.readOnly = m; inp.placeholder = `${opts.value}${m ? ' — tap for the list' : ' — type to search'}`; return m; };
+  const mode = () => { const m = useSheet(); inp.readOnly = m; inp.placeholder = `${String(opts.value).replace(/^cf:/, '')}${m ? ' — tap for the list' : ' — type to search'}`; return m; };
   mode();
   inp.addEventListener('pointerdown', e => { if (mode()) e.preventDefault(); }, true);
   inp.addEventListener('click', e => { if (mode()) { e.preventDefault(); activate(); openSheet(); } }, true);
@@ -121,7 +121,7 @@ export function varPickerBox(opts) {
     else if (e.key === 'Enter') {
       e.preventDefault();
       const q = inp.value.trim().toLowerCase();
-      const exact = shown.find(id => id.toLowerCase() === q);
+      const exact = shown.find(id => id.toLowerCase() === q || id.toLowerCase() === 'cf:' + q);
       choose(active >= 0 ? shown[active] : exact || (shown.length === 1 ? shown[0] : null));
     }
   });

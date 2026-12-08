@@ -25,6 +25,8 @@ export const MATERIALS = [['inherit', 'Default'], ['matte', 'Matte'], ['glossy',
 export const MAT_CODE = { inherit: 0, matte: 1, glossy: 2, metal: 3, mirror: 4, glass: 5, glow: 6 };
 
 export { VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, varParams } from './variations.js';
+import { makeFlameIterator, setAffOf } from './campfire.js';
+setAffOf(affFromMap);
 export const usesVariations = st => (st.mode === 'chaos' ? st.maps : rulesFor(st).flatMap(r => r.maps)).some(m => m.on && compileVar(m));
 
 class Bucket {
@@ -444,6 +446,24 @@ function tree(st, buckets, res) {
 // Streaming chaos game. fill(n, out) writes up to n points as [x,y,z,r,g,b] and returns the count.
 // opts.center/radius enable the "gradient by radius" colouring on the fly.
 export function makeChaosIterator(st, opts = {}) {
+  // a JWildfire / Campfire flame: Campfire's own chaos game, with each map's 3D affine (engine/campfire.js)
+  if (st.flame && st.flame.xml) {
+    const PLf = placeAff(st.place), dl = st.colorMode === 'depth' && opts.radius ? gradLut(st) : null, lc = [0, 0, 0];
+    const depth = dl ? (x, y, z, out, o) => { lutAt(dl, Math.min(1, Math.hypot(x - opts.center[0], y - opts.center[1], z - opts.center[2]) / opts.radius), lc); out[o] = lc[0]; out[o + 1] = lc[1]; out[o + 2] = lc[2]; } : null;
+    const fi = makeFlameIterator(st, st.maps.filter(m => m.on), { seed: st.seed * 7919 + 13 + (opts.salt || 0), depth: PLf ? null : depth });
+    if (!fi) return { fill: () => 0, empty: true };
+    if (!PLf) return fi;
+    // the structure's placement, then depth colour on the placed point
+    return { flame: true, warnings: fi.warnings, fill(n, out, mats) {
+      const k = fi.fill(n, out, mats);
+      for (let i = 0; i < k; i++) {
+        const o = i * 6, x = out[o], y = out[o + 1], z = out[o + 2];
+        out[o] = PLf[0] * x + PLf[3] * y + PLf[6] * z + PLf[9]; out[o + 1] = PLf[1] * x + PLf[4] * y + PLf[7] * z + PLf[10]; out[o + 2] = PLf[2] * x + PLf[5] * y + PLf[8] * z + PLf[11];
+        if (depth) depth(out[o], out[o + 1], out[o + 2], out, o + 3);
+      }
+      return k;
+    } };
+  }
   const rnd = mulberry32((st.seed * 2654435761 + 7 + (opts.salt || 0)) >>> 0);
   const maps = st.maps.filter(m => m.on);
   const mats = maps.map(m => affFromMap(m));

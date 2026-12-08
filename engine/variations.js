@@ -5,6 +5,8 @@
 // cylinder) are written for Y-up structures. Defaults of the original eleven reproduce their earlier fixed shapes.
 // Everything here is deterministic (no random branches), so tree/graph modes can take exact Jacobians.
 
+import { isCf, cfCompile } from './campfire.js';
+
 const P = (k, label, d, min, max, step = 0.01) => ({ k, label, d, min, max, step });
 const EPS = 1e-12;
 
@@ -325,12 +327,15 @@ export const VAR_BY_ID = Object.fromEntries(VARS.map((v, i) => [v.id, Object.ass
 
 // A map's parameter values for its variation (m.vp holds only what was changed; the rest are defaults).
 export function varParams(m) {
+  if (isCf(m.vari)) return [];
   const v = VAR_BY_ID[m.vari];
   if (!v) return [];
   return v.params.map(pd => { const x = m.vp && m.vp[pd.k]; return typeof x === 'number' && isFinite(x) ? x : pd.d; });
 }
 // { f, p } ready to evaluate, or null for none / linear / zero amount
 export function compileVar(m) {
+  // cf:<name>: one of Campfire's JWildfire variations (engine/campfire.js; null until Campfire has loaded)
+  if (isCf(m.vari)) return m.kind === 'invert' || !(+m.vamt > 0) ? null : cfCompile(m.vari, m.vp);
   const v = VAR_BY_ID[m.vari];
   if (!v || v.id === 'linear' || m.kind === 'invert' || !(+m.vamt > 0)) return null;
   return { f: v.f, p: varParams(m), id: v.id };

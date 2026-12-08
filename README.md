@@ -263,6 +263,22 @@ to nine named cameras, recalled with keys **1–9**. Saved views are part of the
 ## Help
 **?** in the header (or the ? / F1 keys) opens the in-app help.
 
+## Campfire variations and JWildfire flames (Chaos mode)
+Campfire's flame engine is included as a git submodule (`campfire/`, pinned; clone with `--recursive`). It loads the first time it's needed.
+
+- **All of Campfire's variations.** In Chaos mode the variation picker adds a **Campfire / JWildfire** group with 1000+ variations. Type to search.
+  - Each one runs through Campfire's own transform step, and 2D variations keep Z.
+  - **Var. amount** blends it in exactly like Syntaxis's own variations.
+  - Its parameters get number fields; **Defaults** resets them.
+- **Flames.** **🔥 Open flame…** (Structure tab) opens a `.flame` as Chaos mode with flame density. You can also drop the file on the view, or send it from Campfire with **⇄ Shelf** → *Send current flame to* → Syntaxis.
+  - The points come from Campfire's own chaos game: every variation, final transforms, xaos, post symmetries and layers.
+  - Each transform becomes a map with its exact 3D affine. Moving, turning or shearing a map in 3D, or changing its weight, edits the flame. The card lists the transform's variations.
+  - A 2D flame's variations carry Z, so lifting a map out of the plane gives it depth.
+  - Colours come from the flame's gradient. **Colour → Gradient by radius** recolours.
+  - The view opens facing the flame. The flame's own camera rotation isn't applied: Syntaxis's camera replaces it.
+  - **Leave flame** keeps the maps as plain Syntaxis maps.
+- In Tree and Graph modes, Campfire variations act as linear for now.
+
 ## Flame-style variations in every mode
 A map with a variation is `V ∘ A`: the affine transform, then a nonlinear warp, blended by **Var. amount**
 (0 = plain affine). It is the same map the chaos game iterates, so a Tree or Graph structure and the chaos-game
@@ -414,6 +430,8 @@ main.js           UI, input, undo, export wiring
 css/style.css
 engine/math.js     affine maths, colour, PRNG
 engine/ifs.js      tree / graph / chaos generators, sphere inversion
+engine/campfire.js Campfire's engine (campfire/ submodule): its variations, flames as chaos maps
+tests/campfire.mjs node tests for it (cf: variations, a flame vs Campfire's own cloud)
 engine/flame.js    progressive flame density renderer
 engine/solid.js    voxelizer + surface nets
 engine/solid-worker.js
@@ -439,6 +457,11 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.20.0**: **Campfire's variations and JWildfire flames.**
+  - Chaos mode can use any of Campfire's 1000+ JWildfire variations from the searchable picker, with their parameters.
+  - **🔥 Open flame…**, a drop, or the shelf turns a `.flame` into chaos maps that Campfire's own iterator draws: every variation, finals, xaos and post symmetry.
+  - Each map's 3D transform is exact and editable, so a 2D flame can be lifted into 3D.
+  - Campfire is a pinned git submodule, loaded on demand.
 - **1.19.0**: greebles on **plates, cylinders, cones, spheres and the polyhedra**, not just boxes.
 - **1.18.0**: **greebles on the floor, walls and ceiling** — per-plane style and settings, tiled, hidden with their wall,
   path traced with the scene.
