@@ -47,6 +47,8 @@ Per-map **blend** (EisenScript `blend`, an HSV step toward the map colour each t
 (`color`) round out the colour model. Presets: Tentacles, Corkscrews, Kelp Forest.
 
 ## EisenScript import
+Case doesn't matter (as in Structure Synth), and the preprocessor is applied first: `#define NAME value` (GUI hints like
+`(float:0-90)` are ignored), `random[a,b]` (picked once, at import) and `#` comment lines.
 **Export → Import script…** (or **Load .es**) reads Structure Synth / BrowserSynth scripts:
 - rules with `w`, `maxdepth`/`md` and `> fallback`
 - ambiguous rules
@@ -466,6 +468,10 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.21.2**: **EisenScript import fixes.** Scripts that work in Structure Synth no longer fail with “Rule … is not defined”:
+  keywords and rule names are case-insensitive (`Rule R1` / `r1`), and the preprocessor runs first — `#define NAME value` (with
+  or without a GUI hint like `(float:0-90)`, nested defines allowed), `random[a,b]`, `#` comment lines; other `#` commands are
+  skipped with a note.
 - **1.21.1**: **Opening a flame no longer freezes the view.** Some flames are slow per point, or hide most of their points, and building the chaos points for them could stall the page for seconds (8 s for one test flame).
   - With flame density, framing now uses a sample of up to 30k points, built within 250 ms. The density renderer iterates on its own anyway.
   - Primitives stop after 2 s, with a note.
