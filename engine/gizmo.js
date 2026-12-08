@@ -17,6 +17,7 @@
 // MIT © 2026 Brad Stefanov (snicker02)
 
 import { hexToRgb, mulberry32 } from './math.js';
+import { PRIMS } from './meshes.js';
 
 export const GIZ_STYLES = [['mixed', 'Mixed'], ['panels', 'Panels (grid plates)'], ['pipes', 'Pipes'], ['conduits', 'Conduits (wiring)'], ['chip', 'Chip (silicon die)'],
   ['hex', 'Hex pads'], ['radial', 'Radial (dishes & rings)'], ['rooftop', 'Rooftop (masts, dishes, tanks)'], ['ribs', 'Ribs & trusses'], ['scatter', 'Kitbash scatter'], ['branches', 'Branch circuits']];
@@ -29,10 +30,12 @@ const BOX = 0, SPHERE = 1, CYL = 2, CONE = 3, TORUS = 4, TETRA = 5, OCTA = 6; //
 
 // groups: per-primitive instance arrays (16 floats each, world space); buckets: the generator's buckets to add to.
 // Returns the number of parts added (and whether the budget stopped it).
-export function addDetail(groups, buckets, g, bounds) {
+// rects (optional): extra flat faces to cover — the floor and walls — each { c, n, u, v, hu, hv, color: [r,g,b], mat, key,
+// clear: [x0, y0, x1, y1] (a footprint in face coordinates to leave bare) }. A big rect is tiled so each tile picks its style.
+export function addDetail(groups, buckets, g, bounds, rects = null) {
   g = Object.assign({}, GIZ_DEFAULT, g || {});
-  const base = groups[BOX] ? groups[BOX].slice() : new Float32Array(0), n = base.length / 16;
-  if (!n || !(bounds && bounds.radius > 0)) return { parts: 0, full: false };
+  const base = groups && groups[BOX] ? groups[BOX].slice() : new Float32Array(0), n = base.length / 16;
+  if ((!n && !(rects && rects.length)) || !(bounds && bounds.radius > 0)) return { parts: 0, full: false };
   const U0 = Math.max(1e-6, (+g.size || 0.25) * 0.1 * bounds.radius); // detail unit
   const dens = Math.min(1, Math.max(0, +g.density));
   const budget = Math.max(0, +g.budget | 0);
@@ -391,5 +394,59 @@ export function addDetail(groups, buckets, g, bounds) {
       }
     }
   }
+  // ---- flat rects (floor, walls): tiles of about 10 detail units, each detailed as a face of its own
+  if (rects) for (const Rc of rects) {
+    if (full) break;
+    const T = U0 * 10, nu = Math.max(1, Math.round(Rc.hu * 2 / T)), nv2 = Math.max(1, Math.round(Rc.hv * 2 / T));
+    const tu = Rc.hu * 2 / nu, tv = Rc.hv * 2 / nv2, gap = Math.min(tu, tv) * 0.04;
+    col = Rc.color; mat = MAT[g.mat] == null || MAT[g.mat] < 0 ? Rc.mat : MAT[g.mat];
+    for (let a = 0; a < nu && !full; a++) for (let b = 0; b < nv2 && !full; b++) {
+      const x = -Rc.hu + (a + 0.5) * tu, y = -Rc.hv + (b + 0.5) * tv;
+      if (Rc.clear && x > Rc.clear[0] && x < Rc.clear[2] && y > Rc.clear[1] && y < Rc.clear[3]) continue;
+      u = Rc.u; v = Rc.v; nn = Rc.n;
+      C = [Rc.c[0] + u[0] * x + v[0] * y, Rc.c[1] + u[1] * x + v[1] * y, Rc.c[2] + u[2] * x + v[2] * y];
+      hu = tu / 2 - gap; hv = tv / 2 - gap;
+      U = Math.min(U0, Math.min(hu, hv) * 0.8); H = (+g.height || 0.5) * U;
+      rnd = mulberry32(((g.seed | 0) * 2654435761 + (Rc.key | 0) * 7919 + a * 613 + b * 37) >>> 0);
+      let style = g.style;
+      if (!STY[style]) style = pick(rnd);
+      if (style === 'rooftop' && nn[1] < 0.7) style = 'panels';
+      STY[style]();
+    }
+  }
   return { parts, full };
+}
+
+// Detail for the scene planes: { name: groups (one Float32Array of 16-float instances per primitive) }.
+// list: [{ name, geom (planeGeom), p (the plane's settings, with p.giz) }]; bounds: the structure's bounds.
+const FIN_MAT = { matte: 1, glossy: 2, metal: 3, mirror: 4 };
+export function planeDetail(list, bounds) {
+  const out = {}; let parts = 0, full = false;
+  list.forEach((P, k) => {
+    const G = P.p.giz; if (!G || !G.on) return;
+    const bk = PRIMS.map(() => {
+      const B = { a: new Float32Array(16 * 256), n: 0 };
+      B.push = (M, r, g2, b2, m) => {
+        if ((B.n + 1) * 16 > B.a.length) { const na = new Float32Array(B.a.length * 2); na.set(B.a); B.a = na; }
+        const o = B.n * 16, A = B.a;
+        A[o] = M[0]; A[o + 1] = M[1]; A[o + 2] = M[2]; A[o + 3] = r; A[o + 4] = M[3]; A[o + 5] = M[4]; A[o + 6] = M[5]; A[o + 7] = g2;
+        A[o + 8] = M[6]; A[o + 9] = M[7]; A[o + 10] = M[8]; A[o + 11] = b2; A[o + 12] = M[9]; A[o + 13] = M[10]; A[o + 14] = M[11]; A[o + 15] = m;
+        B.n++;
+      };
+      return B;
+    });
+    const g = P.geom, c3 = hexToRgb(P.p.color || '#cccccc');
+    // the floor and ceiling stay bare under / over the structure itself
+    let clear = null;
+    if (Math.abs(g.n[1]) > 0.7) {
+      const m = bounds.radius * 0.02, dx = [bounds.min[0] - g.c[0], bounds.max[0] - g.c[0]], dz = [bounds.min[2] - g.c[2], bounds.max[2] - g.c[2]];
+      const ux = g.u[0] !== 0 ? g.u[0] : 0, vz = g.v[2];
+      const xs = dx.map(d => d * ux), ys = dz.map(d => d * vz);
+      clear = [Math.min(...xs) - m, Math.min(...ys) - m, Math.max(...xs) + m, Math.max(...ys) + m];
+    }
+    const r = addDetail(null, bk, Object.assign({}, GIZ_DEFAULT, G), bounds, [{ c: g.c, n: g.n, u: g.u, v: g.v, hu: g.hu, hv: g.hv, color: c3, mat: FIN_MAT[P.p.finish] || 1, key: k + 1, clear }]);
+    parts += r.parts; full = full || r.full;
+    out[P.name] = bk.map(B => B.a.subarray(0, B.n * 16));
+  });
+  return { groups: out, parts, full };
 }

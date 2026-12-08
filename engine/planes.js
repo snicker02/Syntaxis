@@ -1,5 +1,6 @@
 // Syntaxis — scene planes (floor, ceiling and four walls — a full room), shared by the raster and path-traced renderers.
 // MIT © 2026 Brad Stefanov (snicker02)
+import { GIZ_DEFAULT } from './gizmo.js';
 
 export const FINISHES = [['matte', 'Matte'], ['glossy', 'Glossy'], ['metal', 'Metal'], ['mirror', 'Mirror']];
 export const FINISH_ID = { matte: 0, glossy: 1, metal: 2, mirror: 3, glass: 4, glow: 5 };
@@ -11,7 +12,8 @@ export const MAX_PLANES = 6;
 
 export function planeDefaults() {
   const base = { on: false, gap: 0.02, size: 3, color: '#cfcac0', color2: '#9d988e', pattern: 'checker', scale: 10, finish: 'matte', rough: 0.25, mirror: 0.75 };
-  return {
+  const giz = () => Object.assign({}, GIZ_DEFAULT, { on: false, style: 'panels', budget: 60000 });
+  const o = {
     floor: Object.assign({}, base, { on: false }),
     back: Object.assign({}, base, { color: '#c4c9d1', color2: '#9aa0aa', pattern: 'solid' }),
     side: Object.assign({}, base, { color: '#c9c1cf', color2: '#a097a8', pattern: 'solid' }),
@@ -19,6 +21,8 @@ export function planeDefaults() {
     front: Object.assign({}, base, { color: '#c1cfc9', color2: '#97a8a0', pattern: 'solid' }),
     ceiling: Object.assign({}, base, { gap: 0.6, color: '#e2ded6', color2: '#b8b3aa', pattern: 'solid' }),
   };
+  for (const k in o) o[k].giz = giz();
+  return o;
 }
 
 // World geometry for one plane given the structure bounds.

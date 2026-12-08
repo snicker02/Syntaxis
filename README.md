@@ -88,6 +88,11 @@ or a **Part material** of their own; **Glow accents** turns some lights, pins an
 **Max parts** is a budget: the biggest blocks are detailed first. In scripts: `set greebles { style pipes density .6 … }`.
 Try the **Greeble City** preset.
 
+**Floor and walls** (Scene tab) can carry greebles too: select a plane and tick **Greebles on the …**. Each plane has its own
+style, density, size, relief, shading, material (default: the plane's finish), glow accents, budget and seed. A plane is tiled so
+Mixed gives every tile its own style; the floor and ceiling stay bare under and over the structure. Wall greebles hide with
+their wall when you orbit behind it (in the path tracer too). Like the planes, they aren't part of model exports.
+
 ## Placement (Structure tab)
 Turn, scale and move the whole structure **after** it is grown, so its shape, depth and min-size cut-off don't change. Use it to
 stand a sideways-growing structure upright, lay a model flat for printing, or set its size and origin for Blender.
@@ -429,6 +434,8 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.18.0**: **greebles on the floor, walls and ceiling** — per-plane style and settings, tiled, hidden with their wall,
+  path traced with the scene.
 - **1.17.0**: six more greeble styles — **Hex pads**, **Radial**, **Rooftop**, **Ribs & trusses**, **Kitbash scatter**,
   **Branch circuits** — and **One style per block** for Mixed.
 - **1.16.0**: **Detail (greebles)** in the Shape tab: panels, pipes, conduits and chip cells built as real parts on the faces of
