@@ -17,7 +17,7 @@
 // MIT © 2026 Brad Stefanov (snicker02)
 
 import { hexToRgb, mulberry32 } from './math.js';
-import { PRIMS } from './meshes.js';
+import { PRIMS, PLATE_T, buildMesh } from './meshes.js';
 
 export const GIZ_STYLES = [['mixed', 'Mixed'], ['panels', 'Panels (grid plates)'], ['pipes', 'Pipes'], ['conduits', 'Conduits (wiring)'], ['chip', 'Chip (silicon die)'],
   ['hex', 'Hex pads'], ['radial', 'Radial (dishes & rings)'], ['rooftop', 'Rooftop (masts, dishes, tanks)'], ['ribs', 'Ribs & trusses'], ['scatter', 'Kitbash scatter'], ['branches', 'Branch circuits']];
@@ -26,7 +26,38 @@ export const GIZ_DEFAULT = {
   shade: 0.25, mat: 'inherit', glow: 0.12, glowColor: '#3ad8ff', budget: 150000, seed: 1, perBlock: false,
 };
 const MAT = { inherit: -1, matte: 1, glossy: 2, metal: 3, mirror: 4, glass: 5, glow: 6 };
-const BOX = 0, SPHERE = 1, CYL = 2, CONE = 3, TORUS = 4, TETRA = 5, OCTA = 6; // PRIMS order (meshes.js)
+const BOX = 0, SPHERE = 1, CYL = 2, CONE = 3, TORUS = 4, TETRA = 5, OCTA = 6, ICOSA = 7, PLATE = 9; // PRIMS order (meshes.js)
+// shapes that take detail: boxes by their six faces, the rest through patches (below). Torus and frame don't.
+const DETAILED = [BOX, SPHERE, CYL, CONE, TETRA, OCTA, ICOSA, PLATE];
+
+// Flat faces of the polyhedra (unit-shape space): for each face the largest rectangle that fits its triangle —
+// base on the longest edge, half the height, half the base wide.
+const polyFaces = {};
+function polyPatches(prim) {
+  if (polyFaces[prim]) return polyFaces[prim];
+  const m = buildMesh(PRIMS[prim].id, 8), P = m.pos, I = m.idx, byN = new Map();
+  for (let t = 0; t < I.length; t += 3) {
+    const A = [P[I[t] * 3], P[I[t] * 3 + 1], P[I[t] * 3 + 2]], B = [P[I[t + 1] * 3], P[I[t + 1] * 3 + 1], P[I[t + 1] * 3 + 2]], C = [P[I[t + 2] * 3], P[I[t + 2] * 3 + 1], P[I[t + 2] * 3 + 2]];
+    const e1 = sub(B, A), e2 = sub(C, A), nx = cross(e1, e2), area = len(nx) / 2;
+    if (!(area > 1e-9)) continue;
+    const nrm = nx.map(x => x / (2 * area)), key = nrm.map(x => Math.round(x * 1000)).join(',');
+    const cur = byN.get(key); if (!cur || cur.area < area) byN.set(key, { A, B, C, nrm, area });
+  }
+  const out = [];
+  for (const { A, B, C, nrm } of byN.values()) {
+    // longest edge as the base
+    let [a, b, c] = [[A, B, C], [B, C, A], [C, A, B]].sort((x, y) => len(sub(y[1], y[0])) - len(sub(x[1], x[0])))[0];
+    const ab = sub(b, a), L = len(ab), ex = ab.map(x => x / L), t = dot(sub(c, a), ex), F = a.map((x, i) => x + ex[i] * t);
+    const up = sub(c, F), h = len(up), ey = up.map(x => x / h);
+    const mid = a.map((x, i) => (x + b[i] + 2 * F[i]) / 4 + ey[i] * h / 4);
+    out.push({ c: mid, du: ex.map(x => x * L / 4), dv: ey.map(x => x * h / 4), n: nrm });
+  }
+  return (polyFaces[prim] = out);
+}
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const len = a => Math.hypot(a[0], a[1], a[2]);
 
 // groups: per-primitive instance arrays (16 floats each, world space); buckets: the generator's buckets to add to.
 // Returns the number of parts added (and whether the budget stopped it).
@@ -34,19 +65,20 @@ const BOX = 0, SPHERE = 1, CYL = 2, CONE = 3, TORUS = 4, TETRA = 5, OCTA = 6; //
 // clear: [x0, y0, x1, y1] (a footprint in face coordinates to leave bare) }. A big rect is tiled so each tile picks its style.
 export function addDetail(groups, buckets, g, bounds, rects = null) {
   g = Object.assign({}, GIZ_DEFAULT, g || {});
-  const base = groups && groups[BOX] ? groups[BOX].slice() : new Float32Array(0), n = base.length / 16;
+  // every detailed shape's instances, copied (the buckets grow while we add), then sorted biggest first
+  const src = DETAILED.map(p => (groups && groups[p] ? groups[p].slice() : new Float32Array(0)));
+  const n = src.reduce((t, a) => t + a.length / 16, 0);
   if ((!n && !(rects && rects.length)) || !(bounds && bounds.radius > 0)) return { parts: 0, full: false };
   const U0 = Math.max(1e-6, (+g.size || 0.25) * 0.1 * bounds.radius); // detail unit
   const dens = Math.min(1, Math.max(0, +g.density));
   const budget = Math.max(0, +g.budget | 0);
   const glowRGB = hexToRgb(g.glowColor || '#3ad8ff');
-  // biggest blocks first, so a budget spends itself where detail shows
-  const order = new Uint32Array(n), size = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const o = i * 16;
-    size[i] = Math.max(Math.hypot(base[o], base[o + 1], base[o + 2]), Math.hypot(base[o + 4], base[o + 5], base[o + 6]), Math.hypot(base[o + 8], base[o + 9], base[o + 10]));
-    order[i] = i;
-  }
+  // biggest first, so a budget spends itself where detail shows
+  const cand = new Uint32Array(n * 2), size = new Float32Array(n), order = new Uint32Array(n);
+  { let q = 0; src.forEach((A, s2) => { for (let i = 0; i < A.length / 16; i++, q++) {
+    const o = i * 16; cand[q * 2] = s2; cand[q * 2 + 1] = i; order[q] = q;
+    size[q] = Math.max(Math.hypot(A[o], A[o + 1], A[o + 2]), Math.hypot(A[o + 4], A[o + 5], A[o + 6]), Math.hypot(A[o + 8], A[o + 9], A[o + 10]));
+  } }); }
   order.sort((a, b) => size[b] - size[a]);
   let parts = 0, full = false;
 
@@ -359,11 +391,71 @@ export function addDetail(groups, buckets, g, bounds, rects = null) {
   const MIX = [['panels', 0.2], ['pipes', 0.14], ['conduits', 0.09], ['chip', 0.07], ['hex', 0.08], ['radial', 0.08], ['rooftop', 0.1], ['ribs', 0.1], ['scatter', 0.07], ['branches', 0.07]];
   const pick = r => { let t = r(); for (const [s2, w] of MIX) { if ((t -= w) < 0) return s2; } return 'panels'; };
 
+  // one patch of a curved or slanted shape, given in unit-shape space (centre c, half-extents du and dv, outward normal),
+  // mapped through the instance's matrix and detailed like a box face
+  const patch = (A, o, P, key, blockStyle) => {
+    const L = (x, y, z) => [A[o] * x + A[o + 4] * y + A[o + 8] * z, A[o + 1] * x + A[o + 5] * y + A[o + 9] * z, A[o + 2] * x + A[o + 6] * y + A[o + 10] * z];
+    const cw = L(...P.c), Uw = L(...P.du), Vw = L(...P.dv), Nw = L(...P.n);
+    const lu = len(Uw); if (!(lu > 0)) return;
+    let N = cross(Uw, Vw); const ln = len(N); if (!(ln > 0)) return;
+    N = N.map(x => x / ln * (dot(N, Nw) < 0 ? -1 : 1));
+    const faceUp = N[1];
+    if (faceUp > 0.7 ? !g.top : faceUp < -0.7 ? !g.bottom : !g.sides) return;
+    u = Uw.map(x => x / lu); nn = N; v = cross(N, u);
+    hu = lu; hv = Math.abs(dot(Vw, v));
+    C = [cw[0] + A[o + 12], cw[1] + A[o + 13], cw[2] + A[o + 14]];
+    U = Math.min(U0, Math.min(hu, hv) * 0.8); H = (+g.height || 0.5) * U;
+    if (Math.min(hu, hv) * 2 < U0 * 0.6) return;
+    rnd = mulberry32(((g.seed | 0) * 2654435761 + key) >>> 0);
+    let style = g.style;
+    if (!STY[style]) style = g.perBlock ? blockStyle : pick(rnd);
+    if (style === 'rooftop' && faceUp < 0.7) style = 'panels';
+    STY[style]();
+  };
+  // world size of a unit-shape direction
+  const wlen = (A, o, x, y, z) => Math.hypot(A[o] * x + A[o + 4] * y + A[o + 8] * z, A[o + 1] * x + A[o + 5] * y + A[o + 9] * z, A[o + 2] * x + A[o + 6] * y + A[o + 10] * z);
+  const shape = (prim, A, o, i, blockStyle) => {
+    const k0 = i * 7919 + prim * 104729;
+    if (prim === PLATE) {
+      for (const sg of [1, -1]) patch(A, o, { c: [0, sg * PLATE_T / 2, 0], du: [0.5, 0, 0], dv: [0, 0, 0.5], n: [0, sg, 0] }, k0 + sg, blockStyle);
+      return;
+    }
+    if (prim === TETRA || prim === OCTA || prim === ICOSA) { polyPatches(prim).forEach((P, f) => patch(A, o, P, k0 + f, blockStyle)); return; }
+    if (prim === CYL || prim === CONE) {
+      const rw = (wlen(A, o, 0.5, 0, 0) + wlen(A, o, 0, 0, 0.5)) / 2;
+      const N = Math.max(10, Math.min(64, Math.round(2 * Math.PI * rw / (U0 * 6))));
+      // ribs line up into rings when every strip of one side shares its layout
+      const same = g.style === 'ribs';
+      for (let s2 = 0; s2 < N && !full; s2++) {
+        const th = 2 * Math.PI * (s2 + 0.5) / N, c = Math.cos(th), sn = Math.sin(th), hw = Math.sin(Math.PI / N);
+        if (prim === CYL) patch(A, o, { c: [0.5 * c, 0, 0.5 * sn], du: [0, 0.5, 0], dv: [-sn * 0.5 * hw, 0, c * 0.5 * hw], n: [c, 0, sn] }, same ? k0 : k0 + s2, blockStyle);
+        else patch(A, o, { c: [0.3 * c, -0.1, 0.3 * sn], du: [-0.2 * c, 0.4, -0.2 * sn], dv: [-sn * 0.3 * hw, 0, c * 0.3 * hw], n: [c, 0.5, sn] }, same ? k0 : k0 + s2, blockStyle);
+      }
+      for (const sg of prim === CYL ? [1, -1] : [-1]) patch(A, o, { c: [0, sg * 0.5, 0], du: [0.35, 0, 0], dv: [0, 0, 0.35], n: [0, sg, 0] }, k0 + 100 + sg, blockStyle);
+      return;
+    }
+    if (prim === SPHERE) {
+      const rw = (wlen(A, o, 0.5, 0, 0) + wlen(A, o, 0, 0.5, 0) + wlen(A, o, 0, 0, 0.5)) / 3;
+      const nb = Math.max(5, Math.min(24, Math.round(Math.PI * rw / (U0 * 6)))), dphi = Math.PI / nb;
+      for (let j = 0; j < nb && !full; j++) {
+        const phi = -Math.PI / 2 + (j + 0.5) * dphi, cp = Math.cos(phi), sp = Math.sin(phi);
+        const ns = Math.max(3, Math.round(nb * 2 * cp)), hw = Math.sin(Math.PI / ns);
+        for (let s2 = 0; s2 < ns && !full; s2++) {
+          const th = 2 * Math.PI * (s2 + 0.5 * (j % 2)) / ns, c = Math.cos(th), sn = Math.sin(th);
+          const nrm = [cp * c, sp, cp * sn];
+          patch(A, o, { c: nrm.map(x => x * 0.5), du: [-sn * 0.5 * cp * hw, 0, c * 0.5 * cp * hw], dv: [-sp * c * 0.5 * Math.sin(dphi / 2), cp * 0.5 * Math.sin(dphi / 2), -sp * sn * 0.5 * Math.sin(dphi / 2)], n: nrm }, k0 + j * 131 + s2, blockStyle);
+        }
+      }
+    }
+  };
   for (let q = 0; q < n && !full; q++) {
-    const i = order[q], o = i * 16;
+    const s2 = cand[order[q] * 2], i = cand[order[q] * 2 + 1], base = src[s2], o = i * 16, prim = DETAILED[s2];
+    if (size[order[q]] < U0 * 1.2) break; // sorted: the rest are smaller still
+    col = [base[o + 3], base[o + 7], base[o + 11]];
+    mat = MAT[g.mat] == null || MAT[g.mat] < 0 ? base[o + 15] : MAT[g.mat];
+    if (prim !== BOX) { shape(prim, base, o, i, pick(mulberry32(((g.seed | 0) * 40503 + i * 131 + prim * 7 + 17) >>> 0))); continue; }
     const cols = [[base[o], base[o + 1], base[o + 2]], [base[o + 4], base[o + 5], base[o + 6]], [base[o + 8], base[o + 9], base[o + 10]]];
     const lens = cols.map(c2 => Math.hypot(...c2));
-    if (Math.max(...lens) < U * 1.2) break; // sorted: the rest are smaller still
     const center = [base[o + 12], base[o + 13], base[o + 14]];
     col = [base[o + 3], base[o + 7], base[o + 11]];
     const bm = base[o + 15];

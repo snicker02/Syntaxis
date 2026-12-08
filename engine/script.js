@@ -374,7 +374,7 @@ set draw leaves | all   (tree)    set pick all | one   (tree)
 set maxobjects 200000   set minsize 0.01   set jitter 10 0.05
 set copies 20   set copytransform { ry 18 }
 set place { rx -90 s 2 }   (move / turn / scale the finished structure)
-set greebles { style pipes density .6 size .25 relief .5 top 1 sides 1 bottom 0 glow .1 }   (detail on box faces)
+set greebles { style pipes density .6 size .25 relief .5 top 1 sides 1 bottom 0 glow .1 }   (detail on the shapes)
 set prim box    set shapescale 1   set stretch 1   set platethick 0.01
 set colormode hsv | map | depth | index   set base #e8e4da   set end #3a7bd5
 set gradient "Name" 0 #000000  0.5 #ff8800  1 #ffffff   (Iris gradient for depth / index colouring)
