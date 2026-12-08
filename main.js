@@ -1,6 +1,6 @@
 // Syntaxis — IFS structure synth. MIT © 2026 Brad Stefanov (snicker02)
 import { Renderer } from './engine/renderer.js';
-import { loadCampfire, cfReady, usesCampfire, cfMenuItems, cfParams, isCf, importFlame } from './engine/campfire.js';
+import { loadCampfire, cfReady, usesCampfire, cfMenuItems, cfParams, isCf, importFlame, cfTreeReason, cfTreeOk, cfTreeCount } from './engine/campfire.js';
 import { generate, VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, makeChaosIterator, usesInversion, MATERIALS, gradLut, COLOR_POOLS } from './engine/ifs.js';
 import { PRIMS } from './engine/meshes.js';
 import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps } from './engine/presets.js';
@@ -8,7 +8,7 @@ import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMesh
 import { mulberry32, hexToRgb, affFromMap, decomposeLinear, placeAff } from './engine/math.js';
 import { TriEditor, triState, PLANES } from './ui/triangles.js';
 import { exportGLB } from './engine/gltf.js';
-import { varPickerBox, closeVarPicker } from './ui/varpicker.js';
+import { varPickerBox, closeVarPicker, refreshVarPicker } from './ui/varpicker.js';
 import { HELP } from './ui/help.js';
 import { GIZ_DEFAULT, GIZ_STYLES, planeDetail } from './engine/gizmo.js';
 import { MAX_LIGHTS, LIGHT_DEFAULT } from './engine/lights.js';
@@ -24,7 +24,7 @@ import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '1.20.0';
+const VERSION = '1.21.1';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -998,12 +998,15 @@ function buildMaps() {
       const row = el('div', 'row wide'); row.append(el('span', 'lab', 'Variation'));
       row.title = 'Flame-style nonlinear warp applied after this map’s transform. Structure warps suit buildings and towers; boxfold and spherefold are the Mandelbox folds.';
       // chaos mode also lists Campfire's 1000+ JWildfire variations (loaded on demand)
-      let menu = VAR_MENU;
-      if (st.mode === 'chaos') {
-        if (cfReady()) menu = [...VAR_MENU, { label: 'Campfire / JWildfire', items: cfMenuItems() }];
-        else if (!cfMenuWait) { cfMenuWait = true; loadCampfire().then(() => buildMaps(), () => { cfMenuWait = false; }); }
-      }
-      row.append(varPickerBox({ menu, value: cur().vari || 'linear', title: `M${sel + 1}`, onPick: id => {
+      // Tree / Graph: the ones tested deterministic and smooth (engine/cf-smooth.js); the rest are greyed with why
+      // (loaded the first time the list opens, then added to it)
+      const menu = () => {
+        if (!cfReady()) return [...VAR_MENU, { label: 'Campfire / JWildfire — loading…', items: [] }];
+        const items = st.mode === 'chaos' ? cfMenuItems() : cfMenuItems().map(v => { const r = cfTreeReason(v.id); return r ? Object.assign({}, v, { off: r }) : v; });
+        return [...VAR_MENU, { label: st.mode === 'chaos' ? 'Campfire / JWildfire' : `Campfire / JWildfire (${cfTreeCount()} smooth ones here)`, items }];
+      };
+      const onOpen = () => { if (!cfReady() && !cfMenuWait) { cfMenuWait = true; loadCampfire().then(() => { refreshVarPicker(); if (isCf(cur().vari)) buildMaps(); }, () => { cfMenuWait = false; }); } };
+      row.append(varPickerBox({ menu, onOpen, value: cur().vari || 'linear', title: `M${sel + 1}`, onPick: id => {
         const mm = cur(); if (mm.vari === id) return;
         mm.vari = id; delete mm.vp;
         if (id !== 'linear' && !(mm.vamt > 0)) mm.vamt = 0.5; // a pick should show something
@@ -1012,7 +1015,7 @@ function buildMaps() {
       b.append(row);
     }
     slider(b, cur, 'vamt', 'Var. amount', 0, 1, 0.01, 'map', { title: '0 = plain affine map, 1 = full variation' });
-    if (st.mode === 'chaos' && !cfReady()) b.append(el('div', 'note', 'Loading Campfire’s 1000+ JWildfire variations…'));
+    if (!cfReady() && isCf(cur().vari)) b.append(el('div', 'note', 'Loading Campfire’s 1000+ JWildfire variations…'));
     const V = VAR_BY_ID[cur().vari];
     if (isCf(cur().vari)) {
       // a Campfire variation: its own parameters (m.vp keeps the changed ones by name)
@@ -1020,7 +1023,8 @@ function buildMaps() {
       for (const pd of ps) numField(b, pd.label, () => { const vp = cur().vp; return vp && typeof vp[pd.k] === 'number' ? vp[pd.k] : pd.d; }, v => { const mm = cur(); (mm.vp || (mm.vp = {}))[pd.k] = v; onChange('map'); }, pd.kind === 'i');
       const rb = el('div', 'btns'); b.append(rb);
       if (ps.length) button(rb, 'Defaults', () => { delete cur().vp; buildMaps(); onChange('map'); }, 'Back to the variation’s defaults');
-      b.append(el('div', 'note', 'A JWildfire variation run by Campfire’s engine (2D ones keep Z). Var. amount blends it in as with the variations above.' + (st.mode !== 'chaos' ? ' <b>Chaos mode only for now</b>; here the map acts as linear.' : '')));
+      const why = st.mode !== 'chaos' ? (cfTreeReason(cur().vari) || (cfReady() && !cfTreeOk(cur().vari, cur().vp) ? 'random or not finite with these parameters' : '')) : '';
+      b.append(el('div', 'note', 'A JWildfire variation run by Campfire’s engine (2D ones keep Z). Var. amount blends it in as with the variations above.' + (why ? ` <span class="warn">Not in ${st.mode === 'graph' ? 'Graph' : 'Tree'} mode (${esc(why)}): here the map acts as linear.</span>` : '')));
     } else if (V && V.params.length) {
       // parameters: m.vp keeps only what was changed; a view object shows defaults for the rest
       const view = {};

@@ -263,10 +263,10 @@ to nine named cameras, recalled with keys **1–9**. Saved views are part of the
 ## Help
 **?** in the header (or the ? / F1 keys) opens the in-app help.
 
-## Campfire variations and JWildfire flames (Chaos mode)
+## Campfire variations and JWildfire flames
 Campfire's flame engine is included as a git submodule (`campfire/`, pinned; clone with `--recursive`). It loads the first time it's needed.
 
-- **All of Campfire's variations.** In Chaos mode the variation picker adds a **Campfire / JWildfire** group with 1000+ variations. Type to search.
+- **All of Campfire's variations.** The variation picker adds a **Campfire / JWildfire** group with 1000+ variations. It loads the first time the list opens. Type to search.
   - Each one runs through Campfire's own transform step, and 2D variations keep Z.
   - **Var. amount** blends it in exactly like Syntaxis's own variations.
   - Its parameters get number fields; **Defaults** resets them.
@@ -277,7 +277,15 @@ Campfire's flame engine is included as a git submodule (`campfire/`, pinned; clo
   - Colours come from the flame's gradient. **Colour → Gradient by radius** recolours.
   - The view opens facing the flame. The flame's own camera rotation isn't applied: Syntaxis's camera replaces it.
   - **Leave flame** keeps the maps as plain Syntaxis maps.
-- In Tree and Graph modes, Campfire variations act as linear for now.
+- **Tree and Graph modes** place every copy with the variation's local linearisation (a numeric Jacobian), so they take only the variations that are deterministic, finite and smooth. `tools/cf-classify.mjs` tests all 1018 at 40 points:
+  - **Deterministic:** the same result twice, and from a differently seeded instance.
+  - **Finite.**
+  - **Smooth:** central differences at h and h/4 agree.
+  - **Not collapsing:** the result doesn't shrink to a point.
+  - 552 pass for the pinned Campfire. They are listed in `engine/cf-smooth.js`.
+  - The rest are greyed in the list, with the reason (random or stateful, not smooth, not finite, collapses, fails).
+  - Changed parameters are checked again when the structure is built. A map whose variation fails says so and acts as linear.
+  - After moving the submodule, run `node tools/cf-classify.mjs`. `tests/campfire.mjs` fails if the list is stale.
 
 ## Flame-style variations in every mode
 A map with a variation is `V ∘ A`: the affine transform, then a nonlinear warp, blended by **Var. amount**
@@ -431,7 +439,8 @@ css/style.css
 engine/math.js     affine maths, colour, PRNG
 engine/ifs.js      tree / graph / chaos generators, sphere inversion
 engine/campfire.js Campfire's engine (campfire/ submodule): its variations, flames as chaos maps
-tests/campfire.mjs node tests for it (cf: variations, a flame vs Campfire's own cloud)
+tests/campfire.mjs node tests for it (cf: variations, a flame vs Campfire's own cloud, the Tree / Graph list)
+tools/cf-classify.mjs  tests every Campfire variation for Tree / Graph mode → engine/cf-smooth.js
 engine/flame.js    progressive flame density renderer
 engine/solid.js    voxelizer + surface nets
 engine/solid-worker.js
@@ -457,6 +466,12 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.21.1**: **Opening a flame no longer freezes the view.** Some flames are slow per point, or hide most of their points, and building the chaos points for them could stall the page for seconds (8 s for one test flame).
+  - With flame density, framing now uses a sample of up to 30k points, built within 250 ms. The density renderer iterates on its own anyway.
+  - Primitives stop after 2 s, with a note.
+  - Each batch from Campfire's iterator takes at most about 20 ms.
+  - This release also ships 1.21.0, which hadn't reached main.
+- **1.21.0**: **Campfire variations in Tree and Graph mode.** Every Campfire variation was tested automatically for determinism and smoothness; the 552 that pass bend tree and graph structures. The rest are greyed in the list, with the reason. Campfire now loads only when the variation list opens (or a flame or a cf: map needs it). pre_ and post_ variations act on the point itself.
 - **1.20.0**: **Campfire's variations and JWildfire flames.**
   - Chaos mode can use any of Campfire's 1000+ JWildfire variations from the searchable picker, with their parameters.
   - **🔥 Open flame…**, a drop, or the shelf turns a `.flame` into chaos maps that Campfire's own iterator draws: every variation, finals, xaos and post symmetry.

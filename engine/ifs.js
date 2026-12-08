@@ -27,7 +27,7 @@ export const MAT_CODE = { inherit: 0, matte: 1, glossy: 2, metal: 3, mirror: 4, 
 export { VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, varParams } from './variations.js';
 import { makeFlameIterator, setAffOf } from './campfire.js';
 setAffOf(affFromMap);
-export const usesVariations = st => (st.mode === 'chaos' ? st.maps : rulesFor(st).flatMap(r => r.maps)).some(m => m.on && compileVar(m));
+export const usesVariations = st => (st.mode === 'chaos' ? st.maps : rulesFor(st).flatMap(r => r.maps)).some(m => m.on && compileVar(m, st.mode !== 'chaos'));
 
 class Bucket {
   constructor() { this.a = new Float32Array(16 * 1024); this.n = 0; }
@@ -237,7 +237,7 @@ function tree(st, buckets, res) {
       maps, mats: maps.map(m => affFromMap(m)), hsv: maps.map(m => hsvOf(m.color)), rgb: maps.map(m => hexToRgb(m.color || '#ffffff')),
       mprim: maps.map(m => m.prim && m.prim !== 'inherit' ? PRIM_INDEX[m.prim] : -1),
       gids: maps.map(() => gid++),
-      vid: maps.map(m => { const c = compileVar(m); if (!c) return 0; vslots.push(c); return vslots.length - 1; }), vamt: maps.map(m => Math.min(1, Math.max(0, +m.vamt || 0))),
+      vid: maps.map(m => { const c = compileVar(m, true); if (!c) return 0; vslots.push(c); return vslots.length - 1; }), vamt: maps.map(m => Math.min(1, Math.max(0, +m.vamt || 0))),
       spot: mapSpots(maps),
       tgt: maps.map(m => (graph ? Math.min(src.length - 1, Math.max(0, m.target | 0)) : 0)),
       one: r.pick === 'one' && maps.length > 0, cum, tw,
@@ -541,18 +541,24 @@ export function makeChaosIterator(st, opts = {}) {
 }
 
 function chaos(st, buckets, res) {
-  const N = Math.max(1, Math.min(st.chaosN | 0, 2000000));
-  const size = +st.chaosSize || 0.02;
   const it = makeChaosIterator(st);
   if (it.empty) { res.note = 'No map has weight'; return; }
+  // A flame (Campfire's iterator) can cost far more per point than Syntaxis's own maps, and some hide most of
+  // their points: generation is capped in time so the page never stalls. With flame density the points here only
+  // frame the view (the density renderer iterates on its own, a slice per frame), so a sample is enough.
+  const flameSrc = !!it.flame, density = st.chaosRender === 'flame';
+  const N = Math.max(1, Math.min(st.chaosN | 0, 2000000, flameSrc && density ? 30000 : Infinity));
+  const tEnd = flameSrc ? performance.now() + (density ? 250 : 2000) : Infinity;
+  const size = +st.chaosSize || 0.02;
   const prim = PRIM_INDEX[st.prim] ?? 0;
   const M = new Float64Array(12); M[0] = size; M[4] = size; M[8] = size;
   const chunk = new Float32Array(6 * 20000), cmat = new Uint8Array(20000);
   const pts = st.colorMode === 'depth' ? new Float32Array(N * 3) : null;
   let made = 0;
   while (made < N) {
+    if (performance.now() > tEnd) { if (!density) res.note = `flame is slow: ${made.toLocaleString()} of ${N.toLocaleString()} points (2 s limit)`; break; }
     const k = it.fill(Math.min(20000, N - made), chunk, cmat);
-    if (!k) break;
+    if (!k) { if (flameSrc && performance.now() <= tEnd) continue; break; }
     for (let i = 0; i < k; i++) {
       const o = i * 6;
       M[9] = chunk[o]; M[10] = chunk[o + 1]; M[11] = chunk[o + 2];

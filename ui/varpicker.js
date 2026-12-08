@@ -7,6 +7,7 @@
 const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
 let list = null, sheet = null, sq = null, sitems = null, scount = null;
+let offIds = new Set(), menuFn = null;
 let menu = [], shown = [], active = -1, onPick = null, current = '', boxInput = null, title = '';
 
 const total = () => menu.reduce((n, g) => n + g.items.length, 0);
@@ -45,14 +46,16 @@ function ensure() {
 // fill a container with group headings and names; returns the flat order of what is shown
 function fill(host, q, opt) {
   const groups = filtered(q), flat = [], frag = document.createDocumentFragment();
+  offIds = new Set();
   for (const g of groups) {
     frag.append(mk('div', 'grp', `${g.label} · ${g.items.length}`));
     for (const v of g.items) {
-      const o = mk('div', 'opt' + (v.id === current ? ' cur' : '') + (flat.length === opt ? ' on' : ''));
+      const o = mk('div', 'opt' + (v.id === current ? ' cur' : '') + (flat.length === opt ? ' on' : '') + (v.off ? ' off' : ''));
+      if (v.off) offIds.add(v.id);
       o.setAttribute('role', 'option'); o.dataset.i = String(flat.length);
       o.append(mk('span', 'nm', v.name || v.id));
       if (v.params.length) o.append(mk('span', 'np', String(v.params.length)));
-      o.title = v.label + (v.params.length ? ` — ${v.params.length} parameter${v.params.length > 1 ? 's' : ''}: ${v.params.map(p => p.label).join(', ')}` : '') + (v.note ? ` (${v.note})` : '');
+      o.title = v.label + (v.params.length ? ` — ${v.params.length} parameter${v.params.length > 1 ? 's' : ''}: ${v.params.map(p => p.label).join(', ')}` : '') + (v.note ? ` (${v.note})` : '') + (v.off ? ` — not in this mode: ${v.off}` : '');
       frag.append(o); flat.push(v.id);
     }
   }
@@ -85,7 +88,7 @@ function move(d) {
 }
 function open() { ensure(); active = -1; place(); render(); list.hidden = false; list.scrollTop = 0; const c = list.querySelector('.opt.cur'); if (c && !(boxInput && boxInput.value.trim())) c.scrollIntoView({ block: 'nearest' }); }
 function close() { if (list) list.hidden = true; }
-function choose(id) { const f = onPick; close(); if (boxInput) { boxInput.value = ''; boxInput.blur(); } if (f && id) f(id); }
+function choose(id) { if (offIds.has(id)) return; const f = onPick; close(); if (boxInput) { boxInput.value = ''; boxInput.blur(); } if (f && id) f(id); }
 
 function renderSheet() {
   sitems.textContent = '';
@@ -94,7 +97,14 @@ function renderSheet() {
 }
 function openSheet() { ensure(); close(); sq.value = ''; sq.placeholder = `Search ${total()} variations`; renderSheet(); sheet._fit(); sheet.hidden = false; const c = sitems.querySelector('.opt.cur'); if (c) c.scrollIntoView({ block: 'center' }); }
 function closeSheet() { sq.blur(); sheet.hidden = true; }
-function chooseSheet(id) { const f = onPick; closeSheet(); if (f && id) f(id); }
+function chooseSheet(id) { if (offIds.has(id)) return; const f = onPick; closeSheet(); if (f && id) f(id); }
+// the menu grew (Campfire's variations arrived while the list is open): show the new one
+export function refreshVarPicker() {
+  if (!menuFn) return;
+  menu = menuFn();
+  if (list && !list.hidden) render();
+  if (sheet && !sheet.hidden) renderSheet();
+}
 export function closeVarPicker() { close(); if (sheet) closeSheet(); }
 
 // Build the picker box. opts: { menu: [{label, items:[{id,label,params,note}]}], value, title, onPick(id) }
@@ -103,7 +113,7 @@ export function varPickerBox(opts) {
   const inp = mk('input'); inp.type = 'text'; inp.spellcheck = false; inp.autocomplete = 'off'; inp.setAttribute('role', 'combobox');
   const drop = mk('button', 'vardrop', '▾'); drop.tabIndex = -1; drop.title = 'Show all variations';
   wrap.append(inp, drop);
-  const activate = () => { menu = opts.menu; current = opts.value; onPick = opts.onPick; title = opts.title || ''; boxInput = inp; };
+  const activate = () => { menuFn = typeof opts.menu === 'function' ? opts.menu : null; menu = menuFn ? menuFn() : opts.menu; current = opts.value; if (opts.onOpen) opts.onOpen(); onPick = opts.onPick; title = opts.title || ''; boxInput = inp; };
   const useSheet = () => !big() && (document.body.classList.contains('tabbed') || matchMedia('(pointer: coarse)').matches);
   const mode = () => { const m = useSheet(); inp.readOnly = m; inp.placeholder = `${String(opts.value).replace(/^cf:/, '')}${m ? ' — tap for the list' : ' — type to search'}`; return m; };
   mode();
@@ -122,7 +132,7 @@ export function varPickerBox(opts) {
       e.preventDefault();
       const q = inp.value.trim().toLowerCase();
       const exact = shown.find(id => id.toLowerCase() === q || id.toLowerCase() === 'cf:' + q);
-      choose(active >= 0 ? shown[active] : exact || (shown.length === 1 ? shown[0] : null));
+      choose(active >= 0 ? shown[active] : exact || (shown.filter(id => !offIds.has(id)).length === 1 ? shown.filter(id => !offIds.has(id))[0] : null));
     }
   });
   drop.addEventListener('pointerdown', e => { e.preventDefault(); activate(); if (useSheet()) return; if (!list || list.hidden) { inp.focus(); } else close(); });
