@@ -233,9 +233,15 @@ export function makeFlameIterator(st, maps, opts = {}) {
   return {
     flame: true, warnings: [...it.warnings],
     fill(n, out, mats) {
+      // at most ~20 ms a call (slow variations, or a flame hiding most points: the caller just calls again), so a
+      // frame of the density renderer or a regeneration never blocks the page for long
       it.out = out; it.cap = n; it.n = 0;
       let budget = n * 8;
-      while (it.n < n && budget > 0) { const k = Math.min(8192, Math.ceil((n - it.n) / per) + 32); it.iterate(k, null); budget -= k * per; }
+      const t0 = performance.now();
+      while (it.n < n && budget > 0) {
+        const k = Math.min(1024, Math.ceil((n - it.n) / per) + 32); it.iterate(k, null); budget -= k * per;
+        if (performance.now() - t0 > 20) break;
+      }
       if (mats) mats.fill(0, 0, it.n);
       return it.n;
     },

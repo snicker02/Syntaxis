@@ -56,4 +56,14 @@ const pos = r => { const g = r.groups.find(g => g.length); return Array.from(g.s
 const differs = (r1, r2) => JSON.stringify(pos(r1)) !== JSON.stringify(pos(r2));
 check(sw.count === base.count && differs(sw, base), 'Tree mode bends with cf:swirl');
 check(!differs(ju, base), 'Tree mode treats cf:julian as linear');
+// a slow flame (most points hidden) can't stall generation: density framing is a time-capped sample
+{
+  const slow = '<flames><flame name="slow" size="400 300" center="0 0" scale="80"><xform weight="1" color="0" linear="1" coefs="0.5 0 0 0.5 0.5 0"/><xform weight="1" color="0.5" linear="1" coefs="0.5 0 0 0.5 -0.5 0"/><xform weight="8" color="1" opacity="0" linear="1" coefs="0.9 0 0 0.9 0 0"/></flame></flames>';
+  const s3 = await cf.importFlame(slow);
+  const st3 = Object.assign(JSON.parse(JSON.stringify(pre.STATE_DEFAULT)), { mode: 'chaos', chaosRender: 'flame', chaosN: 1000000, seed: 1, flame: s3.flame, maps: s3.maps.map(m => Object.assign({}, pre.MAP_DEFAULT, m)) });
+  const t = performance.now(), r3 = ifs.generate(st3), ms = performance.now() - t;
+  check(ms < 600 && r3.count > 1000, `a flame hiding most of its points generates in ${ms.toFixed(0)} ms (${r3.count} framing points)`);
+  const t2 = performance.now(), k3 = ifs.makeChaosIterator(st3).fill(16384, new Float32Array(16384 * 6));
+  check(performance.now() - t2 < 120 && k3 > 0, `one batch from its iterator is short (${(performance.now() - t2).toFixed(0)} ms, ${k3} points)`);
+}
 process.exit(bad ? 1 : 0);

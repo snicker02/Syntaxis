@@ -466,6 +466,11 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.21.1**: **Opening a flame no longer freezes the view.** Some flames are slow per point, or hide most of their points, and building the chaos points for them could stall the page for seconds (8 s for one test flame).
+  - With flame density, framing now uses a sample of up to 30k points, built within 250 ms. The density renderer iterates on its own anyway.
+  - Primitives stop after 2 s, with a note.
+  - Each batch from Campfire's iterator takes at most about 20 ms.
+  - This release also ships 1.21.0, which hadn't reached main.
 - **1.21.0**: **Campfire variations in Tree and Graph mode.** Every Campfire variation was tested automatically for determinism and smoothness; the 552 that pass bend tree and graph structures. The rest are greyed in the list, with the reason. Campfire now loads only when the variation list opens (or a flame or a cf: map needs it). pre_ and post_ variations act on the point itself.
 - **1.20.0**: **Campfire's variations and JWildfire flames.**
   - Chaos mode can use any of Campfire's 1000+ JWildfire variations from the searchable picker, with their parameters.
