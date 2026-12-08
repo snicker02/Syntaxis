@@ -1,5 +1,6 @@
 // Syntaxis — IFS structure synth. MIT © 2026 Brad Stefanov (snicker02)
 import { Renderer } from './engine/renderer.js';
+import { loadCampfire, cfReady, usesCampfire, cfMenuItems, cfParams, isCf, importFlame } from './engine/campfire.js';
 import { generate, VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, makeChaosIterator, usesInversion, MATERIALS, gradLut, COLOR_POOLS } from './engine/ifs.js';
 import { PRIMS } from './engine/meshes.js';
 import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps } from './engine/presets.js';
@@ -23,7 +24,7 @@ import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '1.19.0';
+const VERSION = '1.20.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -405,6 +406,11 @@ function genFrom(s) {
   appliedHasGlass = usesMat('glass'); appliedHasGlow = usesMat('glow');
   if (s.giz && s.giz.on) { appliedHasGlass = appliedHasGlass || s.giz.mat === 'glass'; appliedHasGlow = appliedHasGlow || s.giz.mat === 'glow' || s.giz.glow > 0; }
   renderer.setDetail(s.detail);
+  // Campfire variations / a flame: generate once the engine is in (a few MB, loaded the first time it's needed)
+  if (usesCampfire(s) && !cfReady()) {
+    flash('Loading Campfire’s flame engine…');
+    loadCampfire().then(() => { regen(!!s.flame); buildMaps(); }, err => alert('Could not load Campfire’s flame engine: ' + err.message));
+  }
   result = generate(s);
   resultSerial++;
   renderer.setInstances(result.groups, result.bounds);
@@ -535,6 +541,51 @@ function text(parent, obj, key, label, kind, after) {
   row.append(i); parent.append(row);
   return row;
 }
+// a number field (Campfire variation parameters have no fixed range)
+function numField(parent, label, get, set, int) {
+  const row = el('div', 'row'); row.append(el('span', 'lab', label));
+  const inp = el('input', 'cfnum'); inp.type = 'number'; inp.step = int ? '1' : 'any'; inp.value = String(+(+get()).toPrecision(8));
+  inp.addEventListener('change', () => { const v = int ? Math.round(+inp.value) : +inp.value; if (isFinite(v)) set(v); else inp.value = String(get()); });
+  row.append(inp); parent.append(row); return inp;
+}
+const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+let cfMenuWait = false, flameNames = null;
+// ---- JWildfire / Campfire flames (engine/campfire.js): chaos mode with Campfire's own iterator
+async function openFlame(xml, label, index = 0) {
+  let imp;
+  flash('Opening the flame…');
+  try { imp = await importFlame(xml, index); } catch (e) { alert('Could not open the flame: ' + e.message); return false; }
+  const s = clone(st);
+  s.mode = 'chaos'; s.chaosRender = 'flame'; s.flame = Object.assign({}, imp.flame, { name: imp.flame.name || label || 'flame' });
+  s.maps = imp.maps; s.rules = []; s.name = s.flame.name;
+  if (s.colorMode === 'depth') s.colorMode = 'hsv';
+  flameNames = imp.info.count > 1 ? imp.info.names : null;
+  loadState(s, true);
+  // face it as Campfire shows it (x right, y up)
+  renderer.cam.yaw = 0; renderer.cam.pitch = 0; renderer.fit(); dirty = camDirty = true;
+  const notes = [];
+  if (imp.info.layers > 1) notes.push(imp.info.layers + ' layers (the first is editable)');
+  if (imp.info.warnings.length) notes.push('not supported: ' + imp.info.warnings.slice(0, 3).join(', '));
+  flash('Flame “' + s.flame.name + '”' + (notes.length ? ' — ' + notes.join('; ') : ''));
+  return true;
+}
+function leaveFlame() { delete st.flame; st.maps.forEach(m => { delete m.fi; delete m.fv; }); flameNames = null; buildAll(); regen(false); }
+function buildFlameBox(b) {
+  b.append(el('div', 'sub2', 'JWildfire / Campfire flame'));
+  const bt = el('div', 'btns'); b.append(bt);
+  button(bt, '🔥 Open flame…', () => $('loadflame').click(), 'Open a .flame: chaos mode with Campfire’s own iterator (every variation); its transforms become maps you can move in 3D');
+  if (!st.flame) return;
+  button(bt, 'Leave flame', leaveFlame, 'Back to Syntaxis’s own chaos game (the maps stay)');
+  const box = el('div', 'note flamebox');
+  box.innerHTML = `<b>${esc(st.flame.name || 'flame')}</b> · ${st.maps.length} maps${st.mode !== 'chaos' ? ' · <span class="warn">the flame runs in Chaos mode</span>' : ''}<br>Campfire draws the points: every variation, final transforms, xaos and post symmetry. Each map’s 3D transform and weight replace its transform’s own; Colour → Gradient by radius recolours.`;
+  b.append(box);
+  if (flameNames) {
+    const sel2 = el('select'); flameNames.forEach((n, i) => sel2.append(new Option((i + 1) + '. ' + (n || 'unnamed'), i)));
+    sel2.value = st.flame.index || 0; sel2.title = 'This file has several flames';
+    sel2.addEventListener('change', () => openFlame(st.flame.xml, '', +sel2.value));
+    b.append(sel2);
+  }
+}
 function button(parent, label, fn, title) { const b = el('button', null, label); if (title) b.title = title; b.addEventListener('click', fn); parent.append(b); return b; }
 function body(id) { const b = $(id).querySelector('.body'); b.innerHTML = ''; return b; }
 const primOpts = (inherit) => [...(inherit ? [['inherit', 'Inherit']] : []), ...PRIMS.map(p => [p.id, p.label])];
@@ -629,6 +680,7 @@ function buildStructure() {
     select(b, st, 'chaosRender', 'Render as', [['prims', 'Primitives (solid)'], ['flame', 'Flame density (glow)']], 'none', () => { buildRender(); buildMaps(); buildTabs(); regen(false); });
     b.append(el('div', 'note', 'Random iteration: maps are picked by weight and may be bent by a flame-style variation. Flame density renders the attractor progressively, like a 3D flame fractal.'));
   }
+  buildFlameBox(b);
   if (usesInversion(st)) b.append(el('div', 'note', 'Sphere inversions present: maps compose in world (Möbius) order and an inversion is never applied twice in a row.'));
   buildPlacement(b);
 }
@@ -934,12 +986,24 @@ function buildMaps() {
     slider(b, cur, 'w', 'Weight', 0, 1, 0.005, 'map', { title: 'How often the chaos game picks this map' });
     if (st.chaosRender !== 'flame') select(b, cur, 'material', 'Material', MATERIALS, 'map', null, { title: 'Points take the material of the last map that set one (Inherit keeps the previous), as they take colour; wins over the shape table and Default' });
   }
-  if (!inv) {
+  const flameMap = st.mode === 'chaos' && st.flame && !inv;
+  if (flameMap) {
+    b.append(el('div', 'sub2', 'Flame variations'));
+    const fm = cur();
+    b.append(el('div', 'note flamevars', fm.fi != null && fm.fi >= 0 ? 'Pours with <b>' + esc(fm.fv || 'linear') + '</b> (Campfire’s engine). This map’s transform, weight and colour replace the transform’s own.' : 'A new transform: <b>linear</b>.'));
+  }
+  if (!inv && !flameMap) {
     b.append(el('div', 'sub2', 'Variation (bend)'));
     { // Campfire-style picker: search box + big list (desktop) or full-screen sheet (phones)
       const row = el('div', 'row wide'); row.append(el('span', 'lab', 'Variation'));
       row.title = 'Flame-style nonlinear warp applied after this map’s transform. Structure warps suit buildings and towers; boxfold and spherefold are the Mandelbox folds.';
-      row.append(varPickerBox({ menu: VAR_MENU, value: cur().vari || 'linear', title: `M${sel + 1}`, onPick: id => {
+      // chaos mode also lists Campfire's 1000+ JWildfire variations (loaded on demand)
+      let menu = VAR_MENU;
+      if (st.mode === 'chaos') {
+        if (cfReady()) menu = [...VAR_MENU, { label: 'Campfire / JWildfire', items: cfMenuItems() }];
+        else if (!cfMenuWait) { cfMenuWait = true; loadCampfire().then(() => buildMaps(), () => { cfMenuWait = false; }); }
+      }
+      row.append(varPickerBox({ menu, value: cur().vari || 'linear', title: `M${sel + 1}`, onPick: id => {
         const mm = cur(); if (mm.vari === id) return;
         mm.vari = id; delete mm.vp;
         if (id !== 'linear' && !(mm.vamt > 0)) mm.vamt = 0.5; // a pick should show something
@@ -948,8 +1012,16 @@ function buildMaps() {
       b.append(row);
     }
     slider(b, cur, 'vamt', 'Var. amount', 0, 1, 0.01, 'map', { title: '0 = plain affine map, 1 = full variation' });
+    if (st.mode === 'chaos' && !cfReady()) b.append(el('div', 'note', 'Loading Campfire’s 1000+ JWildfire variations…'));
     const V = VAR_BY_ID[cur().vari];
-    if (V && V.params.length) {
+    if (isCf(cur().vari)) {
+      // a Campfire variation: its own parameters (m.vp keeps the changed ones by name)
+      const ps = cfParams(cur().vari);
+      for (const pd of ps) numField(b, pd.label, () => { const vp = cur().vp; return vp && typeof vp[pd.k] === 'number' ? vp[pd.k] : pd.d; }, v => { const mm = cur(); (mm.vp || (mm.vp = {}))[pd.k] = v; onChange('map'); }, pd.kind === 'i');
+      const rb = el('div', 'btns'); b.append(rb);
+      if (ps.length) button(rb, 'Defaults', () => { delete cur().vp; buildMaps(); onChange('map'); }, 'Back to the variation’s defaults');
+      b.append(el('div', 'note', 'A JWildfire variation run by Campfire’s engine (2D ones keep Z). Var. amount blends it in as with the variations above.' + (st.mode !== 'chaos' ? ' <b>Chaos mode only for now</b>; here the map acts as linear.' : '')));
+    } else if (V && V.params.length) {
       // parameters: m.vp keeps only what was changed; a view object shows defaults for the rest
       const view = {};
       for (const pd of V.params) Object.defineProperty(view, pd.k, {
@@ -1820,9 +1892,15 @@ $('loadimg').addEventListener('change', e => {
     e.preventDefault();
     if (/^image\//.test(f.type)) setSceneImage(f, f.name).then(() => flash('Scene image loaded — see Scene → Scene image')).catch(err => alert('Could not read that image: ' + err.message));
     else if (/\.es$|\.txt$/i.test(f.name)) f.text().then(t => { try { doImport(t); } catch (err) { alert('Could not import: ' + err.message); } });
+    else if (/\.(flame|xml)$/i.test(f.name)) f.text().then(t => openFlame(t, f.name.replace(/\.(flame|xml)$/i, '')));
     else if (/\.json$/i.test(f.name)) { const dt = new DataTransfer(); dt.items.add(f); $('loadfile').files = dt.files; $('loadfile').dispatchEvent(new Event('change')); }
   });
 }
+$('loadflame').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  f.text().then(t => openFlame(t, f.name.replace(/\.(flame|xml)$/i, '')));
+  e.target.value = '';
+});
 $('loadfile').addEventListener('change', e => {
   const f = e.target.files[0]; if (!f) return;
   f.text().then(t => {
@@ -2008,6 +2086,7 @@ if (window.SnickerShelf) {
     getImage: () => new Promise((res, rej) => { renderNow(); canvas.toBlob(b => (b ? res(b) : rej(new Error('encode failed'))), 'image/png'); }),
     getMeta: () => ({ name: slug() + '.png' }),
     onImage: async (file, item) => { await setSceneImage(file, (item && item.name) || file.name || 'shelf image'); flash('Scene image loaded — see Scene → Scene image'); },
+    onFlame: (xml, item) => openFlame(xml, item && item.name),
   });
 }
 $('varbreed').addEventListener('click', () => { if (!thumbBusy) breed(varBase || clone(st)); });
@@ -2168,5 +2247,5 @@ requestAnimationFrame(tick);
 window.__triPts = i => { const T = triEd.tri(curMaps()[i]); return { O: triEd.w2s(...T.O), X: triEd.w2s(...T.X), Y: triEd.w2s(...T.Y) }; };
 window.__syntaxis = {
   get st() { return st; }, get result() { return result; }, get flame() { return flame; }, get solid() { return solidMesh; },
-  renderer, loadState, regen, PRESETS, presetState, buildSolidMesh, doImport, R: () => R, get pt() { return pt; }, get ptJob() { return ptJob; }, savePNG, buildAll, get animBusy() { return recBusy; },
+  renderer, loadState, regen, PRESETS, presetState, buildSolidMesh, doImport, openFlame, cfReady, R: () => R, get pt() { return pt; }, get ptJob() { return ptJob; }, savePNG, buildAll, get animBusy() { return recBusy; },
 };
