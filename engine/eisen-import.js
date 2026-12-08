@@ -92,8 +92,50 @@ function decompose(M) {
   return { tx: q(M[9]), ty: q(M[10]), tz: q(M[11]), rx: r(ax), ry: r(by), rz: r(cz), sx: q(sx), sy: q(sy), sz: q(sz), exact };
 }
 
+// Structure Synth's preprocessor, before tokenizing: #define NAME value (a GUI hint after the value, like
+// "(float:0-90)", is dropped; substitution is by whole word and may nest), random[a,b] → a number, and any other
+// #-command is skipped. EisenScript is not case-sensitive (Rule = rule, R1 = r1), so everything is read lower-case.
+function preprocess(src, notes, seed = 1) {
+  src = String(src).replace(/^\uFEFF/, '');
+  const defs = [], out = [];
+  for (const line of src.split(/\r\n|\r|\n/)) {
+    const t = line.trim();
+    if (/^#(\s|$)/.test(t)) { out.push(''); continue; } // "# …" line comment
+    if (/^#[a-z_]/i.test(t) && !/^#[0-9a-f]{3}([0-9a-f]{3})?\b/i.test(t)) {
+      const m = /^#define\s+([A-Za-z_][\w.]*)\s+(.*?)\s*(\([a-z]+:[^)]*\))?\s*$/i.exec(t);
+      if (m) defs.push([m[1], m[2]]);
+      else notes.add(`preprocessor line skipped: ${t.slice(0, 40)}`);
+      out.push('');
+      continue;
+    }
+    out.push(line);
+  }
+  let text = out.join('\n');
+  if (defs.length) {
+    const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    for (let pass = 0; pass < 10; pass++) {
+      let changed = false;
+      for (const [k, v] of defs) {
+        const re = new RegExp(`(^|[^\\w.#])${esc(k)}(?![\\w.])`, 'g');
+        const nt = text.replace(re, (all, pre) => pre + v);
+        if (nt !== text) { text = nt; changed = true; }
+      }
+      if (!changed) break;
+    }
+    notes.add(`#define: ${defs.map(d => d[0]).join(', ')}`);
+  }
+  if (/random\s*\[/i.test(text)) {
+    let r = (seed | 0) || 1;
+    const rnd = () => { r = (r * 1103515245 + 12345) & 0x7fffffff; return r / 0x7fffffff; };
+    text = text.replace(/random\s*\[\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\]/gi, (all, a, b) => String(+(+a + (b - a) * rnd()).toFixed(4)));
+    notes.add('random[a,b] values were picked once, at import');
+  }
+  return text.toLowerCase();
+}
+
 export function importEisen(src, colorOf) {
   const notes = new Set();
+  src = preprocess(src, notes);
   const col = name => {
     if (!name) return '#ffffff';
     if (name === 'random') return 'random';
