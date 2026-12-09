@@ -133,9 +133,9 @@ function preprocess(src, notes, seed = 1) {
   return text.toLowerCase();
 }
 
-export function importEisen(src, colorOf) {
+export function importEisen(src, colorOf, seed = 1) {
   const notes = new Set();
-  src = preprocess(src, notes);
+  src = preprocess(src, notes, seed);
   const col = name => {
     if (!name) return '#ffffff';
     if (name === 'random') return 'random';
