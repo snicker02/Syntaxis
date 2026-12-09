@@ -180,6 +180,16 @@ note under the size says when an image would be scaled down); the CPU flame rend
 
 Files are big for big structures: about 100 bytes per triangle.
 
+## Volumetric fog (path tracer, Render tab)
+**Fog density** fills the air around the structure with a scattering medium. The sun and the placed lights light it directly, and
+whatever blocks them casts shadow through it, so light coming through gaps makes visible beams — **god rays**. A light bulb inside
+a Menger sponge shines out of its holes; a low sun behind a city throws shafts between the towers.
+- **Fog colour** tints the scattered light; **Forward scatter** makes beams glow brightest looking toward the light (haze/mist)
+  or evenly (smoke, at 0)
+- **Fog height** cuts the fog box off for ground fog; **Fog extent** sets how far out it reaches (in structure radii)
+- Beams stand out against a dark background and low ambient light; fog needs more samples to clear
+The fast preview keeps its simple distance fog (Render → View → Fog).
+
 ## Lights (Scene tab)
 Up to four point lights, used by both renderers, alongside the sun:
 - **Controls:** colour, **Strength**, **Reach** and position (X / Y / Z). Reach is the distance over which a light stays near full
@@ -470,6 +480,8 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **1.22.0**: **volumetric fog in the path tracer** (Render tab): light scatters in the air, so the sun and placed lights
+  make beams through gaps in the structure — god rays. Density, colour, forward scatter, height (ground fog) and extent.
 - **1.21.3**: **🎲 Build** (header, Structure tab, key B), as in Structure Synth: a new random seed and a rebuild, so rules
   with several versions, Pick one, chances below 1 and chaos points all come out differently. An unedited EisenScript import
   with `random[a,b]` is imported again so those values are picked afresh. The camera stays put.

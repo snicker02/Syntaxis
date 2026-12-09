@@ -34,6 +34,7 @@ uniform vec3 uPC[6], uPN[6], uPU[6], uPV[6], uPCol1[6], uPCol2[6];
 uniform vec4 uPH[6]; // hu, hv, on, cell
 uniform vec4 uPM[6]; // pattern, finish, rough, mirror strength
 uniform float uLN; uniform vec3 uLP[4], uLC[4], uLR[4]; // placed lights: position, colour·power, (reach, size, bulb)
+uniform float uFogD, uFogG; uniform vec3 uFogAlb, uFogMin, uFogMax; // volumetric fog: density (1/world unit), forward scatter, colour, its box
 
 vec3 hs;
 float rnd(){ hs.z += 1.0; vec3 p3 = fract(hs * vec3(.1031,.1030,.0973)); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -236,6 +237,42 @@ vec3 sunDir(){ // uniform in the sun's cone
   vec3 b = cross(uSun, t);
   return normalize(t * cos(a) * s + b * sin(a) * s + uSun * cz);
 }
+// ---- volumetric fog: a homogeneous medium filling a box. Light is scattered by it (Henyey–Greenstein phase), so the sun
+// and the placed lights shine through it in beams where the structure lets them — god rays.
+vec2 fogSeg(vec3 ro, vec3 rd){ // where a ray is inside the fog box: (t in, t out)
+  vec3 inv = 1.0 / vec3(abs(rd.x) > 1e-9 ? rd.x : 1e-9, abs(rd.y) > 1e-9 ? rd.y : 1e-9, abs(rd.z) > 1e-9 ? rd.z : 1e-9);
+  vec3 t0 = (uFogMin - ro) * inv, t1 = (uFogMax - ro) * inv;
+  vec3 a = min(t0, t1), b = max(t0, t1);
+  return vec2(max(max(a.x, a.y), max(a.z, 0.0)), min(min(b.x, b.y), b.z));
+}
+float fogTr(vec3 ro, vec3 rd, float dist){ // transmittance along a ray up to dist
+  if (uFogD <= 0.0) return 1.0;
+  vec2 s = fogSeg(ro, rd);
+  return exp(-uFogD * max(0.0, min(s.y, dist) - s.x));
+}
+float hgPhase(float c){ float g = uFogG, d = 1.0 + g * g - 2.0 * g * c; return (1.0 - g * g) / (12.566371 * d * sqrt(d)); }
+vec3 hgSample(vec3 w){ // a new direction around w, Henyey–Greenstein distributed
+  float g = uFogG, u = rnd(), c;
+  if (abs(g) < 1e-3) c = 1.0 - 2.0 * u;
+  else { float q = (1.0 - g * g) / (1.0 - g + 2.0 * g * u); c = (1.0 + g * g - q * q) / (2.0 * g); }
+  float sn = sqrt(max(0.0, 1.0 - c * c)), a = rnd() * 6.2831853;
+  vec3 t = normalize(abs(w.x) > 0.5 ? cross(w, vec3(0.0, 1.0, 0.0)) : cross(w, vec3(1.0, 0.0, 0.0)));
+  vec3 b = cross(w, t);
+  return normalize(t * cos(a) * sn + b * sin(a) * sn + w * c);
+}
+// sunlight reaching a point: glass tints it, anything else blocks; the fog thins it
+vec3 sunVis(vec3 so, vec3 L){
+  vec3 tr = vec3(1.0); vec3 p0 = so;
+  for (int g = 0; g < 5; g++) {
+    vec3 dn, dc; float dk, dp; vec2 dm;
+    float st = trace(so, L, 1e30, false, dn, dc, dk, dp, dm);
+    if (dk < 0.5) return tr * fogTr(p0, L, 1e30);
+    if (dk > 1.5 || abs(structFinish(dm) - 4.0) > 0.5 || g == 4) return vec3(0.0);
+    tr *= pow(clamp(dc, 0.0, 1.0), vec3(2.2)) * 0.9;
+    so = so + L * (st + uEps * 4.0);
+  }
+  return vec3(0.0);
+}
 // nearest visible light bulb along a ray (before tmax): returns its t, writes its colour
 float bulbHit(vec3 ro, vec3 rd, float tmax, float seeAll, out vec3 lc){
   float best = tmax; lc = vec3(0.0);
@@ -257,7 +294,7 @@ vec3 sampleLight(vec3 ro, out vec3 Ld){
   for (int i = 0; i < 4; i++) if (float(i) == fi) { lp = uLP[i]; lc = uLC[i]; lr = uLR[i]; }
   vec3 q = lp + normalize(inSphere() + vec3(1e-6)) * lr.y;
   Ld = q - ro; float dist = length(Ld); Ld /= max(dist, 1e-9);
-  float att = lr.x * lr.x / (lr.x * lr.x + dist * dist);
+  float att = lr.x * lr.x / (lr.x * lr.x + dist * dist) * fogTr(ro, Ld, dist);
   vec3 so = ro, tr = vec3(1.0); float left = dist;
   for (int g = 0; g < 5; g++) {
     vec3 dn, dc; float dk, dp; vec2 dm;
@@ -295,9 +332,25 @@ void main(){
     if (float(bnc) >= uBounces) break;
     vec3 nW, col; float kind, pid; vec2 mp;
     float t = trace(ro, rd, 1e30, false, nW, col, kind, pid, mp);
+    float tFar = kind < 0.5 ? 1e30 : t, tScat = 1e30;
+    if (uFogD > 0.0) { // free flight through the fog: does the ray scatter before it gets there?
+      vec2 fs = fogSeg(ro, rd);
+      if (fs.y > fs.x) { float d = fs.x - log(max(1e-7, 1.0 - rnd())) / uFogD; if (d < min(fs.y, tFar)) tScat = d; }
+    }
     if (seeBulbs > 0.5 && uLN > 0.5) { // a bulb in front of whatever was hit
-      vec3 lc; float tb = bulbHit(ro, rd, kind < 0.5 ? 1e30 : t, seeBulbs > 1.5 ? 1.0 : 0.0, lc);
-      if (tb < (kind < 0.5 ? 1e30 : t)) { acc += thr * (lc * 2.0 + vec3(0.5)); break; }
+      vec3 lc; float tb = bulbHit(ro, rd, min(tFar, tScat), seeBulbs > 1.5 ? 1.0 : 0.0, lc);
+      if (tb < min(tFar, tScat)) { acc += thr * (lc * 2.0 + vec3(0.5)); break; }
+    }
+    if (tScat < 1e29) { // scattered by the fog: light it directly (sun + one placed light), then carry on in a new direction
+      vec3 p = ro + rd * tScat;
+      thr *= uFogAlb;
+      vec3 L = sunDir();
+      acc += thr * uSunCol * 3.14159265 * hgPhase(dot(rd, L)) * sunVis(p, L);
+      if (uLN > 0.5) { vec3 Ld; vec3 Li = sampleLight(p, Ld); acc += thr * Li * 3.14159265 * hgPhase(dot(rd, Ld)); }
+      ro = p; rd = hgSample(rd);
+      spec = false; diffuse = true; seeBulbs = 0.0;
+      if (bnc >= 3) { float q = max(thr.r, max(thr.g, thr.b)); if (rnd() > q) break; thr /= max(q, 1e-3); }
+      continue;
     }
     if (kind < 0.5) {
       if (bnc == 0 && uImgBg > 0.5) acc += thr * invTone(texture2D(uImg, (gl_FragCoord.xy / uRes - 0.5) * uBgScale + 0.5).rgb);
@@ -357,18 +410,7 @@ void main(){
     } else { // diffuse with sun next-event estimation
       vec3 L = sunDir();
       float ndl = dot(nf, L);
-      if (ndl > 0.0) {
-        // shadow ray: glass lets tinted light through (up to 4 panes), anything else blocks
-        vec3 so = ro, tr = vec3(1.0);
-        for (int g = 0; g < 5; g++) {
-          vec3 dn, dc; float dk, dp; vec2 dm;
-          float st = trace(so, L, 1e30, false, dn, dc, dk, dp, dm);
-          if (dk < 0.5) { acc += thr * alb * uSunCol * ndl * tr; break; }
-          if (dk > 1.5 || abs(structFinish(dm) - 4.0) > 0.5 || g == 4) break;
-          tr *= pow(clamp(dc, 0.0, 1.0), vec3(2.2)) * 0.9;
-          so = so + L * (st + uEps * 4.0);
-        }
-      }
+      if (ndl > 0.0) acc += thr * alb * uSunCol * ndl * sunVis(ro, L); // glass tints, anything else blocks, fog thins
       if (uLN > 0.5) { // one placed light (see sampleLight)
         vec3 Ld; vec3 Li = sampleLight(ro, Ld);
         float ndl2 = dot(nf, Ld);
@@ -558,6 +600,13 @@ export class PathTracer {
     const sm = o.shapeMat || {};
     gl.uniform1fv(u.uShapeMat, Array.from({ length: 11 }, (_, i) => { const f = sm[i]; return f && f !== 'default' ? (FINISH_ID[f] ?? -1) : -1; }));
     gl.uniform4fv(u.uPoly, this.poly);
+    { // volumetric fog: optical depth ptFog across the structure's radius, in a box ptFogExt radii out, cut at ptFogTop of its height
+      const r = bounds.radius, e = r * (o.ptFogExt || 2.5), c = bounds.center, on = (o.ptFog || 0) > 0;
+      gl.uniform1f(u.uFogD, on ? o.ptFog / r : 0); gl.uniform1f(u.uFogG, Math.max(-0.9, Math.min(0.95, o.ptFogG ?? 0.6)));
+      gl.uniform3fv(u.uFogAlb, hexToRgb(o.ptFogCol || '#ffffff').map(x => Math.pow(x, 2.2)));
+      const lo = c[1] - e, hi = lo + 2 * e * Math.max(0.02, Math.min(1, o.ptFogTop ?? 1));
+      gl.uniform3fv(u.uFogMin, [c[0] - e, lo, c[2] - e]); gl.uniform3fv(u.uFogMax, [c[0] + e, hi, c[2] + e]);
+    }
     { const Lw = lightsWorld(o.lights, bounds); gl.uniform1f(u.uLN, Lw.n); if (Lw.n) { gl.uniform3fv(u.uLP, Lw.P); gl.uniform3fv(u.uLC, Lw.C); gl.uniform3fv(u.uLR, Lw.R); } }
     const act = planes ? activePlanes(planes, bounds, cam.eye) : [];
     const PC = [], PN = [], PU = [], PV = [], C1 = [], C2 = [], PH = [], PM = [];

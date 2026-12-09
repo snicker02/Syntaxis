@@ -79,6 +79,8 @@ export const HELP = [
 <p>The raster view with ambient occlusion, reflections in mirror planes, glass and glow bloom. Supersampling smooths edges.</p>
 <h4>Path traced</h4>
 <p>Progressive, physically based: soft shadows, real glass, metal roughness, glowing materials, depth of field (<b>Blur</b> plus a focus point you can click), environment lighting. It refines while the view is still.</p>
+<h4>Fog and god rays</h4>
+<p>In <i>Path traced</i>, <b>Fog density</b> fills the air with light-scattering mist. Light through gaps in the structure — from the sun or a placed light — shows as beams. Keep the background dark and ambient low for the strongest rays; <b>Fog height</b> makes ground fog.</p>
 <h4>Camera</h4>
 <p>Drag to orbit, right-drag or ${k('Shift')}+drag to pan, wheel to zoom, double-click to fit. <b>Field of view</b> sets the lens; <b>Orthographic</b> removes perspective (good for architectural and isometric looks). <b>Save view</b> remembers up to nine cameras; press ${k('1')}–${k('9')} to jump back. Saved views travel with saved .json presets.</p>`,
   },

@@ -24,7 +24,7 @@ import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '1.21.3';
+const VERSION = '1.22.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -35,7 +35,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
 // ------------------------------------------------------------------ state
 const RENDER_DEFAULT = {
   az: 35, el: 55, camLight: true, key: 1.15, amb: 0.42, fill: 0.22, spec: 0.22, shin: 40,
-  sky: '#cfd9ff', ground: '#5d4c3d', ao: true, aoStr: 0.85, aoRad: 0.05, fog: 0, bgTop: '#2b2f38', bgBot: '#0c0d11',
+  sky: '#cfd9ff', ground: '#5d4c3d', ao: true, aoStr: 0.85, aoRad: 0.05, fog: 0, ptFog: 0, ptFogCol: '#ffffff', ptFogG: 0.6, ptFogExt: 2.5, ptFogTop: 1, bgTop: '#2b2f38', bgBot: '#0c0d11',
   ss: coarse ? 1 : 1.5, spin: false, showMaps: false, pngScale: 2, imgSize: 'view2', imgW: 1920, imgH: 1080, imgLock: true, showFrame: true, stlSize: 100,
   flameBright: 1.2, flameGamma: 2.4, flameVib: 1, flameFade: 0.6, flameSpp: coarse ? 20 : 48, flameExportSpp: 40,
   solidRes: 128, solidDilate: 1, solidSmooth: 1, solidTiny: true, viewSolid: true,
@@ -1226,8 +1226,20 @@ function buildRender() {
     slider(b, R, 'aoRad', 'Radius', 0.005, 0.3, 0.001, 'live');
   }
   buildCamera(b);
+  if (PT) { // volumetric fog: light scatters in it, so the sun and the placed lights make beams — god rays
+    b.append(el('div', 'sub2', 'Fog (volumetric)'));
+    slider(b, R, 'ptFog', 'Fog density', 0, 3, 0.01, 'live', { title: 'How thick the air is (across the structure’s size). 0 = clear', after: () => { if ((R.ptFog > 0) !== !!b.querySelector('.fogmore')) buildRender(); } });
+    if (R.ptFog > 0) {
+      const fm = el('div', 'fogmore'); b.append(fm);
+      color(fm, R, 'ptFogCol', 'Fog colour', 'live');
+      slider(fm, R, 'ptFogG', 'Forward scatter', 0, 0.95, 0.01, 'live', { title: 'Higher: beams glow brightest looking toward the light (mist, haze); 0: even (smoke)' });
+      slider(fm, R, 'ptFogTop', 'Fog height', 0.05, 1, 0.01, 'live', { title: 'Lower it for ground fog: the fog box is cut off at this fraction of its height' });
+      slider(fm, R, 'ptFogExt', 'Fog extent', 1, 6, 0.05, 'live', { title: 'How far out the fog reaches, in structure radii' });
+      fm.append(el('div', 'note', 'God rays: light has to be partly blocked — shine the sun or a placed light (Scene → Lights) through gaps in the structure. Darker sky/ambient makes the beams stand out; more density, more glow. Fog needs more samples to clear.'));
+    }
+  }
   b.append(el('div', 'sub2', 'View'));
-  if (!PT) slider(b, R, 'fog', 'Fog', 0, 4, 0.01, 'live');
+  if (!PT) slider(b, R, 'fog', 'Fog', 0, 4, 0.01, 'live', { title: 'Distance fog in the fast preview. The path tracer has its own, volumetric fog' });
   color(b, R, 'bgTop', 'Background top', 'live');
   color(b, R, 'bgBot', 'Background bottom', 'live');
   if (!PT) select(b, R, 'ss', 'Supersample', [[1, '1× (fast)'], [1.5, '1.5×'], [2, '2× (smooth)']], 'live');
