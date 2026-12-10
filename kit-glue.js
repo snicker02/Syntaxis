@@ -37,11 +37,11 @@ function start() {
   const cl = $('confirm').closest('label'); cl.dataset.wide = '';
   const ss = $('sec-structure'); ss.insertBefore(cl, ss.querySelector('.body'));
   $('sec-export').append(document.querySelector('#panel .foot'));
-  const ICONS = { structure: 'layers', rules: 'curve', maps: 'shape', script: 'detail', shape: 'shape', colour: 'color', scene: 'light', render: 'render', solid: 'detail', export: 'save' };
-  const ids = ['structure', 'rules', 'maps', 'script', 'shape', 'colour', 'scene', 'render', 'solid', 'export'];
+  const ICONS = { structure: 'layers', rules: 'curve', maps: 'shape', map: 'detail', script: 'detail', shape: 'shape', colour: 'color', scene: 'light', render: 'render', solid: 'detail', export: 'save' };
+  const ids = ['structure', 'rules', 'maps', 'map', 'script', 'shape', 'colour', 'scene', 'render', 'solid', 'export'];
   const sections = ids.map((k) => ({ id: 'sx-' + k, title: $('sec-' + k).querySelector('h2').textContent, icon: ICONS[k], el: $('sec-' + k) }));
   const kit = window.SnickerKit.create({
-    app: 'Syntaxis', version: '2.0.0',
+    app: 'Syntaxis', version: '2.1.0',
     viewer: $('viewwrap'),
     sections,
     presets: false,

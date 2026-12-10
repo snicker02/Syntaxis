@@ -24,7 +24,7 @@ import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -906,7 +906,7 @@ function mountTriBox(parent) {
   buildTriFields();
 }
 function buildMaps() {
-  const b = body('sec-maps');
+  let b = body('sec-maps');
   const maps = curMaps();
   if (sel >= maps.length) sel = Math.max(0, maps.length - 1);
   if (st.mode === 'graph') b.append(el('div', 'note', `Maps of rule <b>${st.rules[selRule].name}</b>`));
@@ -934,6 +934,9 @@ function buildMaps() {
   const ov = el('div', 'btns'); b.append(ov);
   check(ov, R, 'showMaps', 'Show maps in view', 'live', () => renderer.setMapOverlay(curMaps(), sel, placeAff(applied && applied.place)));
   mountTriBox(b);
+  // the selected map's settings have their own section (a second palette beside Maps)
+  b = body('sec-map');
+  if (maps.length) b.append(el('div', 'note', `Settings for <b>M${sel + 1}</b> — pick another map in Maps.`));
   if (!maps.length) { b.append(el('div', 'note', 'This rule has no maps — it only draws (a terminal rule).')); return; }
   const cur = () => curMaps()[sel];
   const inv = cur().kind === 'invert';
@@ -1026,7 +1029,19 @@ function buildMaps() {
     if (isCf(cur().vari)) {
       // a Campfire variation: its own parameters (m.vp keeps the changed ones by name)
       const ps = cfParams(cur().vari);
-      for (const pd of ps) numField(b, pd.label, () => { const vp = cur().vp; return vp && typeof vp[pd.k] === 'number' ? vp[pd.k] : pd.d; }, v => { const mm = cur(); (mm.vp || (mm.vp = {}))[pd.k] = v; onChange('map'); }, pd.kind === 'i');
+      // sliders like every other control. Campfire gives no ranges, so each one spans its default (and its current
+      // value) with room to spare; the number box still takes anything typed past the ends.
+      const view = {};
+      for (const pd of ps) Object.defineProperty(view, pd.k, {
+        get: () => { const vp = cur().vp; return vp && typeof vp[pd.k] === 'number' ? vp[pd.k] : pd.d; },
+        set: v => { const mm = cur(); (mm.vp || (mm.vp = {}))[pd.k] = v; },
+      });
+      for (const pd of ps) {
+        const int = pd.kind === 'i', d = +pd.d || 0, now = +view[pd.k] || 0;
+        const r = Math.max(int ? 10 : 2, Math.ceil(Math.abs(d) * 2), Math.ceil(Math.abs(now) * 1.25));
+        const lo = int && d >= 0 && now >= 0 ? 0 : -r;
+        slider(b, view, pd.k, pd.label, lo, r, int ? 1 : 0.001, 'map', int ? { int: true } : {});
+      }
       const rb = el('div', 'btns'); b.append(rb);
       if (ps.length) button(rb, 'Defaults', () => { delete cur().vp; buildMaps(); onChange('map'); }, 'Back to the variation’s defaults');
       const why = st.mode !== 'chaos' ? (cfTreeReason(cur().vari) || (cfReady() && !cfTreeOk(cur().vari, cur().vp) ? 'random or not finite with these parameters' : '')) : '';
@@ -2157,7 +2172,7 @@ function buildTabs() {
   });
 }
 // Desktop: Structure/Rules/Maps/Script live in the right panel (#leftside, placed right by CSS order). Phone: every section joins the one tab strip.
-const LEFT_IDS = ['sec-structure', 'sec-rules', 'sec-maps', 'sec-script'];
+const LEFT_IDS = ['sec-structure', 'sec-rules', 'sec-maps', 'sec-map', 'sec-script'];
 function placeSections() {
   const panel = $('panel'), lp = $('leftpanel');
   if (document.body.classList.contains('tabbed')) { const first = panel.firstElementChild; LEFT_IDS.forEach(id => panel.insertBefore($(id), first)); }
