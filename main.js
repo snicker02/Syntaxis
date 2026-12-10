@@ -24,7 +24,7 @@ import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '1.22.0';
+const VERSION = '2.0.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -346,16 +346,17 @@ function renderNow() {
 }
 function finishPtJob() {
   const J = ptJob; ptJob = null; updateFrame();
+  const deliver = J.onCanvas || (c => c.toBlob(blob => { if (blob) download(blob, 'Syntaxis.png'); }, 'image/png'));
   const px = pt.readPixels(J.T, R.ptExposure);
   pt.freeTarget(J.T);
   const w = J.T.w, h = J.T.h, img = new ImageData(w, h), row = w * 4;
   for (let y = 0; y < h; y++) img.data.set(px.subarray((h - 1 - y) * row, (h - y) * row), y * row);
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   c.getContext('2d').putImageData(img, 0, 0);
-  c.toBlob(blob => { if (blob) download(blob, 'Syntaxis.png'); }, 'image/png');
+  deliver(c);
   ptReset = true; dirty = true; buildExport(); updateStats();
 }
-function cancelPtJob() { if (!ptJob) return; pt.freeTarget(ptJob.T); ptJob = null; updateFrame(); ptReset = true; dirty = true; buildExport(); updateStats(); flash('Render cancelled'); }
+function cancelPtJob() { if (!ptJob) return; if (ptJob.onFail) ptJob.onFail(new Error('render cancelled')); pt.freeTarget(ptJob.T); ptJob = null; updateFrame(); ptReset = true; dirty = true; buildExport(); updateStats(); flash('Render cancelled'); }
 
 let lastT = performance.now();
 function tick(t) {
@@ -449,6 +450,7 @@ function snapshot() {
   if (s === lastSnap) return;
   if (lastSnap) { undoStack.push(lastSnap); if (undoStack.length > 80) undoStack.shift(); redoStack.length = 0; }
   lastSnap = s;
+  if (window.__kit) window.__kit.syncHistory();
 }
 function restore(json) {
   st = sanitize(JSON.parse(json));
@@ -458,8 +460,8 @@ function restore(json) {
   lastSnap = json;
   const keep = lastSnap; regen(false); lastSnap = keep;
 }
-function undo() { if (!undoStack.length) return; redoStack.push(lastSnap); const s = undoStack.pop(); lastSnap = null; restore(s); }
-function redo() { if (!redoStack.length) return; undoStack.push(lastSnap); const s = redoStack.pop(); lastSnap = null; restore(s); }
+function undo() { if (!undoStack.length) return; redoStack.push(lastSnap); const s = undoStack.pop(); lastSnap = null; restore(s); if (window.__kit) window.__kit.syncHistory(); }
+function redo() { if (!redoStack.length) return; undoStack.push(lastSnap); const s = redoStack.pop(); lastSnap = null; restore(s); if (window.__kit) window.__kit.syncHistory(); }
 
 // ------------------------------------------------------------------ UI helpers
 function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
@@ -474,7 +476,8 @@ const getter = obj => () => (typeof obj === 'function' ? obj() : obj);
 function slider(parent, obj, key, label, min, max, step, kind, opt = {}) {
   const row = el('div', 'row');
   const lab = el('span', 'lab', label); if (opt.title) row.title = opt.title;
-  const rng = el('input'); rng.type = 'range'; rng.min = min; rng.max = max; rng.step = step;
+  const rng = el('input'); rng.type = 'range'; rng.min = min; rng.max = max; rng.step = step; rng.dataset.label = label;
+  if (label.length > 12) row.dataset.wide = '';   // the snicker-kit gives long labels a full-width field
   const num = el('input'); num.type = 'number'; num.step = step;
   const dec = Math.max(0, (String(step).split('.')[1] || '').length);
   const get = getter(obj);
@@ -494,7 +497,7 @@ function slider(parent, obj, key, label, min, max, step, kind, opt = {}) {
 function select(parent, obj, key, label, options, kind, after, opt = {}) {
   const row = el('div', 'row wide'); row.append(el('span', 'lab', label));
   if (opt.title) row.title = opt.title;
-  const s = el('select');
+  const s = el('select'); s.dataset.label = label;
   const groups = {}; // a third entry puts the option in an <optgroup>
   options.forEach(o => {
     if (!o[2]) { s.append(new Option(o[1], o[0])); return; }
@@ -514,7 +517,8 @@ function select(parent, obj, key, label, options, kind, after, opt = {}) {
   return { row, s };
 }
 function check(parent, obj, key, label, kind, after) {
-  const lab = el('label', 'chk'); const c = el('input'); c.type = 'checkbox';
+  const lab = el('label', 'chk'); const c = el('input'); c.type = 'checkbox'; c.dataset.label = label;
+  if (label.length > 12) lab.dataset.wide = '';
   const get = getter(obj);
   c.checked = !!get()[key];
   c.addEventListener('change', () => { get()[key] = c.checked; if (after) after(c.checked); onChange(kind); });
@@ -524,7 +528,7 @@ function check(parent, obj, key, label, kind, after) {
 }
 function color(parent, obj, key, label, kind, after) {
   const row = el('div', 'row wide'); row.append(el('span', 'lab', label));
-  const c = el('input'); c.type = 'color';
+  const c = el('input'); c.type = 'color'; c.dataset.label = label;
   const get = getter(obj);
   c.value = get()[key];
   c.addEventListener('input', () => { get()[key] = c.value; if (after) after(c.value); onChange(kind); });
@@ -1506,15 +1510,18 @@ function updateFrame() {
 }
 addEventListener('resize', () => requestAnimationFrame(updateFrame));
 
-function savePNG() {
+// opts (snicker-kit Export): { w, h, onCanvas(canvas), onFail(err) } — an exact size, handed back as a canvas
+function savePNG(opts = {}) {
   const ow = canvas.width, oh = canvas.height, lim = gpuLimit(), va = ow / oh;
-  const { w, h } = exportDims();
+  let { w, h } = exportDims(); const fixedSize = opts.w ? true : exportSize().fixed;
+  if (opts.w) { w = opts.w; h = opts.h; if (!flameActive() && (w > lim || h > lim)) { const k = lim / Math.max(w, h); w = Math.floor(w * k); h = Math.floor(h * k); } }
+  const give = c => { if (opts.onCanvas) opts.onCanvas(c); else c.toBlob(blob => { if (blob) download(blob, 'Syntaxis.png'); }, 'image/png'); };
   if (ptWanted() && ensurePT()) {
-    if (ptJob) return;
+    if (ptJob) { if (opts.onFail) opts.onFail(new Error('a path-traced render is already running')); return; }
     // progressive hi-res path-traced render; bands keep each GPU burst about the size of a view band
     const viewBandH = Math.max(1, Math.round(oh * R.ptScale) / R.ptBands);
     const T = pt.makeTarget(w, h); pt.resetTarget(T, Math.max(R.ptBands, Math.ceil(h / viewBandH)));
-    ptJob = { T, cam: withExportFov(w, h, () => ptCam(w / h), va), opts: renderOpts(), spp: R.ptExportSpp };
+    ptJob = { T, cam: withExportFov(w, h, () => ptCam(w / h), va, fixedSize), opts: renderOpts(), spp: R.ptExportSpp, onCanvas: opts.onCanvas, onFail: opts.onFail };
     updateFrame();
     buildExport(); updateStats();
     return;
@@ -1523,21 +1530,22 @@ function savePNG() {
     // high-quality flame render at export size
     const f = new Flame(); f.reset(w, h);
     const it = makeChaosIterator(applied, { center: result.bounds.center, radius: result.bounds.radius, salt: 99 });
-    const cam = withExportFov(w, h, () => renderer.camera(w / h), va), target = w * h * (R.flameExportSpp || 40);
+    const cam = withExportFov(w, h, () => renderer.camera(w / h), va, fixedSize), target = w * h * (R.flameExportSpp || 40);
     const t0 = performance.now();
     while (f.samples < target && performance.now() - t0 < 60000) f.run(it, cam, flameOpts(), 1e9, Math.min(4e6, target - f.samples));
     const pix = new Uint8ClampedArray(w * h * 4);
     f.tone(pix, flameOpts(), hexToRgb(R.bgTop), hexToRgb(R.bgBot));
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     c.getContext('2d').putImageData(new ImageData(pix, w, h), 0, 0);
-    c.toBlob(blob => { if (blob) download(blob, 'Syntaxis.png'); }, 'image/png');
+    give(c);
     return;
   }
   canvas.width = w; canvas.height = h;
   const o = renderOpts(); o.hideOverlay = true;
   if (w * h * (+o.ss || 1) ** 2 > lim * lim) o.ss = 1;
-  withExportFov(w, h, () => renderer.render(o), va);
-  canvas.toBlob(blob => { if (blob) download(blob, 'Syntaxis.png'); }, 'image/png');
+  withExportFov(w, h, () => renderer.render(o), va, fixedSize);
+  if (opts.onCanvas) { const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(canvas, 0, 0); opts.onCanvas(c); }
+  else canvas.toBlob(blob => { if (blob) download(blob, 'Syntaxis.png'); }, 'image/png');
   canvas.width = ow; canvas.height = oh; dirty = camDirty = true;
 }
 // ------------------------------------------------------------------ detail pass ("gizmology")
@@ -2136,6 +2144,7 @@ function buildAll() {
 // ------------------------------------------------------------------ phone tabs
 const mq = matchMedia('(max-width: 760px), (max-height: 500px) and (orientation: landscape)');
 function buildTabs() {
+  if (window.SnickerKit) return;   // the snicker-kit (kit-glue.js) makes the phone tabs
   const bar = $('tabbar'); bar.innerHTML = '';
   const secs = [...document.querySelectorAll('#panel .sec')].filter(s => !s.hidden);
   let cur = lsGet('tab', 'sec-structure');
@@ -2154,7 +2163,8 @@ function placeSections() {
   if (document.body.classList.contains('tabbed')) { const first = panel.firstElementChild; LEFT_IDS.forEach(id => panel.insertBefore($(id), first)); }
   else LEFT_IDS.forEach(id => lp.append($(id)));
 }
-function applyTabbed() { document.body.classList.toggle('tabbed', mq.matches); placeSections(); buildTabs(); dirty = camDirty = true; }
+function applyTabbed() {
+  if (window.SnickerKit) { dirty = camDirty = true; return; } document.body.classList.toggle('tabbed', mq.matches); placeSections(); buildTabs(); dirty = camDirty = true; }
 for (const [id, cls] of [['toggleL', 'hideL'], ['toggleR', 'hideR']]) {
   if (lsGet(cls, false)) document.body.classList.add(cls);
   $(id).addEventListener('click', () => { const on = document.body.classList.toggle(cls); lsSet(cls, on); dirty = camDirty = true; });
@@ -2279,6 +2289,14 @@ applyTabbed();
 resize();
 regen(true);
 requestAnimationFrame(tick);
+// snicker-kit (kit-glue.js) builds the desktop palettes and the phone tabs from this
+window.syntaxisKit = {
+  size: () => ({ w: canvas.width, h: canvas.height }),
+  maxDim: () => gpuLimit(),
+  exportCanvas: (w, h) => new Promise((res, rej) => { try { savePNG({ w, h, onCanvas: res, onFail: rej }); } catch (e) { rej(e); } }),
+  history: () => ({ undo: undoStack.length > 0, redo: redoStack.length > 0 }),
+  undo, redo,
+};
 window.__triPts = i => { const T = triEd.tri(curMaps()[i]); return { O: triEd.w2s(...T.O), X: triEd.w2s(...T.X), Y: triEd.w2s(...T.Y) }; };
 window.__syntaxis = {
   get st() { return st; }, get result() { return result; }, get flame() { return flame; }, get solid() { return solidMesh; },
