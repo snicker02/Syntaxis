@@ -483,6 +483,7 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.1.0**: the selected map's settings (Enabled, Type, Translate/Rotate/Scale, Branching, Variation, Colour) move into their own **Map** section — a second palette beside Maps on desktop, its own tab on phones. Campfire / JWildfire variation parameters are now sliders like every other control, with a number box that steps by 0.001 (whole numbers for integer parameters); typing a value past a slider's end still works.
 - **2.0.0**: **shared desktop controls (snicker-kit)**: section rail + floating palettes on desktop, the kit's docked view and tabs on phones; Export menu with any size (path-traced and flame renders included); long labels get full-width fields.
 - **1.22.0**: **volumetric fog in the path tracer** (Render tab): light scatters in the air, so the sun and placed lights
   make beams through gaps in the structure — god rays. Density, colour, forward scatter, height (ground fog) and extent.
