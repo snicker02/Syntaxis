@@ -128,8 +128,11 @@ Box, sphere, cylinder, cone, torus, tetrahedron, octahedron, icosahedron, frame 
 Use **Shape scale** and **Shape stretch Y** to turn cylinders into branches or boxes into plates.
 
 ## Layout
-On desktop, Shape, Colour, Scene, Render, Solid and Export sit in the left panel, and Structure, Rules, Maps and Script in the right.
-◧ / ◨ in the header hide either panel. On phones every section joins one tab strip under the docked view.
+Syntaxis uses the shared snicker02 desktop controls (snicker-kit). A section rail on the left opens Structure, Rules, Maps,
+Script, Shape, Colour, Scene, Render, Solid and Export as floating palettes over the view; star any field to keep it on the
+strip at the bottom. The top bar holds Theme, Export (any width × height, PNG/JPG/WebP, through the current renderer),
+Undo/Redo, Random (Build), Reset, Apply, Variations, Guide, search, Shelf and Fullscreen. On phones the kit docks the view
+with one tab per section. If the kit can't load, the older two-panel layout (◧ / ◨) is used.
 
 ## Script
 The **Script** tab (right panel) shows the whole structure as text. Editing it updates the controls, and changing the
@@ -480,6 +483,7 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.0.0**: **shared desktop controls (snicker-kit)**: section rail + floating palettes on desktop, the kit's docked view and tabs on phones; Export menu with any size (path-traced and flame renders included); long labels get full-width fields.
 - **1.22.0**: **volumetric fog in the path tracer** (Render tab): light scatters in the air, so the sun and placed lights
   make beams through gaps in the structure — god rays. Density, colour, forward scatter, height (ground fog) and extent.
 - **1.21.3**: **🎲 Build** (header, Structure tab, key B), as in Structure Synth: a new random seed and a rebuild, so rules
