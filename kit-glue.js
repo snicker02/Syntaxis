@@ -41,7 +41,7 @@ function start() {
   const ids = ['structure', 'rules', 'maps', 'map', 'script', 'shape', 'colour', 'scene', 'render', 'solid', 'export'];
   const sections = ids.map((k) => ({ id: 'sx-' + k, title: $('sec-' + k).querySelector('h2').textContent, icon: ICONS[k], el: $('sec-' + k) }));
   const kit = window.SnickerKit.create({
-    app: 'Syntaxis', version: '2.1.0',
+    app: 'Syntaxis', version: document.querySelector('.ver') ? document.querySelector('.ver').textContent.replace(/^v/, '') : '',
     viewer: $('viewwrap'),
     sections,
     presets: false,
@@ -66,6 +66,13 @@ function start() {
   $('helpbtn').textContent = 'Guide';
   ['apply', 'varbtn', 'helpbtn'].forEach((id) => kit.addTop($(id)));
   $('apply').classList.add('primary');
+  // the status line (objects, render progress) moves from the old header into the kit's top bar
+  // (on phones, where the top bar scrolls sideways, it sits over the top of the view instead)
+  const stats = kit.addTop($('stats')); stats.classList.remove('sk-tb'); stats.classList.add('sx-status');
+  const slot = stats.parentNode, phone = matchMedia('(max-width: 760px), (max-height: 500px) and (orientation: landscape)');
+  const placeStats = () => { if (phone.matches) { $('viewwrap').append(stats); stats.classList.add('sx-onview'); } else { slot.append(stats); stats.classList.remove('sx-onview'); } };
+  placeStats(); phone.addEventListener('change', placeStats);
+  new MutationObserver(() => { stats.title = stats.textContent; }).observe(stats, { childList: true, subtree: true, characterData: true });
   $('top').style.display = 'none'; $('main').style.display = 'none';
   kit.syncHistory();
 }

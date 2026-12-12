@@ -21,6 +21,15 @@ header#top::-webkit-scrollbar { display: none; }
 .sub { color: #7d828f; }
 .stats { color: #a9b0bf; font-variant-numeric: tabular-nums; margin-left: 8px; }
 .stats .warn { color: #ffb347; }
+/* in the snicker-kit top bar */
+.sk-top .sx-status { flex-shrink: 1; min-width: 0; max-width: 46vw; margin: 0 6px; padding: 0 4px; font-size: 11.5px; color: #8a8c96;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.sk-top .sx-status .warn { color: #ffb347; }
+.sk-appslot:has(.sx-status) { flex-shrink: 1; min-width: 0; }
+.sx-status.sx-onview { position: absolute; top: 6px; left: 6px; z-index: 5; margin: 0; padding: 2px 7px; font-size: 11px;
+  color: #c9ccd6; background: rgba(14, 15, 17, .62); border-radius: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-width: calc(100% - 56px); pointer-events: none; font-variant-numeric: tabular-nums; }
+.sx-status.sx-onview .warn { color: #ffb347; }
 .grow { flex: 1; }
 .chk { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 .apply { background: #b8660f; border-color: #e08a2a; color: #fff; font-weight: 600; }

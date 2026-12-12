@@ -490,6 +490,8 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.3.1**: the **status line** (object count, render progress, path-trace samples) is back: in the top bar on desktop,
+  over the top-left of the view on phones. It had been hidden with the old header when the app moved to snicker-kit.
 - **2.3.0**: **wireframe shapes** — Cube, Tetrahedron, Octahedron, Icosahedron, Dodecahedron, Pyramid, Hex prism, Cylinder
   (edges) and Sphere (rings), built from round bars, with a **Bar thickness** control that also sets the Frame's bars;
   in both renderers, the solid mesh and exports. Saved per-shape materials for the solid mesh follow it to its new slot.
