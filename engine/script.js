@@ -31,7 +31,7 @@ const SETS = [
   ['maxobjects', 'maxObjects', 'int'], ['minsize', 'minSize', 'num'], ['seed', 'seed', 'int'],
   ['copies', 'copies', 'int'],
   ['points', 'chaosN', 'int'], ['pointsize', 'chaosSize', 'num'], ['render', 'chaosRender', 'word'],
-  ['prim', 'prim', 'word'], ['shapescale', 'primScale', 'num'], ['stretch', 'primAspect', 'num'], ['platethick', 'plateAbs', 'num'], ['edge', 'edge', 'num'], ['detail', 'detail', 'int'],
+  ['prim', 'prim', 'word'], ['shapescale', 'primScale', 'num'], ['stretch', 'primAspect', 'num'], ['platethick', 'plateAbs', 'num'], ['edge', 'edge', 'num'], ['wire', 'wire', 'num'], ['detail', 'detail', 'int'],
   ['colormode', 'colorMode', 'word'], ['base', 'base', 'color'], ['end', 'end', 'color'], ['blend', 'blend', 'num'], ['huelong', 'hueLong', 'bool'],
 ];
 const WORDS = { mode: ['tree', 'graph', 'chaos'], draw: ['leaves', 'all'], pick: ['all', 'one'], chaosRender: ['prims', 'flame'], prim: PRIM_IDS, colorMode: ['hsv', 'map', 'depth', 'index'] };

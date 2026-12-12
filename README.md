@@ -128,6 +128,10 @@ Box, sphere, cylinder, cone, torus, tetrahedron, octahedron, icosahedron, frame 
 **Rounded box**, **Bevelled box**, **Rounded cylinder**, **Capsule**, **Hex prism** and **Wedge** (a ramp). **Edge size** (Shape tab)
 sets how much the rounded and bevelled shapes round off; all of them path trace exactly, fuse into the solid mesh, export, and
 take greebles on their flat parts. In scripts: `set edge 0.12`.
+**Wireframes** (round bars along the edges, a ball at every corner): **Cube**, **Tetrahedron**, **Octahedron**, **Icosahedron**,
+**Dodecahedron**, **Pyramid**, **Hex prism** and **Cylinder** (edges), and **Sphere (rings)** — three great circles, like an
+armillary. **Bar thickness** (Shape tab) sets the bar radius, and also the Frame's square bars (twice as wide). In scripts:
+`set wire 0.03`. They path trace exactly and fuse into the solid mesh (raise Solid resolution for thin bars).
 Use **Shape scale** and **Shape stretch Y** to turn cylinders into branches or boxes into plates.
 
 ## Layout
@@ -486,6 +490,9 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.3.0**: **wireframe shapes** — Cube, Tetrahedron, Octahedron, Icosahedron, Dodecahedron, Pyramid, Hex prism, Cylinder
+  (edges) and Sphere (rings), built from round bars, with a **Bar thickness** control that also sets the Frame's bars;
+  in both renderers, the solid mesh and exports. Saved per-shape materials for the solid mesh follow it to its new slot.
 - **2.2.0**: **edge shapes** — Rounded box, Bevelled box, Rounded cylinder, Capsule, Hex prism and Wedge, with an **Edge size**
   control; in both renderers, the solid mesh, exports and greebles.
 - **2.1.0**: the selected map's settings (Enabled, Type, Translate/Rotate/Scale, Branching, Variation, Colour) move into their own **Map** section — a second palette beside Maps on desktop, its own tab on phones. Campfire / JWildfire variation parameters are now sliders like every other control, with a number box that steps by 0.001 (whole numbers for integer parameters); typing a value past a slider's end still works.

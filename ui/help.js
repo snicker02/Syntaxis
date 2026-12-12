@@ -56,7 +56,7 @@ export const HELP = [
   {
     title: 'Shapes, materials & colour',
     html: `<h4>Shapes</h4>
-<p>Box, sphere, cylinder, cone, torus, tetra-, octa- and icosahedron, frame (edges), plate — and the edge shapes: rounded box, bevelled box, rounded cylinder, capsule, hex prism and wedge. <b>Edge size</b> sets how round or bevelled their edges are. <b>Shape scale</b> and <b>stretch</b> size them inside each copy.</p>
+<p>Box, sphere, cylinder, cone, torus, tetra-, octa- and icosahedron, frame (edges), plate — and the edge shapes: rounded box, bevelled box, rounded cylinder, capsule, hex prism and wedge. <b>Edge size</b> sets how round or bevelled their edges are. The wireframes — cube, tetra-, octa-, icosa-, dodecahedron, pyramid, hex prism and cylinder (edges), and sphere (rings) — are round bars along the edges; <b>Bar thickness</b> sets them and the frame's bars. <b>Shape scale</b> and <b>stretch</b> size them inside each copy.</p>
 <h4>Detail (greebles)</h4>
 <p><b>Add detail (greebles)</b> covers boxes, plates, cylinders, cones, spheres and the polyhedra with small machined parts — panels, pipes, wiring, chip cells, hex pads, dishes, rooftop kit, trench ribs, kitbash scatter or branching circuits (or a mix, per face or per block) — as real geometry. <b>Detail size</b> is the same across the whole structure, so big blocks get more parts; <b>Max parts</b> caps the count, biggest blocks first. Try the <i>Greeble City</i> preset.</p>
 <h4>Materials</h4>

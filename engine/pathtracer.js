@@ -8,7 +8,7 @@
 //   bands so one frame never asks the GPU for too much at once (avoids driver timeouts).
 
 import { compile, program, dirFrom } from './renderer.js';
-import { buildMesh, PLATE_T, PRIMS, PRIM_INDEX, SOLID_SLOT, convexPlanes, edgeOf, CAPSULE_R } from './meshes.js';
+import { buildMesh, PLATE_T, PRIMS, PRIM_INDEX, SOLID_SLOT, convexPlanes, edgeOf, CAPSULE_R, WIRE_IDS, wireSegments, wireOf } from './meshes.js';
 const NS = SOLID_SLOT + 1; // per-shape table size: the primitives, then the solid mesh
 import { hexToRgb } from './math.js';
 import { lightsWorld } from './lights.js';
@@ -32,6 +32,7 @@ uniform float uMatFinish, uMatRough, uMatIor, uShine, uGlow;
 uniform float uShapeMat[${NS}]; // per primitive id (${SOLID_SLOT} = solid-mesh triangles): finish id, or −1 = default
 uniform vec4 uPoly[72]; uniform vec2 uPR[${PRIMS.length}]; // convex shapes' planes, and each shape's range in them
 uniform float uEdge; // edge size of the rounded shapes
+uniform sampler2D uWire; uniform vec2 uWireDim; uniform vec2 uWR[${WIRE_IDS.length}]; uniform float uWireR; // wireframes: bar end points (2 texels each), each shape's range, bar radius
 uniform vec3 uPC[6], uPN[6], uPU[6], uPV[6], uPCol1[6], uPCol2[6];
 uniform vec4 uPH[6]; // hu, hv, on, cell
 uniform vec4 uPM[6]; // pattern, finish, rough, mirror strength
@@ -91,8 +92,53 @@ float hitConvex(vec2 R, vec3 ro, vec3 rd, inout vec3 n){
   if (tE > uEps) { n = nE; return tE; }
   n = nX; return tX;
 }
+// round bar (capsule) from pa to pb, radius r; d is unit length; nearest entry or exit beyond tmin
+float capHit(vec3 ro, vec3 d, vec3 pa, vec3 pb, float r, float tmin){
+  vec3 ba = pb - pa, oa = ro - pa;
+  float baba = dot(ba, ba), bard = dot(ba, d), baoa = dot(ba, oa);
+  float a = baba - bard * bard, b = baba * dot(d, oa) - baoa * bard, c = baba * dot(oa, oa) - baoa * baoa - r * r * baba;
+  float best = -1.0, h = b * b - a * c;
+  if (h >= 0.0 && a > 1e-12) {
+    float s = sqrt(h);
+    for (int k = 0; k < 2; k++) {
+      float t = (-b + (k == 0 ? -s : s)) / a, y = baoa + t * bard;
+      if (t > tmin && y > 0.0 && y < baba && (best < 0.0 || t < best)) best = t;
+    }
+  }
+  for (int e = 0; e < 2; e++) { // the round ends
+    vec3 oc = ro - (e == 0 ? pa : pb);
+    float bb = dot(d, oc), hh = bb * bb - dot(oc, oc) + r * r;
+    if (hh < 0.0) continue;
+    float s = sqrt(hh);
+    for (int k = 0; k < 2; k++) {
+      float t = -bb + (k == 0 ? -s : s), y = baoa + t * bard;
+      bool side = e == 0 ? y <= 0.0 : y >= baba;
+      if (side && t > tmin && (best < 0.0 || t < best)) best = t;
+    }
+  }
+  return best;
+}
+float hitWire(float id, vec3 ro, vec3 rd, out vec3 n){
+  vec3 bnn; if (hitBoxL(ro, rd, vec3(0.0), vec3(0.5), bnn) < 0.0 && max(abs(ro.x), max(abs(ro.y), abs(ro.z))) > 0.5) return -1.0;
+  vec2 R = vec2(0.0);
+  for (int i = 0; i < ${WIRE_IDS.length}; i++) if (float(i + ${PRIM_INDEX[WIRE_IDS[0]]}) == id) R = uWR[i];
+  float L = length(rd); vec3 d = rd / L;
+  float best = -1.0; vec3 A = vec3(0.0), B = vec3(1.0);
+  for (int i = 0; i < 64; i++) {
+    float fi = R.x + float(i);
+    if (fi >= R.y) break;
+    vec3 pa = tx(uWire, uWireDim, fi * 2.0).xyz, pb = tx(uWire, uWireDim, fi * 2.0 + 1.0).xyz;
+    float t = capHit(ro, d, pa, pb, uWireR, uEps * L);
+    if (t > 0.0 && (best < 0.0 || t < best)) { best = t; A = pa; B = pb; }
+  }
+  if (best < 0.0) return -1.0;
+  vec3 p = ro + d * best, ba = B - A, pa2 = p - A;
+  n = pa2 - ba * clamp(dot(pa2, ba) / dot(ba, ba), 0.0, 1.0);
+  return best / L;
+}
 float hitPrim(float id, vec3 ro, vec3 rd, out vec3 n){
   n = vec3(0.0, 1.0, 0.0);
+  if (id > ${PRIM_INDEX[WIRE_IDS[0]]}.0 - 0.5) return hitWire(id, ro, rd, n);
   if (id > ${PRIM_INDEX.plate}.5) { // the edge shapes
     float k = id - ${PRIM_INDEX.rbox}.0;
     vec2 R = vec2(0.0);
@@ -170,7 +216,7 @@ float hitPrim(float id, vec3 ro, vec3 rd, out vec3 n){
     return hitConvex(R, ro, rd, n);
   }
   if (id < 8.5) { // frame: 12 bars
-    float w = 0.06, best = -1.0; vec3 bn = n;
+    float w = 2.0 * uWireR, best = -1.0; vec3 bn = n;
     for (int i = 0; i < 12; i++) {
       float ax = floor(float(i) / 4.0), k = mod(float(i), 4.0);
       float s1 = mod(k, 2.0) < 0.5 ? -1.0 : 1.0, s2 = k < 1.5 ? -1.0 : 1.0;
@@ -529,6 +575,7 @@ export class PathTracer {
       this.show = program(gl, QUAD_VS, SHOW_FS, ['aP']);
     } catch (e) { this.reason = e.message; return; }
     this.poly = polyPlanes(); this.polyEdge = edgeOf();
+    this.wireTex = null; this.wireR = -1;
     this.nodesTex = null; this.itemsTex = null; this.nNodes = 0; this.nItems = 0;
     this.view = null; this.job = null;
     this.frame = 0;
@@ -641,6 +688,17 @@ export class PathTracer {
     gl.uniform1f(u.uMatFinish, FINISH_ID[o.ptFinish || 'matte'] ?? 0); gl.uniform1f(u.uMatRough, o.ptRough ?? 0.3); gl.uniform1f(u.uMatIor, o.ptIor ?? 1.5); gl.uniform1f(u.uShine, Math.min(1, Math.max(0, o.ptShine ?? 0.04))); gl.uniform1f(u.uGlow, Math.max(0, o.glow ?? 3));
     const sm = o.shapeMat || {};
     gl.uniform1fv(u.uShapeMat, Array.from({ length: NS }, (_, i) => { const f = sm[i]; return f && f !== 'default' ? (FINISH_ID[f] ?? -1) : -1; }));
+    { // wireframe bars: rebuilt when the bar thickness changes
+      const r = wireOf(o.wire);
+      if (this.wireR !== r) {
+        if (this.wireTex) gl.deleteTexture(this.wireTex.t);
+        const data = [], R = [];
+        for (const id of WIRE_IDS) { const S = wireSegments(id, r); R.push(data.length / 8, data.length / 8 + S.length); for (const [a, b] of S) data.push(...a, 0, ...b, 0); }
+        this.wireTex = this.dataTex(new Float32Array(data), data.length / 4); this.wireRanges = R; this.wireR = r;
+      }
+      gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.wireTex.t); gl.uniform1i(u.uWire, 4); gl.activeTexture(gl.TEXTURE0);
+      gl.uniform2fv(u.uWireDim, this.wireTex.dim); gl.uniform2fv(u.uWR, this.wireRanges); gl.uniform1f(u.uWireR, r);
+    }
     { const e = edgeOf(o.edge); if (this.polyEdge !== e) { this.poly = polyPlanes(e); this.polyEdge = e; } }
     gl.uniform4fv(u.uPoly, this.poly.planes); gl.uniform2fv(u.uPR, this.poly.ranges); gl.uniform1f(u.uEdge, edgeOf(o.edge));
     { // volumetric fog: optical depth ptFog across the structure's radius, in a box ptFogExt radii out, cut at ptFogTop of its height
