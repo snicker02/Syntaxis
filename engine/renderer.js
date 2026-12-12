@@ -1,7 +1,7 @@
 // Syntaxis — WebGL1 raster renderer: instanced primitives, solid mesh, scene planes with planar
 // mirror reflections, screen-space ambient occlusion, flame-image path. MIT © 2026 Brad Stefanov (snicker02)
 
-import { PRIMS, buildMesh } from './meshes.js';
+import { PRIMS, buildMesh, EDGE_PRIMS, getEdge, SOLID_SLOT } from './meshes.js';
 import { m4Perspective, m4Ortho, m4LookAt, m4Mul, hexToRgb, affFromMap } from './math.js';
 import { activePlanes, PATTERN_ID, PLANE_NAMES } from './planes.js';
 import { lightsWorld } from './lights.js';
@@ -302,7 +302,7 @@ export class Renderer {
   }
 
   mesh(id) {
-    const key = id + ':' + this.detail;
+    const key = id + ':' + this.detail + (EDGE_PRIMS.has(id) ? ':' + getEdge() : '');
     if (this.meshes[key]) return this.meshes[key];
     const gl = this.gl, m = buildMesh(id, this.detail);
     const inter = new Float32Array(m.verts * 6);
@@ -682,7 +682,7 @@ export class Renderer {
     if (o.viewSolid && this.solid) {
       const S = this.solidP, s = this.solid;
       this.sceneUniforms(S, ctx, Rm, clip);
-      gl.uniform1f(S.u.uPass, pass); gl.uniform1f(S.u.uShapeGlass, sg[10] || 0);
+      gl.uniform1f(S.u.uPass, pass); gl.uniform1f(S.u.uShapeGlass, sg[SOLID_SLOT] || 0);
       for (let k = 3; k < 6; k++) gl.disableVertexAttribArray(k);
       gl.bindBuffer(gl.ARRAY_BUFFER, s.vb);
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0);

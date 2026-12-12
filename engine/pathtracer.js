@@ -8,7 +8,8 @@
 //   bands so one frame never asks the GPU for too much at once (avoids driver timeouts).
 
 import { compile, program, dirFrom } from './renderer.js';
-import { buildMesh, PLATE_T } from './meshes.js';
+import { buildMesh, PLATE_T, PRIMS, PRIM_INDEX, SOLID_SLOT, convexPlanes, edgeOf, CAPSULE_R } from './meshes.js';
+const NS = SOLID_SLOT + 1; // per-shape table size: the primitives, then the solid mesh
 import { hexToRgb } from './math.js';
 import { lightsWorld } from './lights.js';
 import { activePlanes, FINISH_ID, PATTERN_ID } from './planes.js';
@@ -28,8 +29,9 @@ uniform float uFrame, uN, uBandLo, uBandHi, uBounces, uClamp;
 uniform vec3 uSun, uSunCol, uSkyTop, uSkyBot, uBgTop, uBgBot;
 uniform float uSunCos, uSunRad, uBgSky;
 uniform float uMatFinish, uMatRough, uMatIor, uShine, uGlow;
-uniform float uShapeMat[11]; // per primitive id (10 = solid-mesh triangles): finish id, or −1 = default
-uniform vec4 uPoly[32];
+uniform float uShapeMat[${NS}]; // per primitive id (${SOLID_SLOT} = solid-mesh triangles): finish id, or −1 = default
+uniform vec4 uPoly[72]; uniform vec2 uPR[${PRIMS.length}]; // convex shapes' planes, and each shape's range in them
+uniform float uEdge; // edge size of the rounded shapes
 uniform vec3 uPC[6], uPN[6], uPU[6], uPV[6], uPCol1[6], uPCol2[6];
 uniform vec4 uPH[6]; // hu, hv, on, cell
 uniform vec4 uPM[6]; // pattern, finish, rough, mirror strength
@@ -64,8 +66,56 @@ float quadRoot(float a, float b, float c, float lo, float hi, out float t2){ // 
   return r0;
 }
 // intersection with a unit primitive in local space; returns t (same parameter as the world ray) and local normal
+// signed distance of the rounded shapes (rounded box ${PRIM_INDEX.rbox}, rounded cylinder ${PRIM_INDEX.rcyl}, capsule ${PRIM_INDEX.capsule})
+float sdfPrim(float id, vec3 p){
+  float e = uEdge;
+  if (id < ${PRIM_INDEX.rbox}.5) { vec3 q = abs(p) - vec3(0.5 - e); return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - e; }
+  if (id < ${PRIM_INDEX.rcyl}.5) { vec2 d = vec2(length(p.xz) - 0.5 + e, abs(p.y) - 0.5 + e); return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - e; }
+  float c = clamp(p.y, -${(0.5 - CAPSULE_R).toFixed(4)}, ${(0.5 - CAPSULE_R).toFixed(4)}); return length(vec3(p.x, p.y - c, p.z)) - ${CAPSULE_R.toFixed(4)};
+}
+// convex shape from its planes uPoly[lo..hi)
+float hitConvex(vec2 R, vec3 ro, vec3 rd, inout vec3 n){
+  float tE = -1e30, tX = 1e30; vec3 nE = n, nX = n;
+  for (int i = 0; i < 72; i++) {
+    float fi = float(i);
+    if (fi < R.x) continue;
+    if (fi >= R.y) break;
+    vec4 P = uPoly[i];
+    float den = dot(P.xyz, rd), num = P.w - dot(P.xyz, ro);
+    if (abs(den) < 1e-20) { if (num < 0.0) return -1.0; continue; }
+    float t = num / den;
+    if (den < 0.0) { if (t > tE) { tE = t; nE = P.xyz; } }
+    else { if (t < tX) { tX = t; nX = P.xyz; } }
+  }
+  if (tE > tX || tX < uEps) return -1.0;
+  if (tE > uEps) { n = nE; return tE; }
+  n = nX; return tX;
+}
 float hitPrim(float id, vec3 ro, vec3 rd, out vec3 n){
   n = vec3(0.0, 1.0, 0.0);
+  if (id > ${PRIM_INDEX.plate}.5) { // the edge shapes
+    float k = id - ${PRIM_INDEX.rbox}.0;
+    vec2 R = vec2(0.0);
+    for (int i = 0; i < ${PRIMS.length}; i++) if (float(i) == id) R = uPR[i];
+    if (R.y > R.x) return hitConvex(R, ro, rd, n); // bevelled box, hex prism, wedge
+    // rounded box / rounded cylinder / capsule: sphere tracing inside the unit box
+    vec3 bnn; if (hitBoxL(ro, rd, vec3(0.0), vec3(0.5), bnn) < 0.0) return -1.0;
+    float L = length(rd); vec3 d = rd / L, inv = safeInv(rd);
+    vec3 a0 = (vec3(-0.5) - ro) * inv, a1 = (vec3(0.5) - ro) * inv, mn = min(a0, a1), mx = max(a0, a1);
+    float sT = max(max(max(mn.x, mn.y), mn.z), uEps) * L, se = min(min(mx.x, mx.y), mx.z) * L;
+    for (int i = 0; i < 96; i++) {
+      vec3 p = ro + d * sT;
+      float dist = sdfPrim(id, p);
+      if (dist < 2e-5) {
+        vec2 h = vec2(1e-4, -1e-4);
+        n = h.xyy * sdfPrim(id, p + h.xyy) + h.yyx * sdfPrim(id, p + h.yyx) + h.yxy * sdfPrim(id, p + h.yxy) + h.xxx * sdfPrim(id, p + h.xxx);
+        return sT / L;
+      }
+      sT += dist;
+      if (sT > se) break;
+    }
+    return -1.0;
+  }
   if (id < 0.5) return hitBoxL(ro, rd, vec3(0.0), vec3(0.5), n);
   if (id < 1.5) { // sphere
     float t2; float t = quadRoot(dot(rd, rd), dot(ro, rd), dot(ro, ro) - 0.25, 0.0, 0.0, t2);
@@ -116,21 +166,8 @@ float hitPrim(float id, vec3 ro, vec3 rd, out vec3 n){
     return -1.0;
   }
   if (id < 7.5) { // tetra 5, octa 6, icosa 7: convex polyhedra
-    float lo = id < 5.5 ? 0.0 : (id < 6.5 ? 4.0 : 12.0), hi = id < 5.5 ? 4.0 : (id < 6.5 ? 12.0 : 32.0);
-    float tE = -1e30, tX = 1e30; vec3 nE = n, nX = n;
-    for (int i = 0; i < 32; i++) {
-      float fi = float(i);
-      if (fi < lo || fi >= hi) continue;
-      vec4 P = uPoly[i];
-      float den = dot(P.xyz, rd), num = P.w - dot(P.xyz, ro);
-      if (abs(den) < 1e-20) { if (num < 0.0) return -1.0; continue; }
-      float t = num / den;
-      if (den < 0.0) { if (t > tE) { tE = t; nE = P.xyz; } }
-      else { if (t < tX) { tX = t; nX = P.xyz; } }
-    }
-    if (tE > tX || tX < uEps) return -1.0;
-    if (tE > uEps) { n = nE; return tE; }
-    n = nX; return tX;
+    vec2 R = id < 5.5 ? uPR[5] : (id < 6.5 ? uPR[6] : uPR[7]);
+    return hitConvex(R, ro, rd, n);
   }
   if (id < 8.5) { // frame: 12 bars
     float w = 0.06, best = -1.0; vec3 bn = n;
@@ -190,7 +227,7 @@ float trace(vec3 ro, vec3 rd, float tmax, bool anyHit, out vec3 nW, out vec3 col
               float tt = dot(e2, qv) * id2;
               if (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && tt > uEps) { t = tt; nl = cross(e1, e2); }
             }
-            if (t > 0.0 && t < best) { best = t; kind = 1.0; col = cc.rgb; nW = nl; mp = vec2(mcode, 10.0); if (anyHit) return t; }
+            if (t > 0.0 && t < best) { best = t; kind = 1.0; col = cc.rgb; nW = nl; mp = vec2(mcode, ${SOLID_SLOT}.0); if (anyHit) return t; }
           } else {
             vec3 lo = vec3(dot(r0.xyz, ro) + r0.w, dot(r1.xyz, ro) + r1.w, dot(r2.xyz, ro) + r2.w);
             vec3 ld = vec3(dot(r0.xyz, rd), dot(r1.xyz, rd), dot(r2.xyz, rd));
@@ -213,7 +250,7 @@ float trace(vec3 ro, vec3 rd, float tmax, bool anyHit, out vec3 nW, out vec3 col
 float structFinish(vec2 mp){
   if (mp.x > 0.5) return mp.x - 1.0;
   float f = uMatFinish;
-  for (int i = 0; i < 11; i++) if (float(i) == mp.y && uShapeMat[i] > -0.5) f = uShapeMat[i];
+  for (int i = 0; i < ${NS}; i++) if (float(i) == mp.y && uShapeMat[i] > -0.5) f = uShapeMat[i];
   return f;
 }
 vec3 sky(vec3 d){
@@ -439,25 +476,30 @@ void main(){
 
 const QUAD_VS = `attribute vec2 aP; varying vec2 vUv; void main(){ vUv=aP*0.5+0.5; gl_Position=vec4(aP,0.0,1.0); }`;
 
-function polyPlanes() {
-  const out = [];
-  for (const id of ['tetra', 'octa', 'icosa']) {
-    const m = buildMesh(id, 8), P = [];
-    for (let t = 0; t < m.idx.length; t += 3) {
-      const a = m.idx[t], b = m.idx[t + 1], c = m.idx[t + 2];
-      const A = [m.pos[a * 3], m.pos[a * 3 + 1], m.pos[a * 3 + 2]], B = [m.pos[b * 3], m.pos[b * 3 + 1], m.pos[b * 3 + 2]], C = [m.pos[c * 3], m.pos[c * 3 + 1], m.pos[c * 3 + 2]];
-      let nx = (B[1] - A[1]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[1] - A[1]);
-      let ny = (B[2] - A[2]) * (C[0] - A[0]) - (B[0] - A[0]) * (C[2] - A[2]);
-      let nz = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]);
-      const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
-      let d = nx * A[0] + ny * A[1] + nz * A[2];
-      if (d < 0) { nx = -nx; ny = -ny; nz = -nz; d = -d; }
-      if (!P.some(p => Math.abs(p[0] - nx) + Math.abs(p[1] - ny) + Math.abs(p[2] - nz) < 1e-4)) P.push([nx, ny, nz, d]);
-    }
-    out.push(...P);
-  }
-  if (out.length !== 32) throw new Error('polyhedron planes: expected 32, got ' + out.length);
-  return new Float32Array(out.flat());
+// planes of every convex shape (n·p ≤ d), packed into one table, and each shape's [start, end) in it
+function polyPlanes(edge) {
+  const planes = [], ranges = new Float32Array(PRIMS.length * 2);
+  PRIMS.forEach((p, i) => {
+    let P = [];
+    if (p.id === 'tetra' || p.id === 'octa' || p.id === 'icosa') {
+      const m = buildMesh(p.id, 8);
+      for (let t = 0; t < m.idx.length; t += 3) {
+        const a = m.idx[t], b = m.idx[t + 1], c = m.idx[t + 2];
+        const A = [m.pos[a * 3], m.pos[a * 3 + 1], m.pos[a * 3 + 2]], B = [m.pos[b * 3], m.pos[b * 3 + 1], m.pos[b * 3 + 2]], C = [m.pos[c * 3], m.pos[c * 3 + 1], m.pos[c * 3 + 2]];
+        let nx = (B[1] - A[1]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[1] - A[1]);
+        let ny = (B[2] - A[2]) * (C[0] - A[0]) - (B[0] - A[0]) * (C[2] - A[2]);
+        let nz = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]);
+        const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+        let d = nx * A[0] + ny * A[1] + nz * A[2];
+        if (d < 0) { nx = -nx; ny = -ny; nz = -nz; d = -d; }
+        if (!P.some(q => Math.abs(q[0] - nx) + Math.abs(q[1] - ny) + Math.abs(q[2] - nz) < 1e-4)) P.push([nx, ny, nz, d]);
+      }
+    } else P = convexPlanes(p.id, edge);
+    ranges[i * 2] = planes.length; planes.push(...P); ranges[i * 2 + 1] = planes.length;
+  });
+  if (planes.length > 72) throw new Error('convex planes: ' + planes.length + ' > 72');
+  const flat = new Float32Array(72 * 4); flat.set(planes.flat());
+  return { planes: flat, ranges };
 }
 
 export class PathTracer {
@@ -486,7 +528,7 @@ export class PathTracer {
       this.pt = program(gl, QUAD_VS, PT_FS, ['aP']);
       this.show = program(gl, QUAD_VS, SHOW_FS, ['aP']);
     } catch (e) { this.reason = e.message; return; }
-    this.poly = polyPlanes();
+    this.poly = polyPlanes(); this.polyEdge = edgeOf();
     this.nodesTex = null; this.itemsTex = null; this.nNodes = 0; this.nItems = 0;
     this.view = null; this.job = null;
     this.frame = 0;
@@ -598,8 +640,9 @@ export class PathTracer {
     gl.uniform1f(u.uBgSky, o.ptBgSky ? 1 : 0);
     gl.uniform1f(u.uMatFinish, FINISH_ID[o.ptFinish || 'matte'] ?? 0); gl.uniform1f(u.uMatRough, o.ptRough ?? 0.3); gl.uniform1f(u.uMatIor, o.ptIor ?? 1.5); gl.uniform1f(u.uShine, Math.min(1, Math.max(0, o.ptShine ?? 0.04))); gl.uniform1f(u.uGlow, Math.max(0, o.glow ?? 3));
     const sm = o.shapeMat || {};
-    gl.uniform1fv(u.uShapeMat, Array.from({ length: 11 }, (_, i) => { const f = sm[i]; return f && f !== 'default' ? (FINISH_ID[f] ?? -1) : -1; }));
-    gl.uniform4fv(u.uPoly, this.poly);
+    gl.uniform1fv(u.uShapeMat, Array.from({ length: NS }, (_, i) => { const f = sm[i]; return f && f !== 'default' ? (FINISH_ID[f] ?? -1) : -1; }));
+    { const e = edgeOf(o.edge); if (this.polyEdge !== e) { this.poly = polyPlanes(e); this.polyEdge = e; } }
+    gl.uniform4fv(u.uPoly, this.poly.planes); gl.uniform2fv(u.uPR, this.poly.ranges); gl.uniform1f(u.uEdge, edgeOf(o.edge));
     { // volumetric fog: optical depth ptFog across the structure's radius, in a box ptFogExt radii out, cut at ptFogTop of its height
       const r = bounds.radius, e = r * (o.ptFogExt || 2.5), c = bounds.center, on = (o.ptFog || 0) > 0;
       gl.uniform1f(u.uFogD, on ? o.ptFog / r : 0); gl.uniform1f(u.uFogG, Math.max(-0.9, Math.min(0.95, o.ptFogG ?? 0.6)));

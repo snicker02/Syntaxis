@@ -2,7 +2,7 @@
 import { Renderer } from './engine/renderer.js';
 import { loadCampfire, cfReady, usesCampfire, cfMenuItems, cfParams, isCf, importFlame, cfTreeReason, cfTreeOk, cfTreeCount } from './engine/campfire.js';
 import { generate, VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, makeChaosIterator, usesInversion, MATERIALS, gradLut, COLOR_POOLS } from './engine/ifs.js';
-import { PRIMS } from './engine/meshes.js';
+import { PRIMS, SOLID_SLOT, setEdge, EDGE_DEFAULT } from './engine/meshes.js';
 import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps } from './engine/presets.js';
 import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMeshOBJ } from './engine/export.js';
 import { mulberry32, hexToRgb, affFromMap, decomposeLinear, placeAff } from './engine/math.js';
@@ -24,7 +24,7 @@ import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -48,6 +48,9 @@ function loadRender(saved) {
   const r = Object.assign({}, RENDER_DEFAULT, saved || {});
   const pd = planeDefaults();
   r.shapeMat = Object.assign({}, (saved && saved.shapeMat) || {});
+  // before the edge shapes the solid mesh was slot 10; it is now one past the primitives
+  if (saved && !saved.shapeMatV && r.shapeMat[10] != null) { r.shapeMat[SOLID_SLOT] = r.shapeMat[10]; delete r.shapeMat[10]; }
+  r.shapeMatV = 2;
   r.planes = {}; for (const [k] of PLANE_NAMES) {
     r.planes[k] = Object.assign({}, pd[k], (saved && saved.planes && saved.planes[k]) || {});
     r.planes[k].giz = Object.assign({}, pd[k].giz, (saved && saved.planes && saved.planes[k] && saved.planes[k].giz) || {});
@@ -110,7 +113,8 @@ function renderOpts() {
   o.focusMarker = result ? focusPoint() : null;
   // which shapes draw as glass in the fast preview (per-shape table, else the default finish)
   // per shape (from the table, else Default): 0 solid, 1 glass, 2 glow
-  o.shapeKind = Array.from({ length: 11 }, (_, i) => { let f = R.shapeMat[i]; if (!f || f === 'default') f = R.ptFinish; return f === 'glass' ? 1 : f === 'glow' ? 2 : 0; });
+  o.edge = applied ? applied.edge : EDGE_DEFAULT;
+  o.shapeKind = Array.from({ length: SOLID_SLOT + 1 }, (_, i) => { let f = R.shapeMat[i]; if (!f || f === 'default') f = R.ptFinish; return f === 'glass' ? 1 : f === 'glow' ? 2 : 0; });
   o.anyGlass = o.shapeKind.includes(1) || appliedHasGlass;
   o.anyGlow = o.shapeKind.includes(2) || appliedHasGlow || PLANE_NAMES.some(([k]) => { const p = R.planes[k], G = p.giz; return p.on && G && G.on && (G.glow > 0 || G.mat === 'glow'); });
   if (!o.anyGlass) o.anyGlass = PLANE_NAMES.some(([k]) => { const p = R.planes[k], G = p.giz; return p.on && G && G.on && G.mat === 'glass'; });
@@ -406,7 +410,7 @@ function genFrom(s) {
   const usesMat = mt => (applied.mode === 'graph' ? applied.rules : [{ material: 'inherit', maps: applied.maps }]).some(r => r.material === mt || r.maps.some(m => m.on && m.material === mt));
   appliedHasGlass = usesMat('glass'); appliedHasGlow = usesMat('glow');
   if (s.giz && s.giz.on) { appliedHasGlass = appliedHasGlass || s.giz.mat === 'glass'; appliedHasGlow = appliedHasGlow || s.giz.mat === 'glow' || s.giz.glow > 0; }
-  renderer.setDetail(s.detail);
+  renderer.setDetail(s.detail); setEdge(s.edge);
   // Campfire variations / a flame: generate once the engine is in (a few MB, loaded the first time it's needed)
   if (usesCampfire(s) && !cfReady()) {
     flash('Loading Campfire’s flame engine…');
@@ -1077,7 +1081,7 @@ function buildMaps() {
 // ------------------------------------------------------------------ Shape / Colour
 // The material table lists the shapes in use; rebuild only when that set changes (not mid-drag).
 let usedShapesKey = '';
-function usedShapes() { const u = result ? result.groups.map((g, i) => (g.length ? i : -1)).filter(i => i >= 0) : []; if (solidMesh) u.push(10); return u; }
+function usedShapes() { const u = result ? result.groups.map((g, i) => (g.length ? i : -1)).filter(i => i >= 0) : []; if (solidMesh) u.push(SOLID_SLOT); return u; }
 function refreshShapeIfUsedChanged() { const k = usedShapes().join(','); if (k !== usedShapesKey) buildShape(); }
 function buildShape() {
   const b = body('sec-shape');
@@ -1085,6 +1089,7 @@ function buildShape() {
   slider(b, st, 'primScale', 'Shape scale', 0.05, 1.5, 0.005, 'regen', { title: 'Size of the primitive inside its frame (1 = fills the unit box)' });
   slider(b, st, 'primAspect', 'Shape stretch Y', 0.05, 6, 0.01, 'regen', { title: 'Lengthen or flatten the primitive along its own Y axis (cylinders → branches, boxes → plates)' });
   slider(b, st, 'detail', 'Round detail', 4, 48, 1, 'regen', { int: true, title: 'Segments for spheres, cylinders, cones and tori' });
+  slider(b, st, 'edge', 'Edge size', 0.01, 0.45, 0.005, 'regen', { title: 'How far the Rounded box, Bevelled box and Rounded cylinder round or bevel their edges (in shape units; 0.5 would be fully round)' });
   slider(b, st, 'plateAbs', 'Plate thickness', 0, 0.1, 0.001, 'regen', { title: 'Plates (panes) get this thickness in world units however their cell is stretched; 0 = scale with the cell' });
   if (st.mode === 'graph') b.append(el('div', 'note', 'Rules can override the primitive and multiply scale/stretch (Rules tab).'));
   buildGizmo(b);
@@ -1097,7 +1102,7 @@ function buildShape() {
   const used = usedShapes(); usedShapesKey = used.join(',');
   if (used.length) b.append(el('div', 'note', 'By shape — e.g. plates as glass, frames as matte:'));
   for (const i of used) {
-    const lab = i === 10 ? 'Solid mesh' : PRIMS[i].label;
+    const lab = i === SOLID_SLOT ? 'Solid mesh' : PRIMS[i].label;
     if (!R.shapeMat[i]) R.shapeMat[i] = 'default';
     select(b, R.shapeMat, String(i), lab, [['default', 'Default'], ...FINISHES, ['glass', 'Glass'], ['glow', 'Glow (emissive)']], 'live');
   }
@@ -1431,7 +1436,7 @@ function solidDone(mesh) {
 async function buildSolidMesh() {
   if (!result || !result.count || solidBusy) return;
   solidBusy = true; updateSolidStatus();
-  const msg = { groups: result.groups.map(g => g.slice()), bounds: result.bounds, res: R.solidRes, dilate: R.solidDilate, smooth: R.solidSmooth, keepTiny: R.solidTiny, maxCells: coarse ? 16e6 : 48e6 };
+  const msg = { edge: applied.edge, groups: result.groups.map(g => g.slice()), bounds: result.bounds, res: R.solidRes, dilate: R.solidDilate, smooth: R.solidSmooth, keepTiny: R.solidTiny, maxCells: coarse ? 16e6 : 48e6 };
   const fallback = async () => {
     try { const { buildSolid } = await import('./engine/solid.js'); solidDone(buildSolid(msg)); }
     catch (e) { solidBusy = false; updateSolidStatus(); alert('Solid build failed: ' + e.message); }
@@ -1790,7 +1795,7 @@ function glbBlob(solidOnly) {
   return exportGLB({
     groups: solidOnly ? [] : result.groups, detail: applied.detail, name: st.name || 'Syntaxis',
     resolve: gi => cls(R.shapeMat[gi]), rough: R.ptRough, ior: R.ptIor, glow: R.glow,
-    solid: solidOnly ? solidMesh : null, solidClass: cls(R.shapeMat[10]),
+    solid: solidOnly ? solidMesh : null, solidClass: cls(R.shapeMat[SOLID_SLOT]),
   });
 }
 function bigWarn(kind) {
