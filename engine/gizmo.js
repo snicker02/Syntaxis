@@ -17,7 +17,7 @@
 // MIT © 2026 Brad Stefanov (snicker02)
 
 import { hexToRgb, mulberry32 } from './math.js';
-import { PRIMS, PLATE_T, buildMesh } from './meshes.js';
+import { PRIMS, PLATE_T, buildMesh, PRIM_INDEX, getEdge, CAPSULE_R } from './meshes.js';
 
 export const GIZ_STYLES = [['mixed', 'Mixed'], ['panels', 'Panels (grid plates)'], ['pipes', 'Pipes'], ['conduits', 'Conduits (wiring)'], ['chip', 'Chip (silicon die)'],
   ['hex', 'Hex pads'], ['radial', 'Radial (dishes & rings)'], ['rooftop', 'Rooftop (masts, dishes, tanks)'], ['ribs', 'Ribs & trusses'], ['scatter', 'Kitbash scatter'], ['branches', 'Branch circuits']];
@@ -28,7 +28,8 @@ export const GIZ_DEFAULT = {
 const MAT = { inherit: -1, matte: 1, glossy: 2, metal: 3, mirror: 4, glass: 5, glow: 6 };
 const BOX = 0, SPHERE = 1, CYL = 2, CONE = 3, TORUS = 4, TETRA = 5, OCTA = 6, ICOSA = 7, PLATE = 9; // PRIMS order (meshes.js)
 // shapes that take detail: boxes by their six faces, the rest through patches (below). Torus and frame don't.
-const DETAILED = [BOX, SPHERE, CYL, CONE, TETRA, OCTA, ICOSA, PLATE];
+const RBOX = PRIM_INDEX.rbox, CBOX = PRIM_INDEX.cbox, RCYL = PRIM_INDEX.rcyl, CAPS = PRIM_INDEX.capsule, HEX = PRIM_INDEX.hex, WEDGE = PRIM_INDEX.wedge;
+const DETAILED = [BOX, SPHERE, CYL, CONE, TETRA, OCTA, ICOSA, PLATE, RBOX, CBOX, RCYL, CAPS, HEX, WEDGE];
 
 // Flat faces of the polyhedra (unit-shape space): for each face the largest rectangle that fits its triangle —
 // base on the longest edge, half the height, half the base wide.
@@ -418,6 +419,42 @@ export function addDetail(groups, buckets, g, bounds, rects = null) {
     const k0 = i * 7919 + prim * 104729;
     if (prim === PLATE) {
       for (const sg of [1, -1]) patch(A, o, { c: [0, sg * PLATE_T / 2, 0], du: [0.5, 0, 0], dv: [0, 0, 0.5], n: [0, sg, 0] }, k0 + sg, blockStyle);
+      return;
+    }
+    if (prim === RBOX || prim === CBOX) { // the flat middle of each face
+      const h = 0.5 - getEdge();
+      for (let ax = 0; ax < 3; ax++) for (const sg of [1, -1]) {
+        const c = [0, 0, 0], du = [0, 0, 0], dv = [0, 0, 0], nr = [0, 0, 0];
+        c[ax] = 0.5 * sg; nr[ax] = sg; du[(ax + 1) % 3] = h; dv[(ax + 2) % 3] = h;
+        patch(A, o, { c, du, dv, n: nr }, k0 + ax * 2 + (sg > 0 ? 1 : 0), blockStyle);
+      }
+      return;
+    }
+    if (prim === HEX) { // six sides and the two caps
+      const ap = 0.5 * Math.cos(Math.PI / 6);
+      for (let k = 0; k < 6 && !full; k++) {
+        const a = Math.PI / 6 + k * Math.PI / 3, c = Math.cos(a), sn = Math.sin(a);
+        patch(A, o, { c: [ap * c, 0, ap * sn], du: [0, 0.5, 0], dv: [-sn * 0.25, 0, c * 0.25], n: [c, 0, sn] }, k0 + k, blockStyle);
+      }
+      for (const sg of [1, -1]) patch(A, o, { c: [0, sg * 0.5, 0], du: [0.3, 0, 0], dv: [0, 0, 0.3], n: [0, sg, 0] }, k0 + 50 + sg, blockStyle);
+      return;
+    }
+    if (prim === WEDGE) { // floor, back, the two sides (lower half) and the slope
+      const r2 = Math.SQRT1_2;
+      patch(A, o, { c: [0, -0.5, 0], du: [0.5, 0, 0], dv: [0, 0, 0.5], n: [0, -1, 0] }, k0 + 1, blockStyle);
+      patch(A, o, { c: [-0.5, 0, 0], du: [0, 0.5, 0], dv: [0, 0, 0.5], n: [-1, 0, 0] }, k0 + 2, blockStyle);
+      patch(A, o, { c: [0, 0, 0], du: [0.5, -0.5, 0], dv: [0, 0, 0.5], n: [r2, r2, 0] }, k0 + 3, blockStyle);
+      for (const sg of [1, -1]) patch(A, o, { c: [-0.25, -0.25, sg * 0.5], du: [0.25, 0, 0], dv: [0, 0.25, 0], n: [0, 0, sg] }, k0 + 4 + sg, blockStyle);
+      return;
+    }
+    if (prim === RCYL || prim === CAPS) { // the straight part of the side, and flat caps (rounded cylinder)
+      const R = prim === CAPS ? CAPSULE_R : 0.5, hy = prim === CAPS ? 0.5 - CAPSULE_R : 0.5 - getEdge();
+      const rw = wlen(A, o, R, 0, 0), N = Math.max(10, Math.min(64, Math.round(2 * Math.PI * rw / (U0 * 6))));
+      for (let s2 = 0; s2 < N && !full; s2++) {
+        const th = 2 * Math.PI * (s2 + 0.5) / N, c = Math.cos(th), sn = Math.sin(th), hw = Math.sin(Math.PI / N);
+        patch(A, o, { c: [R * c, 0, R * sn], du: [0, hy, 0], dv: [-sn * R * hw, 0, c * R * hw], n: [c, 0, sn] }, g.style === 'ribs' ? k0 : k0 + s2, blockStyle);
+      }
+      if (prim === RCYL) for (const sg of [1, -1]) patch(A, o, { c: [0, sg * 0.5, 0], du: [0.35 - getEdge() * 0.5, 0, 0], dv: [0, 0, 0.35 - getEdge() * 0.5], n: [0, sg, 0] }, k0 + 100 + sg, blockStyle);
       return;
     }
     if (prim === TETRA || prim === OCTA || prim === ICOSA) { polyPatches(prim).forEach((P, f) => patch(A, o, P, k0 + f, blockStyle)); return; }

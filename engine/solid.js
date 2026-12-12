@@ -2,7 +2,7 @@
 // Every instance is rasterised into an occupancy grid (exact inside tests per primitive), optionally
 // thickened (dilation) and smoothed (box blur), then one closed surface is extracted at iso 0.5.
 
-import { PRIMS, buildMesh, PLATE_T } from './meshes.js';
+import { PRIMS, buildMesh, PLATE_T, sdfPrim, setEdge, getEdge } from './meshes.js';
 
 function convexPlanes(id) {
   const m = buildMesh(id, 8), P = [];
@@ -23,7 +23,8 @@ function convexPlanes(id) {
 
 function insideTests() {
   const poly = {};
-  for (const id of ['tetra', 'octa', 'icosa']) poly[id] = convexPlanes(id);
+  for (const id of ['tetra', 'octa', 'icosa', 'cbox', 'hex', 'wedge']) poly[id] = convexPlanes(id);
+  const e = getEdge();
   const convex = P => (x, y, z) => { for (let i = 0; i < P.length; i++) { const p = P[i]; if (p[0] * x + p[1] * y + p[2] * z > p[3]) return false; } return true; };
   const band = .5 - .06;
   return PRIMS.map(p => {
@@ -39,13 +40,15 @@ function insideTests() {
         if (ax > .5 || ay > .5 || az > .5) return false;
         return (ax >= band) + (ay >= band) + (az >= band) >= 2;
       };
+      case 'rbox': case 'rcyl': case 'capsule': { const id = p.id; return (x, y, z) => sdfPrim(id, x, y, z, e) <= 0; }
       default: return convex(poly[p.id]);
     }
   });
 }
 
-export function buildSolid({ groups, bounds, res = 128, dilate = 0, smooth = 1, keepTiny = true, maxCells = 48e6 }) {
+export function buildSolid({ groups, bounds, res = 128, dilate = 0, smooth = 1, keepTiny = true, maxCells = 48e6, edge }) {
   const t0 = Date.now();
+  if (edge != null) setEdge(edge);
   const tests = insideTests();
   const ext = [bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]];
   const longest = Math.max(ext[0], ext[1], ext[2], 1e-9);

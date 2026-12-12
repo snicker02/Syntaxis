@@ -13,7 +13,61 @@ export const PRIMS = [
   { id: 'icosa',    label: 'Icosahedron',  es: 'icosa' },
   { id: 'frame',    label: 'Frame (edges)', es: 'grid' },
   { id: 'plate',    label: 'Plate (flat)', es: 'box' },
+  // edge shapes: the edge size (st.edge, in unit-box units) rounds or bevels them
+  { id: 'rbox',     label: 'Rounded box',  es: 'box' },
+  { id: 'cbox',     label: 'Bevelled box', es: 'box' },
+  { id: 'rcyl',     label: 'Rounded cylinder', es: 'cylinder' },
+  { id: 'capsule',  label: 'Capsule',      es: 'cylinder' },
+  { id: 'hex',      label: 'Hex prism',    es: 'cylinder' },
+  { id: 'wedge',    label: 'Wedge (ramp)', es: 'box' },
 ];
+// the solid mesh's slot in per-shape tables (one past the primitives)
+export const SOLID_SLOT = PRIMS.length;
+// shapes whose geometry depends on the edge size
+export const EDGE_PRIMS = new Set(['rbox', 'cbox', 'rcyl']);
+export const EDGE_DEFAULT = 0.12;
+export const edgeOf = e => Math.max(0.01, Math.min(0.45, +e || EDGE_DEFAULT));
+export const CAPSULE_R = 0.25; // capsule radius (its axis is Y, ends at ±0.5)
+// the current edge size: every mesh built without an explicit one uses it (set from the structure on each build)
+let curEdge = EDGE_DEFAULT;
+export function setEdge(e) { curEdge = edgeOf(e); }
+export const getEdge = () => curEdge;
+
+// Convex shapes as planes n·p ≤ d: [nx, ny, nz, d]
+export function convexPlanes(id, edge) {
+  const e = edgeOf(edge), r2 = Math.SQRT1_2, P = [];
+  if (id === 'cbox') {
+    for (let a = 0; a < 3; a++) for (const sg of [1, -1]) { const n = [0, 0, 0]; n[a] = sg; P.push([...n, 0.5]); }
+    for (let a = 0; a < 3; a++) { const b = (a + 1) % 3; for (const sa of [1, -1]) for (const sb of [1, -1]) { const n = [0, 0, 0]; n[a] = sa * r2; n[b] = sb * r2; P.push([...n, (1 - e) * r2]); } }
+    const r3 = 1 / Math.sqrt(3); // corners: a small triangle where three bevels meet
+    for (const sx of [1, -1]) for (const sy of [1, -1]) for (const sz of [1, -1]) P.push([sx * r3, sy * r3, sz * r3, (1.5 - 1.5 * e) * r3]);
+    return P;
+  }
+  if (id === 'hex') { // corners on ±x; flat sides facing ±z
+    for (let k = 0; k < 6; k++) { const a = Math.PI / 6 + k * Math.PI / 3; P.push([Math.cos(a), 0, Math.sin(a), 0.5 * Math.cos(Math.PI / 6)]); }
+    P.push([0, 1, 0, 0.5], [0, -1, 0, 0.5]);
+    return P;
+  }
+  if (id === 'wedge') { // a ramp: full height at −x, down to nothing at +x
+    P.push([0, -1, 0, 0.5], [-1, 0, 0, 0.5], [0, 0, 1, 0.5], [0, 0, -1, 0.5], [r2, r2, 0, 0]);
+    return P;
+  }
+  return P;
+}
+// signed distances for the rounded shapes (unit-box space)
+export function sdfPrim(id, x, y, z, edge) {
+  const e = edgeOf(edge);
+  if (id === 'rbox') {
+    const qx = Math.abs(x) - 0.5 + e, qy = Math.abs(y) - 0.5 + e, qz = Math.abs(z) - 0.5 + e;
+    return Math.hypot(Math.max(qx, 0), Math.max(qy, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qy, qz), 0) - e;
+  }
+  if (id === 'rcyl') {
+    const dx = Math.hypot(x, z) - 0.5 + e, dy = Math.abs(y) - 0.5 + e;
+    return Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0) - e;
+  }
+  if (id === 'capsule') { const c = Math.max(-0.5 + CAPSULE_R, Math.min(0.5 - CAPSULE_R, y)); return Math.hypot(x, y - c, z) - CAPSULE_R; }
+  return 1;
+}
 export const PLATE_T = 0.04; // plate thickness (unit box Y)
 export const PRIM_INDEX = Object.fromEntries(PRIMS.map((p, i) => [p.id, i]));
 
@@ -41,6 +95,53 @@ class MB {
   }
 }
 
+// flat-shaded mesh of a convex shape given by planes
+function convexMesh(P) {
+  const V = [], eps = 1e-7;
+  for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) for (let k = j + 1; k < P.length; k++) {
+    const a = P[i], b = P[j], c = P[k];
+    const bc = [b[1] * c[2] - b[2] * c[1], b[2] * c[0] - b[0] * c[2], b[0] * c[1] - b[1] * c[0]];
+    const det = a[0] * bc[0] + a[1] * bc[1] + a[2] * bc[2]; if (Math.abs(det) < 1e-9) continue;
+    const ca = [c[1] * a[2] - c[2] * a[1], c[2] * a[0] - c[0] * a[2], c[0] * a[1] - c[1] * a[0]];
+    const ab = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const v = [0, 1, 2].map(q => (a[3] * bc[q] + b[3] * ca[q] + c[3] * ab[q]) / det);
+    if (P.every(p => p[0] * v[0] + p[1] * v[1] + p[2] * v[2] <= p[3] + 1e-6) && !V.some(w => Math.abs(w[0] - v[0]) + Math.abs(w[1] - v[1]) + Math.abs(w[2] - v[2]) < 1e-6)) V.push(v);
+  }
+  const m = new MB();
+  for (const p of P) {
+    const on = V.filter(v => Math.abs(p[0] * v[0] + p[1] * v[1] + p[2] * v[2] - p[3]) < 1e-5);
+    if (on.length < 3) continue;
+    const c = [0, 1, 2].map(q => on.reduce((t, v) => t + v[q], 0) / on.length);
+    const t = Math.abs(p[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const u = [p[1] * t[2] - p[2] * t[1], p[2] * t[0] - p[0] * t[2], p[0] * t[1] - p[1] * t[0]], ul = Math.hypot(...u); u.forEach((x, q) => (u[q] = x / ul));
+    const w = [p[1] * u[2] - p[2] * u[1], p[2] * u[0] - p[0] * u[2], p[0] * u[1] - p[1] * u[0]];
+    on.sort((A, B) => Math.atan2((A[0] - c[0]) * w[0] + (A[1] - c[1]) * w[1] + (A[2] - c[2]) * w[2], (A[0] - c[0]) * u[0] + (A[1] - c[1]) * u[1] + (A[2] - c[2]) * u[2])
+      - Math.atan2((B[0] - c[0]) * w[0] + (B[1] - c[1]) * w[1] + (B[2] - c[2]) * w[2], (B[0] - c[0]) * u[0] + (B[1] - c[1]) * u[1] + (B[2] - c[2]) * u[2]));
+    for (let q = 1; q + 1 < on.length; q++) {
+      const A = on[0], B = on[q], C = on[q + 1];
+      const nx = (B[1] - A[1]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[1] - A[1]), ny = (B[2] - A[2]) * (C[0] - A[0]) - (B[0] - A[0]) * (C[2] - A[2]), nz = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]);
+      if (Math.hypot(nx, ny, nz) < eps) continue;
+      if (nx * p[0] + ny * p[1] + nz * p[2] < 0) m.ftri(A, C, B); else m.ftri(A, B, C);
+    }
+  }
+  return m.done();
+}
+// a surface of revolution about Y: prof = [[r, y, nr, ny], …] from bottom to top
+function lathe(m, prof, seg) {
+  const base = m.p.length / 3;
+  for (let s = 0; s <= seg; s++) {
+    const a = 2 * Math.PI * s / seg, c = Math.cos(a), sn = Math.sin(a);
+    for (const [r, y, nr, ny] of prof) m.v(r * c, y, r * sn, nr * c, ny, nr * sn);
+  }
+  const L = prof.length;
+  for (let s = 0; s < seg; s++) for (let i = 0; i + 1 < L; i++) {
+    const a = base + s * L + i, b = a + L;
+    if (prof[i][0] < 1e-9 && prof[i + 1][0] < 1e-9) continue;
+    m.tri(a, a + 1, b + 1); m.tri(a, b + 1, b);
+  }
+}
+const arc = (cx, cy, R, a0, a1, n) => Array.from({ length: n + 1 }, (_, i) => { const a = a0 + (a1 - a0) * i / n; return [cx + R * Math.cos(a), cy + R * Math.sin(a), Math.cos(a), Math.sin(a)]; });
+
 function polyhedron(V, F, scale) {
   const m = new MB();
   // centre-outward orientation check so every face points out
@@ -54,10 +155,43 @@ function polyhedron(V, F, scale) {
   return m.done();
 }
 
-export function buildMesh(id, detail = 16) {
+export function buildMesh(id, detail = 16, edge = curEdge) {
   const seg = Math.max(4, Math.round(detail));
-  const m = new MB();
+  const m = new MB(), e = edgeOf(edge), ae = Math.max(2, Math.round(seg / 4)); // arc steps for a rounded edge
   switch (id) {
+    case 'cbox': case 'hex': case 'wedge': return convexMesh(convexPlanes(id, e));
+    case 'rbox': {
+      // every face as a grid that is dense near its edges, pushed out onto the rounded surface
+      const h = 0.5 - e, cs = [];
+      for (let i = 0; i <= ae; i++) cs.push(-0.5 + e * i / ae);
+      for (let i = 0; i <= ae; i++) cs.push(h + e * i / ae);
+      const n = cs.length;
+      for (let ax = 0; ax < 3; ax++) for (const sg of [1, -1]) {
+        const b0 = m.p.length / 3, a1 = (ax + 1) % 3, a2 = (ax + 2) % 3;
+        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+          const v = [0, 0, 0]; v[ax] = 0.5 * sg; v[a1] = cs[i]; v[a2] = cs[j];
+          const inn = v.map(x => Math.max(-h, Math.min(h, x))), d = v.map((x, q) => x - inn[q]), l = Math.hypot(...d) || 1;
+          const nn = d.map(x => x / l);
+          m.v(inn[0] + nn[0] * e, inn[1] + nn[1] * e, inn[2] + nn[2] * e, nn[0], nn[1], nn[2]);
+        }
+        for (let i = 0; i + 1 < n; i++) for (let j = 0; j + 1 < n; j++) {
+          const a = b0 + i * n + j, b = a + n;
+          if (sg > 0) { m.tri(a, b, b + 1); m.tri(a, b + 1, a + 1); } else { m.tri(a, b + 1, b); m.tri(a, a + 1, b + 1); }
+        }
+      }
+      return m.done();
+    }
+    case 'rcyl': {
+      const c = 0.5 - e;
+      const prof = [[0, -0.5, 0, -1], [c, -0.5, 0, -1], ...arc(c, -c, e, -Math.PI / 2, 0, ae), ...arc(c, c, e, 0, Math.PI / 2, ae), [c, 0.5, 0, 1], [0, 0.5, 0, 1]];
+      lathe(m, prof, seg); return m.done();
+    }
+    case 'capsule': {
+      const R = CAPSULE_R, h = 0.5 - R, k = Math.max(3, Math.round(seg / 4));
+      const prof = [...arc(0, -h, R, -Math.PI / 2, 0, k), ...arc(0, h, R, 0, Math.PI / 2, k)];
+      prof[0][0] = 0; prof[prof.length - 1][0] = 0;
+      lathe(m, prof, seg); return m.done();
+    }
     case 'box': m.box(-.5, -.5, -.5, .5, .5, .5); return m.done();
     case 'plate': m.box(-.5, -PLATE_T / 2, -.5, .5, PLATE_T / 2, .5); return m.done();
     case 'sphere': {

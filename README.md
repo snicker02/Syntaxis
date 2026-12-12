@@ -124,7 +124,10 @@ Every affine map can also take a **flame-style variation** with an amount, in ev
 **Show maps in view** draws each map's unit-cube frame over the model, so you can see edits before you apply them.
 
 ## Primitives
-Box, sphere, cylinder, cone, torus, tetrahedron, octahedron, icosahedron, frame (cube edges).
+Box, sphere, cylinder, cone, torus, tetrahedron, octahedron, icosahedron, frame (cube edges), plate, and the edge shapes:
+**Rounded box**, **Bevelled box**, **Rounded cylinder**, **Capsule**, **Hex prism** and **Wedge** (a ramp). **Edge size** (Shape tab)
+sets how much the rounded and bevelled shapes round off; all of them path trace exactly, fuse into the solid mesh, export, and
+take greebles on their flat parts. In scripts: `set edge 0.12`.
 Use **Shape scale** and **Shape stretch Y** to turn cylinders into branches or boxes into plates.
 
 ## Layout
@@ -483,6 +486,8 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.2.0**: **edge shapes** — Rounded box, Bevelled box, Rounded cylinder, Capsule, Hex prism and Wedge, with an **Edge size**
+  control; in both renderers, the solid mesh, exports and greebles.
 - **2.1.0**: the selected map's settings (Enabled, Type, Translate/Rotate/Scale, Branching, Variation, Colour) move into their own **Map** section — a second palette beside Maps on desktop, its own tab on phones. Campfire / JWildfire variation parameters are now sliders like every other control, with a number box that steps by 0.001 (whole numbers for integer parameters); typing a value past a slider's end still works.
 - **2.0.0**: **shared desktop controls (snicker-kit)**: section rail + floating palettes on desktop, the kit's docked view and tabs on phones; Export menu with any size (path-traced and flame renders included); long labels get full-width fields.
 - **1.22.0**: **volumetric fog in the path tracer** (Render tab): light scatters in the air, so the sun and placed lights
