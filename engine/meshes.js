@@ -20,6 +20,16 @@ export const PRIMS = [
   { id: 'capsule',  label: 'Capsule',      es: 'cylinder' },
   { id: 'hex',      label: 'Hex prism',    es: 'cylinder' },
   { id: 'wedge',    label: 'Wedge (ramp)', es: 'box' },
+  // wireframes: round bars along the edges, with a ball at every corner (bar thickness: st.wire)
+  { id: 'wcube',    label: 'Cube (edges)',        es: 'grid' },
+  { id: 'wtetra',   label: 'Tetrahedron (edges)', es: 'grid' },
+  { id: 'wocta',    label: 'Octahedron (edges)',  es: 'grid' },
+  { id: 'wicosa',   label: 'Icosahedron (edges)', es: 'grid' },
+  { id: 'wdodeca',  label: 'Dodecahedron (edges)', es: 'grid' },
+  { id: 'wpyr',     label: 'Pyramid (edges)',     es: 'grid' },
+  { id: 'whex',     label: 'Hex prism (edges)',   es: 'grid' },
+  { id: 'wcyl',     label: 'Cylinder (edges)',    es: 'grid' },
+  { id: 'wsphere',  label: 'Sphere (rings)',      es: 'grid' },
 ];
 // the solid mesh's slot in per-shape tables (one past the primitives)
 export const SOLID_SLOT = PRIMS.length;
@@ -28,6 +38,56 @@ export const EDGE_PRIMS = new Set(['rbox', 'cbox', 'rcyl']);
 export const EDGE_DEFAULT = 0.12;
 export const edgeOf = e => Math.max(0.01, Math.min(0.45, +e || EDGE_DEFAULT));
 export const CAPSULE_R = 0.25; // capsule radius (its axis is Y, ends at ±0.5)
+
+// ---- wireframes: each is a list of segments in the unit box, built from the shape's vertices
+export const WIRE_DEFAULT = 0.03; // bar radius (the Frame's square bars are twice this wide)
+export const wireOf = w => Math.max(0.005, Math.min(0.2, +w || WIRE_DEFAULT));
+let curWire = WIRE_DEFAULT;
+export function setWire(w) { curWire = wireOf(w); }
+export const getWire = () => curWire;
+const PHI = (1 + Math.sqrt(5)) / 2;
+function edgesByLength(V) { // join every pair of vertices at the shortest distance
+  let L = Infinity;
+  for (let i = 0; i < V.length; i++) for (let j = i + 1; j < V.length; j++) L = Math.min(L, Math.hypot(V[i][0] - V[j][0], V[i][1] - V[j][1], V[i][2] - V[j][2]));
+  const E = [];
+  for (let i = 0; i < V.length; i++) for (let j = i + 1; j < V.length; j++) if (Math.hypot(V[i][0] - V[j][0], V[i][1] - V[j][1], V[i][2] - V[j][2]) < L * 1.001) E.push([V[i], V[j]]);
+  return E;
+}
+const ring = (n, f) => Array.from({ length: n }, (_, i) => f(2 * Math.PI * i / n));
+const loop = P => P.map((p, i) => [p, P[(i + 1) % P.length]]);
+function wireBase(id) { // segments of the shape filling the unit box
+  const s = (V, k) => V.map(v => v.map(x => x * k));
+  switch (id) {
+    case 'wcube': { const V = []; for (const x of [-.5, .5]) for (const y of [-.5, .5]) for (const z of [-.5, .5]) V.push([x, y, z]); return edgesByLength(V); }
+    case 'wtetra': return edgesByLength([[.5, .5, .5], [.5, -.5, -.5], [-.5, .5, -.5], [-.5, -.5, .5]]);
+    case 'wocta': return edgesByLength([[.5, 0, 0], [-.5, 0, 0], [0, .5, 0], [0, -.5, 0], [0, 0, .5], [0, 0, -.5]]);
+    case 'wicosa': { const V = []; for (const a of [-1, 1]) for (const b of [-PHI, PHI]) V.push([0, a, b], [a, b, 0], [b, 0, a]); return edgesByLength(s(V, 0.5 / PHI)); }
+    case 'wdodeca': {
+      const V = [], q = 1 / PHI;
+      for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) V.push([x, y, z]);
+      for (const a of [-1, 1]) for (const b of [-1, 1]) V.push([0, a * q, b * PHI], [a * q, b * PHI, 0], [a * PHI, 0, b * q]);
+      return edgesByLength(s(V, 0.5 / PHI));
+    }
+    case 'wpyr': { const B = [[-.5, -.5, -.5], [.5, -.5, -.5], [.5, -.5, .5], [-.5, -.5, .5]], T = [0, .5, 0]; return [...loop(B), ...B.map(b => [b, T])]; }
+    case 'whex': {
+      const r = 0.5, lo = ring(6, a => [r * Math.cos(a), -.5, r * Math.sin(a)]), hi = ring(6, a => [r * Math.cos(a), .5, r * Math.sin(a)]);
+      return [...loop(lo), ...loop(hi), ...lo.map((p, i) => [p, hi[i]])];
+    }
+    case 'wcyl': {
+      const lo = ring(16, a => [.5 * Math.cos(a), -.5, .5 * Math.sin(a)]), hi = ring(16, a => [.5 * Math.cos(a), .5, .5 * Math.sin(a)]);
+      return [...loop(lo), ...loop(hi), ...[0, 4, 8, 12].map(i => [lo[i], hi[i]])];
+    }
+    case 'wsphere': // three great circles, like an armillary sphere
+      return [...loop(ring(16, a => [.5 * Math.cos(a), .5 * Math.sin(a), 0])), ...loop(ring(16, a => [.5 * Math.cos(a), 0, .5 * Math.sin(a)])), ...loop(ring(16, a => [0, .5 * Math.cos(a), .5 * Math.sin(a)]))];
+  }
+  return [];
+}
+export const WIRE_IDS = ['wcube', 'wtetra', 'wocta', 'wicosa', 'wdodeca', 'wpyr', 'whex', 'wcyl', 'wsphere'];
+// segments for a bar radius r, shrunk so the bars stay inside the unit box
+export function wireSegments(id, r = curWire) {
+  const k = 1 - 2 * wireOf(r);
+  return wireBase(id).map(([a, b]) => [a.map(x => x * k), b.map(x => x * k)]);
+}
 // the current edge size: every mesh built without an explicit one uses it (set from the structure on each build)
 let curEdge = EDGE_DEFAULT;
 export function setEdge(e) { curEdge = edgeOf(e); }
@@ -158,6 +218,41 @@ function polyhedron(V, F, scale) {
 export function buildMesh(id, detail = 16, edge = curEdge) {
   const seg = Math.max(4, Math.round(detail));
   const m = new MB(), e = edgeOf(edge), ae = Math.max(2, Math.round(seg / 4)); // arc steps for a rounded edge
+  if (WIRE_IDS.includes(id)) { // round bars + a ball at every corner
+    const r = curWire, S = wireSegments(id, r), sides = Math.max(6, Math.min(12, Math.round(seg / 2)));
+    const nodes = [];
+    for (const [a, b] of S) {
+      const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = Math.hypot(...d), z = d.map(x => x / L);
+      const t = Math.abs(z[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+      let u = [z[1] * t[2] - z[2] * t[1], z[2] * t[0] - z[0] * t[2], z[0] * t[1] - z[1] * t[0]]; const ul = Math.hypot(...u); u = u.map(x => x / ul);
+      const v = [z[1] * u[2] - z[2] * u[1], z[2] * u[0] - z[0] * u[2], z[0] * u[1] - z[1] * u[0]];
+      const base = m.p.length / 3;
+      for (let k = 0; k <= sides; k++) {
+        const ang = 2 * Math.PI * k / sides, c = Math.cos(ang), sn = Math.sin(ang), nn = [u[0] * c + v[0] * sn, u[1] * c + v[1] * sn, u[2] * c + v[2] * sn];
+        m.v(a[0] + nn[0] * r, a[1] + nn[1] * r, a[2] + nn[2] * r, ...nn);
+        m.v(b[0] + nn[0] * r, b[1] + nn[1] * r, b[2] + nn[2] * r, ...nn);
+      }
+      for (let k = 0; k < sides; k++) { const q = base + 2 * k; m.tri(q, q + 2, q + 1); m.tri(q + 1, q + 2, q + 3); }
+      for (const p of [a, b]) if (!nodes.some(w => Math.abs(w[0] - p[0]) + Math.abs(w[1] - p[1]) + Math.abs(w[2] - p[2]) < 1e-6)) nodes.push(p);
+    }
+    const rings = Math.max(3, Math.round(sides / 2));
+    for (const p of nodes) { // joint balls
+      const base = m.p.length / 3;
+      for (let i = 0; i <= rings; i++) {
+        const th = Math.PI * i / rings, st = Math.sin(th), ct = Math.cos(th);
+        for (let k = 0; k <= sides; k++) { const ph = 2 * Math.PI * k / sides, x = st * Math.cos(ph), z = st * Math.sin(ph); m.v(p[0] + x * r, p[1] + ct * r, p[2] + z * r, x, ct, z); }
+      }
+      for (let i = 0; i < rings; i++) for (let k = 0; k < sides; k++) { const a2 = base + i * (sides + 1) + k, b2 = a2 + sides + 1; m.tri(a2, a2 + 1, b2); m.tri(a2 + 1, b2 + 1, b2); }
+    }
+    // keep each triangle facing out: flip any whose normal points against its vertex normals
+    for (let t = 0; t < m.i.length; t += 3) {
+      const [i0, i1, i2] = [m.i[t], m.i[t + 1], m.i[t + 2]], P = q => [m.p[q * 3], m.p[q * 3 + 1], m.p[q * 3 + 2]], A = P(i0), B = P(i1), C = P(i2);
+      const nx = (B[1] - A[1]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[1] - A[1]), ny = (B[2] - A[2]) * (C[0] - A[0]) - (B[0] - A[0]) * (C[2] - A[2]), nz = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]);
+      const vn = [0, 1, 2].map(q => m.n[i0 * 3 + q] + m.n[i1 * 3 + q] + m.n[i2 * 3 + q]);
+      if (nx * vn[0] + ny * vn[1] + nz * vn[2] < 0) { m.i[t + 1] = i2; m.i[t + 2] = i1; }
+    }
+    return m.done();
+  }
   switch (id) {
     case 'cbox': case 'hex': case 'wedge': return convexMesh(convexPlanes(id, e));
     case 'rbox': {
@@ -262,7 +357,7 @@ export function buildMesh(id, detail = 16, edge = curEdge) {
       return polyhedron(V, F, .5 / Math.hypot(1, t));
     }
     case 'frame': {
-      const w = .06, a = .5, b = .5 - w;
+      const w = 2 * curWire, a = .5, b = .5 - w;
       // 4 edges along each axis
       for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
         const y0 = sy < 0 ? -a : b, z0 = sz < 0 ? -a : b;

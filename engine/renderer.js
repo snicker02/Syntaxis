@@ -1,7 +1,7 @@
 // Syntaxis — WebGL1 raster renderer: instanced primitives, solid mesh, scene planes with planar
 // mirror reflections, screen-space ambient occlusion, flame-image path. MIT © 2026 Brad Stefanov (snicker02)
 
-import { PRIMS, buildMesh, EDGE_PRIMS, getEdge, SOLID_SLOT } from './meshes.js';
+import { PRIMS, buildMesh, EDGE_PRIMS, getEdge, SOLID_SLOT, WIRE_IDS, getWire } from './meshes.js';
 import { m4Perspective, m4Ortho, m4LookAt, m4Mul, hexToRgb, affFromMap } from './math.js';
 import { activePlanes, PATTERN_ID, PLANE_NAMES } from './planes.js';
 import { lightsWorld } from './lights.js';
@@ -302,7 +302,7 @@ export class Renderer {
   }
 
   mesh(id) {
-    const key = id + ':' + this.detail + (EDGE_PRIMS.has(id) ? ':' + getEdge() : '');
+    const key = id + ':' + this.detail + (EDGE_PRIMS.has(id) ? ':' + getEdge() : '') + (id === 'frame' || WIRE_IDS.includes(id) ? ':w' + getWire() : '');
     if (this.meshes[key]) return this.meshes[key];
     const gl = this.gl, m = buildMesh(id, this.detail);
     const inter = new Float32Array(m.verts * 6);

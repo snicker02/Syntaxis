@@ -2,7 +2,7 @@
 // Every instance is rasterised into an occupancy grid (exact inside tests per primitive), optionally
 // thickened (dilation) and smoothed (box blur), then one closed surface is extracted at iso 0.5.
 
-import { PRIMS, buildMesh, PLATE_T, sdfPrim, setEdge, getEdge } from './meshes.js';
+import { PRIMS, buildMesh, PLATE_T, sdfPrim, setEdge, getEdge, setWire, getWire, WIRE_IDS, wireSegments } from './meshes.js';
 
 function convexPlanes(id) {
   const m = buildMesh(id, 8), P = [];
@@ -26,8 +26,22 @@ function insideTests() {
   for (const id of ['tetra', 'octa', 'icosa', 'cbox', 'hex', 'wedge']) poly[id] = convexPlanes(id);
   const e = getEdge();
   const convex = P => (x, y, z) => { for (let i = 0; i < P.length; i++) { const p = P[i]; if (p[0] * x + p[1] * y + p[2] * z > p[3]) return false; } return true; };
-  const band = .5 - .06;
+  const band = .5 - 2 * getWire();
+  const wire = id => { // within the bar radius of any segment
+    const S = wireSegments(id), r2 = getWire() ** 2;
+    return (x, y, z) => {
+      if (Math.abs(x) > .5 || Math.abs(y) > .5 || Math.abs(z) > .5) return false;
+      for (const [a, b] of S) {
+        const bx = b[0] - a[0], by = b[1] - a[1], bz = b[2] - a[2], px = x - a[0], py = y - a[1], pz = z - a[2];
+        const h = Math.max(0, Math.min(1, (px * bx + py * by + pz * bz) / (bx * bx + by * by + bz * bz)));
+        const dx = px - bx * h, dy = py - by * h, dz = pz - bz * h;
+        if (dx * dx + dy * dy + dz * dz <= r2) return true;
+      }
+      return false;
+    };
+  };
   return PRIMS.map(p => {
+    if (WIRE_IDS.includes(p.id)) return wire(p.id);
     switch (p.id) {
       case 'box': return (x, y, z) => Math.abs(x) <= .5 && Math.abs(y) <= .5 && Math.abs(z) <= .5;
       case 'plate': return (x, y, z) => Math.abs(x) <= .5 && Math.abs(y) <= PLATE_T / 2 && Math.abs(z) <= .5;
@@ -46,9 +60,10 @@ function insideTests() {
   });
 }
 
-export function buildSolid({ groups, bounds, res = 128, dilate = 0, smooth = 1, keepTiny = true, maxCells = 48e6, edge }) {
+export function buildSolid({ groups, bounds, res = 128, dilate = 0, smooth = 1, keepTiny = true, maxCells = 48e6, edge, wire }) {
   const t0 = Date.now();
   if (edge != null) setEdge(edge);
+  if (wire != null) setWire(wire);
   const tests = insideTests();
   const ext = [bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]];
   const longest = Math.max(ext[0], ext[1], ext[2], 1e-9);
