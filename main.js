@@ -1,6 +1,6 @@
 // Syntaxis — IFS structure synth. MIT © 2026 Brad Stefanov (snicker02)
 import { Renderer } from './engine/renderer.js';
-import { loadCampfire, cfReady, usesCampfire, cfMenuItems, cfParams, isCf, importFlame, cfTreeReason, cfTreeOk, cfTreeCount } from './engine/campfire.js';
+import { loadCampfire, cfReady, usesCampfire, cfMenuItems, cfParams, isCf, importFlame, cfTreeReason, cfTreeOk, cfTreeCount, flameVars, flameVarParams, cfName, CF_PREFIX } from './engine/campfire.js';
 import { generate, VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, makeChaosIterator, usesInversion, MATERIALS, gradLut, COLOR_POOLS } from './engine/ifs.js';
 import { PRIMS, SOLID_SLOT, setEdge, EDGE_DEFAULT, setWire, WIRE_DEFAULT } from './engine/meshes.js';
 import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps } from './engine/presets.js';
@@ -24,7 +24,7 @@ import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.3.1';
+const VERSION = '2.4.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -580,7 +580,47 @@ async function openFlame(xml, label, index = 0) {
   flash('Flame “' + s.flame.name + '”' + (notes.length ? ' — ' + notes.join('; ') : ''));
   return true;
 }
-function leaveFlame() { delete st.flame; st.maps.forEach(m => { delete m.fi; delete m.fv; }); flameNames = null; buildAll(); regen(false); }
+// the Map palette's flame variations: every variation of the map's transform with its amount and parameters,
+// editable; m.fvars keeps the list once anything is changed (before that it comes from the file)
+function buildFlameVars(b) {
+  const cur = () => curMaps()[sel];
+  const m = cur(), vars = flameVars(st, m), fromFile = !Array.isArray(m.fvars);
+  const own = () => { const mm = cur(); if (!Array.isArray(mm.fvars)) mm.fvars = flameVars(st, mm).map(v => clone(v)); return mm.fvars; };
+  const redo = () => { buildMaps(); onChange('map'); };
+  b.append(el('div', 'note flamevars', (m.fi != null && m.fi >= 0 ? 'Transform ' + (m.fi + 1) + ' of the flame' + (fromFile ? '' : ' (edited)') : 'A new transform') +
+    ' — Campfire’s engine runs these in order; this map’s transform, weight and colour replace the transform’s own.'));
+  vars.forEach((v, i) => {
+    const head = el('div', 'row wide fvhead');
+    head.append(el('span', 'lab', '<b>' + esc(v.name) + '</b>' + (v.priority > 0 ? ' · post' : v.priority < 0 ? ' · pre' : '')));
+    const hb = el('div', 'btns');
+    if (i > 0) button(hb, '↑', () => { const L = own(); [L[i - 1], L[i]] = [L[i], L[i - 1]]; redo(); }, 'Move up');
+    button(hb, '✕', () => { own().splice(i, 1); redo(); }, 'Remove ' + v.name);
+    head.append(hb); b.append(head);
+    const amtNow = Math.abs(+v.amount || 0), ar = Math.max(2, Math.ceil(amtNow * 1.25));
+    slider(b, () => own()[i], 'amount', v.name + ' amount', -ar, ar, 0.001, 'map', { title: 'How much of ' + v.name + ' this transform adds (JWildfire’s variation amount)' });
+    const defs = {}; cfParams(CF_PREFIX + v.name).forEach(p => { defs[p.k] = +p.d || 0; });
+    const view = {};
+    const ps = flameVarParams(v.name, v.params).filter(p => p.kind === 'd' || p.kind === 'i');
+    for (const pd of ps) Object.defineProperty(view, pd.name, {
+      get: () => { const q = own()[i].params; return typeof q[pd.name] === 'number' ? q[pd.name] : pd.value; },
+      set: x => { own()[i].params[pd.name] = x; },
+    });
+    for (const pd of ps) {
+      const int = pd.kind === 'i', d = defs[pd.name] ?? 0, now = +pd.value || 0;
+      const r = Math.max(int ? 10 : 2, Math.ceil(Math.abs(d) * 2), Math.ceil(Math.abs(now) * 1.25));
+      const lo = int && d >= 0 && now >= 0 ? 0 : -r;
+      slider(b, view, pd.name, v.name + ' ' + pd.name, lo, r, int ? 1 : 0.001, 'map', int ? { int: true } : {});
+    }
+  });
+  const row = el('div', 'row wide'); row.append(el('span', 'lab', 'Add variation'));
+  row.title = 'Add any of Campfire’s JWildfire variations to this transform';
+  row.append(varPickerBox({ menu: () => [{ label: 'Campfire / JWildfire', items: cfMenuItems() }], value: '', title: `M${sel + 1}`, onPick: id => {
+    own().push({ name: cfName(id), amount: 1, params: {}, priority: null }); redo();
+  } }));
+  b.append(row);
+  if (m.fi != null && m.fi >= 0 && !fromFile) { const rb = el('div', 'btns'); b.append(rb); button(rb, 'Back to the file’s', () => { delete cur().fvars; redo(); }, 'Use the variations from the .flame again'); }
+}
+function leaveFlame() { delete st.flame; st.maps.forEach(m => { delete m.fi; delete m.fv; delete m.fvars; }); flameNames = null; buildAll(); regen(false); }
 function buildFlameBox(b) {
   b.append(el('div', 'sub2', 'JWildfire / Campfire flame'));
   const bt = el('div', 'btns'); b.append(bt);
@@ -1005,8 +1045,7 @@ function buildMaps() {
   const flameMap = st.mode === 'chaos' && st.flame && !inv;
   if (flameMap) {
     b.append(el('div', 'sub2', 'Flame variations'));
-    const fm = cur();
-    b.append(el('div', 'note flamevars', fm.fi != null && fm.fi >= 0 ? 'Pours with <b>' + esc(fm.fv || 'linear') + '</b> (Campfire’s engine). This map’s transform, weight and colour replace the transform’s own.' : 'A new transform: <b>linear</b>.'));
+    buildFlameVars(b);
   }
   if (!inv && !flameMap) {
     b.append(el('div', 'sub2', 'Variation (bend)'));
