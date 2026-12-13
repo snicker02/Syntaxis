@@ -153,6 +153,20 @@ function baseFlame(flameRef) {
   return { f, L, res };
 }
 
+// a transform's variations as a map keeps them (editable): [{ name, amount, params: { name: value }, priority }]
+const copyVars = vs => (vs || []).map(v => ({ name: v.name, amount: +v.amount, params: JSON.parse(JSON.stringify(v.params || {})), priority: v.priority ?? null }));
+// the variations a flame map starts from: its own edited list, else its transform's in the file, else linear
+export function flameVars(st, m) {
+  if (Array.isArray(m.fvars)) return m.fvars;
+  if (CF && st.flame && m.fi >= 0) { const b = baseFlame(st.flame); if (b && b.L.xforms[m.fi]) return copyVars(b.L.xforms[m.fi].variations); }
+  return [{ name: 'linear', amount: 1, params: {}, priority: null }];
+}
+// a variation's parameters as they apply with the given values ([{ name, kind, value }]); kind 'd' | 'i' | ...
+export function flameVarParams(name, params) {
+  if (!CF) return [];
+  try { return CF.reg.visibleParams(name, params); } catch (e) { return []; }
+}
+export const flameVarNames = () => (CF ? CF.reg.variationNames() : []);
 const is3DFlame = f => Math.abs(f.camPitch || 0) > 1e-9 || Math.abs(f.camYaw || 0) > 1e-9 || Math.abs(f.camPerspective || 0) > 1e-9 || Math.abs(f.camBank || 0) > 1e-9;
 // a .flame -> { flame: { xml, index, name }, maps (Syntaxis map fields), info } (Campfire must be loaded)
 export async function importFlame(xml, index = 0) {
@@ -172,6 +186,7 @@ export async function importFlame(xml, index = 0) {
       color: '#' + c.map(v => Math.round(v).toString(16).padStart(2, '0')).join(''),
       vari: 'linear', vamt: 0,
       fv: (x.variations || []).map(v => v.name + (v.amount === 1 ? '' : ' ' + +(+v.amount).toFixed(3))).join(' + ') || 'linear',
+      fvars: copyVars(x.variations),
     };
   });
   return {
@@ -193,6 +208,8 @@ export function makeFlameIterator(st, maps, opts = {}) {
   L.xforms = aff.map(m => {
     const src = m.fi >= 0 && orig[m.fi] ? JSON.parse(JSON.stringify(orig[m.fi])) : newXForm();
     src.weight = Math.max(0, +m.w || 0);
+    if (Array.isArray(m.fvars)) src.variations = m.fvars.filter(v => CF.reg.hasVariation(v.name))
+      .map(v => ({ name: v.name, amount: +v.amount || 0, params: Object.assign({}, v.params), priority: v.priority ?? null }));
     const row = m.fi >= 0 && orig[m.fi] ? orig[m.fi].modWeights || [] : [];
     src.modWeights = aff.map(m2 => (m2.fi >= 0 && row[m2.fi] !== undefined ? row[m2.fi] : 1));
     return src;

@@ -300,6 +300,8 @@ Campfire's flame engine is included as a git submodule (`campfire/`, pinned; clo
   - A 2D flame's variations carry Z, so lifting a map out of the plane gives it depth.
   - Colours come from the flame's gradient. **Colour → Gradient by radius** recolours.
   - The view opens facing the flame. The flame's own camera rotation isn't applied: Syntaxis's camera replaces it.
+  - **Map → Flame variations** lists each transform's variations with their amount and parameters, all editable. Add any
+    Campfire variation, remove one, or move it up. **Back to the file's** restores the transform's own list.
   - **Leave flame** keeps the maps as plain Syntaxis maps.
 - **Tree and Graph modes** place every copy with the variation's local linearisation (a numeric Jacobian), so they take only the variations that are deterministic, finite and smooth. `tools/cf-classify.mjs` tests all 1018 at 40 points:
   - **Deterministic:** the same result twice, and from a differently seeded instance.
@@ -490,6 +492,8 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.4.0**: **flame variations are editable.** With a flame open, the Map palette shows each transform's variations
+  (amount and every parameter) instead of just their names; add, remove and reorder them. Saved with the map.
 - **2.3.1**: the **status line** (object count, render progress, path-trace samples) is back: in the top bar on desktop,
   over the top-left of the view on phones. It had been hidden with the old header when the app moved to snicker-kit.
 - **2.3.0**: **wireframe shapes** — Cube, Tetrahedron, Octahedron, Icosahedron, Dodecahedron, Pyramid, Hex prism, Cylinder
