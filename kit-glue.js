@@ -1,5 +1,5 @@
 /* Syntaxis on snicker-kit, the shared snicker02 desktop controls (loaded from the site root). Every panel section
-   (Structure, Rules, Maps, Script, Shape, Colour, Scene, Render, Solid, Export) becomes a kit section: a floating
+   (Structure, Rules, Maps, Map, Space group, Script, Shape, Colour, Scene, Render, Solid, Export) becomes a kit section: a floating
    palette on desktop, a tab on phones. The sections rebuild their contents; the kit adopts the new controls.
    MIT License, Copyright (c) 2026 Brad Stefanov (snicker02) */
 const $ = (id) => document.getElementById(id);
@@ -37,8 +37,8 @@ function start() {
   const cl = $('confirm').closest('label'); cl.dataset.wide = '';
   const ss = $('sec-structure'); ss.insertBefore(cl, ss.querySelector('.body'));
   $('sec-export').append(document.querySelector('#panel .foot'));
-  const ICONS = { structure: 'layers', rules: 'curve', maps: 'shape', map: 'detail', script: 'detail', shape: 'shape', colour: 'color', scene: 'light', render: 'render', solid: 'detail', export: 'save' };
-  const ids = ['structure', 'rules', 'maps', 'map', 'script', 'shape', 'colour', 'scene', 'render', 'solid', 'export'];
+  const ICONS = { structure: 'layers', rules: 'curve', maps: 'shape', map: 'detail', sg: 'sparkle', script: 'detail', shape: 'shape', colour: 'color', scene: 'light', render: 'render', solid: 'detail', export: 'save' };
+  const ids = ['structure', 'rules', 'maps', 'map', 'sg', 'script', 'shape', 'colour', 'scene', 'render', 'solid', 'export'];
   const sections = ids.map((k) => ({ id: 'sx-' + k, title: $('sec-' + k).querySelector('h2').textContent, icon: ICONS[k], el: $('sec-' + k) }));
   const kit = window.SnickerKit.create({
     app: 'Syntaxis', version: document.querySelector('.ver') ? document.querySelector('.ver').textContent.replace(/^v/, '') : '',

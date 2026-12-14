@@ -16,7 +16,7 @@ export const HELP = [
 <li>Switch <b>Render → Renderer</b> to <i>Path traced</i> for the final look, then <b>Export → Save PNG</b>.</li>
 </ol>
 <h4>The two panels</h4>
-<p>The structure side holds <b>Structure</b>, <b>Rules</b>, <b>Maps</b> and the <b>Script</b>. The look side holds <b>Shape</b>, <b>Colour</b>, <b>Scene</b>, <b>Render</b>, <b>Solid</b> and <b>Export</b>. ◧ and ◨ hide either panel. On a phone the sections become tabs under the view.</p>
+<p>The structure side holds <b>Structure</b>, <b>Rules</b>, <b>Maps</b>, <b>Space group</b> and the <b>Script</b>. The look side holds <b>Shape</b>, <b>Colour</b>, <b>Scene</b>, <b>Render</b>, <b>Solid</b> and <b>Export</b>. ◧ and ◨ hide either panel. On a phone the sections become tabs under the view.</p>
 <p><b>🎲 Build</b> picks a new random seed and rebuilds, like Structure Synth’s Build: rules with several versions, <i>Pick one</i> and chances below 1 come out differently each press.</p>
 <p><b>✦ Variations</b> shows eight mutations of the current design; click one to adopt it and breed again. ${k('Ctrl')}+${k('Z')} / ${k('Ctrl')}+${k('Y')} undo and redo.</p>`,
   },
@@ -33,6 +33,12 @@ export const HELP = [
 <p>At the bottom of <b>Structure</b>: turn, scale and move the whole finished structure (quarter-turn buttons, <b>Stand on floor</b>, <b>Reset placement</b>). It changes which way is up and where exported models sit, not the structure itself.</p>
 <h4>Copies</h4>
 <p><b>Copies</b> repeats the whole structure through one more transform (a ring of twenty, a spiral staircase).</p>`,
+  },
+  {
+    title: 'Space groups',
+    html: `<p><b>Space group</b> builds the maps from one of the 230 crystallographic space groups. Each <b>seed point</b> is copied by every symmetry operation of the group, and each copy becomes a map: it keeps that copy of the seed fixed and applies the operation’s rotation or mirror, shrunk by the <b>Contraction</b>.</p>
+<p>Pick a group from the list, step with <b>‹ Prev</b> / <b>Next ›</b>, or type a number, symbol or example in <b>Find</b> (227, Fd-3m, spinel) and press ${k('Enter')}. <b>Build as</b> <i>Solid</i> grows a tree; <i>Attractor</i> runs the chaos game. Big groups have hundreds of maps, so the tree uses an evenly spaced subset that fits <b>Max objects</b>; the attractor uses them all.</p>
+<p>The <b>Unit cell</b> shows only the lengths and angles its crystal system allows. <b>Unlock</b> frees them all for distorted, less symmetric shapes. Changing anything here replaces the maps; Undo brings them back.</p>`,
   },
   {
     title: 'Maps & variations',

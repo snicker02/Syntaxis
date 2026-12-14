@@ -1,6 +1,7 @@
 // Syntaxis — presets. MIT © 2026 Brad Stefanov (snicker02)
 import { GIZ_DEFAULT } from './gizmo.js';
 import { affFromParams } from './math.js';
+import { SG_DEFAULT, spaceGroupMaps } from './spacegroups.js';
 
 export const MAP_DEFAULT = {
   on: true, kind: 'affine', tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, sx: .5, sy: .5, sz: .5, lock: true, ir: 1,
@@ -422,13 +423,34 @@ export const PRESETS = [
   }
 }
 
+// Space groups: maps generated from a crystallographic group (engine/spacegroups.js) when the preset loads.
+const SGP = (name, sg, o) => Object.assign({ name, group: 'sg', sg, colorMode: 'index', blend: .35, maps: [] }, o);
+PRESETS.push(
+  SGP('Rock salt · Fm3̄m', { n: 225, seeds: 1, seed: 4, s: .42, depth: 2 }, { prim: 'box', base: '#e9e3d6', end: '#3a7bd5' }),
+  SGP('Quartz · P3₂21', { n: 154, seeds: 2, seed: 2, s: .5, depth: 4 }, { prim: 'octa', base: '#f2e9ff', end: '#8a5cd6' }),
+  SGP('Rutile · P4₂/mnm', { n: 136, seeds: 2, seed: 7, s: .45, depth: 3 }, { prim: 'box', base: '#ffd08a', end: '#b5482a' }),
+  SGP('Pyrite · Pa3̄', { n: 205, seeds: 1, seed: 3, s: .45, depth: 3 }, { prim: 'box', base: '#f3d36b', end: '#6b5a2a' }),
+  SGP('Graphite · P6₃/mmc', { n: 194, seeds: 1, seed: 5, s: .45, depth: 3 }, { prim: 'sphere', base: '#9fb4c8', end: '#1d2733' }),
+  SGP('P2₁2₁2₁ · screw axes (attractor)', { n: 19, seeds: 2, seed: 1, s: .42, as: 'chaos' }, { chaosN: 250000, chaosSize: .008, prim: 'box', base: '#ffffff', end: '#3db6ff' }),
+  SGP('I4₁/a · glide planes (flame)', { n: 88, seeds: 1, seed: 1, s: .35, as: 'chaos' }, { chaosRender: 'flame', chaosN: 300000, chaosSize: .01, prim: 'octa', base: '#ff6fc8', end: '#3db6ff' }),
+);
+
 export function presetState(p) {
   const s = JSON.parse(JSON.stringify(STATE_DEFAULT));
   Object.assign(s, JSON.parse(JSON.stringify(p)));
   delete s.group;
   s.maps = (p.maps || []).map(m => Object.assign({}, MAP_DEFAULT, m));
   s.rules = (p.rules || []).map(r => Object.assign({}, RULE_DEFAULT, r, { maps: r.maps.map(m => Object.assign({}, MAP_DEFAULT, m)) }));
+  if (p.sg) Object.assign(s, sgStateParts(Object.assign({}, SG_DEFAULT, p.sg, { on: true }), s.maxObjects).parts);
   return s;
+}
+
+// The state fields a space group sets: its maps, tree or chaos mode and (tree) the depth that fits Max objects.
+export function sgStateParts(sg, maxObjects) {
+  const r = spaceGroupMaps(sg, maxObjects);
+  const parts = { sg, maps: r.maps.map(m => Object.assign({}, MAP_DEFAULT, m)), rules: [], mode: sg.as === 'chaos' ? 'chaos' : 'tree', pick: 'all', draw: 'leaves' };
+  if (parts.mode === 'tree') parts.depth = r.depth;
+  return { parts, info: r };
 }
 
 export function randomMaps(rnd, count) {
