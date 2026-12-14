@@ -123,6 +123,25 @@ a primitive override and a branch probability (tree and graph modes), or a weigh
 Every affine map can also take a **flame-style variation** with an amount, in every mode (see below).
 **Show maps in view** draws each map's unit-cube frame over the model, so you can see edits before you apply them.
 
+## Space groups
+The **Space group** section builds the maps from one of the **230 crystallographic space groups**. Pick a group from
+the list (grouped by crystal system), step with **‹ Prev / Next ›**, or type a number, symbol or example into **Find**
+(`227`, `Fd-3m`, `spinel`) and press Enter. Each **seed point** is copied by every symmetry operation of the group;
+each copy becomes a map that keeps that image of the seed fixed and applies the operation's rotation or mirror, shrunk
+by the **Contraction**. **🎲 Seeds** moves the seed points, **🎲 Group** picks a random group.
+
+- **Build as** *Solid* grows a tree to **Depth** levels; *Attractor* runs the chaos game (Render as *Flame density* for
+  a glow). Large groups have hundreds of maps, so the tree uses an evenly spaced subset that fits **Max objects**
+  (the section says how many); the attractor always uses them all.
+- **Unit cell**: only the lengths and angles the crystal system allows are shown (cubic has none). **Unlock** frees all
+  five; the operations then stop being pure rotations and mirrors, and each map is shrunk where needed so it still contracts.
+- Changing anything in the section replaces the maps (Undo brings them back). The maps are ordinary maps, so every
+  other control, the path tracer and every export work on them. Seven presets sit under **Structure → Preset → Space groups**.
+
+The groups are in their standard settings (monoclinic b-unique, rhombohedral groups on hexagonal axes, origin choice 1),
+4,425 operations in all, checked operation for operation against [spglib](https://spglib.readthedocs.io/)
+(`tools/check-spacegroups.py`); `tests/spacegroups.mjs` checks the maps. Ported from the 230 Space Group Generator.
+
 ## Primitives
 Box, sphere, cylinder, cone, torus, tetrahedron, octahedron, icosahedron, frame (cube edges), plate, and the edge shapes:
 **Rounded box**, **Bevelled box**, **Rounded cylinder**, **Capsule**, **Hex prism** and **Wedge** (a ramp). **Edge size** (Shape tab)
@@ -479,6 +498,9 @@ engine/meshes.js   primitive meshes
 engine/renderer.js WebGL1 instanced renderer + SSAO
 engine/export.js   OBJ/MTL, STL, EisenScript
 engine/presets.js  presets and randomiser
+engine/spacegroups.js  the 230 space groups → maps
+tests/spacegroups.mjs  node tests for it
+tools/check-spacegroups.py  checks every group against spglib
 engine/eisen-import.js  EisenScript → graph IFS importer
 engine/script.js   Syntaxis script (serialize / parse)
 engine/mutate.js   variations
@@ -497,6 +519,9 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.6.0**: **Space group** section: grow the maps from any of the 230 crystallographic space groups (seed points ×
+  symmetry operations, contraction, depth, unit cell per crystal system or unlocked), as a solid tree or an attractor;
+  find a group by number, symbol or example; seven Space group presets.
 - **2.5.0**: **stacked variations** in Tree, Graph and Chaos mode: **＋ Add variation** under a map's variation adds
   another, each with its own amount and parameters, applied in order; reorder and remove them. Scripts stack repeated `var`s.
 - **2.4.0**: **flame variations are editable.** With a flame open, the Map palette shows each transform's variations

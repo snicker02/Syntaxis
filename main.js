@@ -3,7 +3,7 @@ import { Renderer } from './engine/renderer.js';
 import { loadCampfire, cfReady, usesCampfire, cfMenuItems, cfParams, isCf, importFlame, cfTreeReason, cfTreeOk, cfTreeCount, flameVars, flameVarParams, cfName, CF_PREFIX } from './engine/campfire.js';
 import { generate, VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, makeChaosIterator, usesInversion, MATERIALS, gradLut, COLOR_POOLS } from './engine/ifs.js';
 import { PRIMS, SOLID_SLOT, setEdge, EDGE_DEFAULT, setWire, WIRE_DEFAULT } from './engine/meshes.js';
-import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps } from './engine/presets.js';
+import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps, sgStateParts } from './engine/presets.js';
 import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMeshOBJ } from './engine/export.js';
 import { mulberry32, hexToRgb, affFromMap, decomposeLinear, placeAff } from './engine/math.js';
 import { TriEditor, triState, PLANES } from './ui/triangles.js';
@@ -22,9 +22,10 @@ import { drawRuleGraph } from './ui/graphview.js';
 import { PathTracer } from './engine/pathtracer.js';
 import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
+import { SPACE_GROUPS, SG_DEFAULT, SG_CELL_KEYS, findSpaceGroup, sgLabel, sgSymbol, sgCell } from './engine/spacegroups.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.5.0';
+const VERSION = '2.6.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -71,6 +72,7 @@ let confirmMode = lsGet('confirm', true);
 let dirty = true, camDirty = true;
 const undoStack = [], redoStack = [];
 let lastSnap = null;
+let sgDraft = Object.assign({}, SG_DEFAULT), sgInfo = null, sgInfoEl = null, sgFitNext = false;   // Space group section
 
 function sanitize(s) {
   const o = Object.assign(clone(STATE_DEFAULT), s);
@@ -79,6 +81,7 @@ function sanitize(s) {
   o.copyMap = Object.assign({ tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 }, s.copyMap || {});
   o.place = Object.assign({ tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 }, s.place || {});
   o.giz = Object.assign({}, GIZ_DEFAULT, s.giz || {});
+  if (s.sg) o.sg = Object.assign({}, SG_DEFAULT, s.sg);
   if (o.mode === 'graph' && !o.rules.length) o.rules = rulesFromMaps(o);
   return o;
 }
@@ -397,7 +400,8 @@ function regen(fit = false) {
   clearTimeout(regenTimer);
   snapshot();
   genFrom(clone(st));
-  if (fit) renderer.fit();
+  if (fit || sgFitNext) renderer.fit();
+  sgFitNext = false;
   renderer.setMapOverlay(curMaps(), sel, placeAff(applied && applied.place));
   if (solidMesh) { solidStale = true; updateSolidStatus(); }
   pending = false; updateApply();
@@ -664,7 +668,7 @@ function buildStructure() {
   const b = body('sec-structure');
   const pr = el('div', 'row wide'); pr.append(el('span', 'lab', 'Preset'));
   const ps = el('select'); ps.append(new Option('— choose —', ''));
-  const groups = [['Start', p => p.group === 'start'], ['Tree', p => !p.group && !p.mode && p.pick !== 'one'], ['Tentacles & vines (random walk)', p => !p.mode && p.pick === 'one'], ['Graph (multi-rule)', p => p.mode === 'graph'], ['Chaos game', p => p.mode === 'chaos']];
+  const groups = [['Start', p => p.group === 'start'], ['Tree', p => !p.group && !p.mode && p.pick !== 'one'], ['Tentacles & vines (random walk)', p => !p.mode && p.pick === 'one'], ['Graph (multi-rule)', p => p.mode === 'graph'], ['Chaos game', p => p.mode === 'chaos'], ['Space groups', p => p.group === 'sg']];
   for (const [label, test] of groups) {
     const og = document.createElement('optgroup'); og.label = label;
     PRESETS.forEach((p, i) => { if (test(p)) og.append(new Option(p.name, i)); });
@@ -2073,6 +2077,78 @@ $('graphclose').addEventListener('click', () => { $('graphdlg').hidden = true; }
 
 // ------------------------------------------------------------------ script panel (two-way)
 let scriptDirty = false, scriptTimer = 0, scriptHold = false, scriptLive = lsGet('scriptLive', true);
+// ------------------------------------------------------------------ space groups
+// The Space group section grows the structure from one of the 230 crystallographic space groups: every
+// seed point × symmetry operation becomes a map that fixes the seed's image and applies that operation's
+// rotation or mirror, shrunk by the contraction. Changing anything here rewrites the maps (Undo restores).
+const sgCur = () => st.sg || sgDraft;
+function applySG(rebuildSelf = false, fit = false, now = false) {   // now: explicit actions build at once, sliders follow Confirm changes
+  const first = !(st.sg && st.sg.on);
+  const sg = Object.assign({}, SG_DEFAULT, sgCur(), { on: true });
+  const { parts, info } = sgStateParts(sg, st.maxObjects);
+  Object.assign(st, parts);
+  sgInfo = info;
+  if (first) { st.colorMode = 'index'; st.grad = st.grad || null; }
+  if (!st.name || st.name === 'Untitled' || /^Space group /.test(st.name)) st.name = `Space group ${info.g.n} ${sgSymbol(info.g.hm)}`;
+  sel = 0; selRule = 0; scriptDirty = false;
+  if (fit || first) sgFitNext = true;
+  buildStructure(); buildRules(); buildMaps(); buildColour();
+  if (rebuildSelf || first) buildSG(); else refreshSGInfo();
+  buildTabs();
+  if (now) { sgFitNext = false; regen(fit || first); } else onChange('map');
+}
+function sgGo(n) { sgCur().n = ((n - 1) % 230 + 230) % 230 + 1; applySG(true, true, true); }
+function refreshSGInfo() {
+  if (!sgInfoEl) return;
+  const sg = sgCur(), g = SPACE_GROUPS[sg.n - 1], on = st.sg && st.sg.on;
+  const sys = g.sys[0].toUpperCase() + g.sys.slice(1);
+  let h = `<b>${sgSymbol(g.hm)}</b> (No. ${g.n}) · ${sys} · point group ${g.pg} · ${g.ops.length} operation${g.ops.length > 1 ? 's' : ''}<br>Hall symbol ${g.hall}${g.ex ? ` · example: ${g.ex}` : ''}`;
+  if (on && sgInfo && sgInfo.g.n === g.n) {
+    h += `<br>${sgInfo.total} maps (${sg.seeds} seed${sg.seeds > 1 ? 's' : ''} × the distinct sites of the group)`;
+    if (st.mode === 'tree' && sgInfo.used < sgInfo.total) h += ` · <span class="warn">the tree uses ${sgInfo.used} of them, evenly spaced, so depth ${sgInfo.depth} fits Max objects. Attractor mode uses all.</span>`;
+    else if (st.mode === 'tree' && sgInfo.depth < sg.depth) h += ` · <span class="warn">depth lowered to ${sgInfo.depth} to fit Max objects</span>`;
+  }
+  sgInfoEl.innerHTML = h;
+}
+function buildSG() {
+  const b = body('sec-sg');
+  const sg = sgCur(), on = st.sg && st.sg.on;
+  if (on && (!sgInfo || sgInfo.g.n !== sg.n)) sgInfo = sgStateParts(Object.assign({}, SG_DEFAULT, sg), st.maxObjects).info;
+  if (!on) b.append(el('div', 'note', 'Grow the structure from one of the 230 crystallographic space groups. Each seed point is copied by every symmetry operation of the group, and each copy becomes a map. <b>Changing anything here replaces the current maps</b> (Undo brings them back).'));
+  const opts = SPACE_GROUPS.map(g => [g.n, sgLabel(g), g.sys[0].toUpperCase() + g.sys.slice(1)]);
+  select(b, sgCur, 'n', 'Group', opts, 'none', () => applySG(true, true, true));
+  { // jump: number, symbol or example name (on Enter, so typing 225 doesn't stop at 2 and 22)
+    const row = el('div', 'row wide'); row.dataset.wide = ''; row.append(el('span', 'lab', 'Find'));
+    const i = el('input'); i.type = 'text'; i.placeholder = 'No., symbol or mineral ⏎'; i.title = 'A number (227), a symbol (Fd-3m) or an example (spinel), then Enter'; i.dataset.label = 'Find';
+    i.addEventListener('change', () => { const n = findSpaceGroup(i.value); if (n) sgGo(n); else flash('No space group matches “' + i.value + '”'); });
+    row.append(i); b.append(row);
+  }
+  const nav = el('div', 'btns'); b.append(nav);
+  button(nav, '‹ Prev', () => sgGo(sgCur().n - 1), 'Previous space group');
+  button(nav, 'Next ›', () => sgGo(sgCur().n + 1), 'Next space group');
+  button(nav, '🎲 Group', () => sgGo(1 + Math.floor(Math.random() * 230)), 'A random space group');
+  button(nav, '🎲 Seeds', () => { sgCur().seed = 1 + Math.floor(Math.random() * 9999); applySG(true, true, true); }, 'New seed positions');
+  if (!on) { const go = el('div', 'btns'); b.append(go); button(go, 'Use this space group', () => applySG(true, true, true), 'Replace the maps with this group’s'); }
+  select(b, sgCur, 'as', 'Build as', [['tree', 'Solid (tree recursion)'], ['chaos', 'Attractor (chaos game)']], 'none', () => applySG(true, true, true));
+  slider(b, sgCur, 'seeds', 'Seed points', 1, 6, 1, 'none', { int: true, after: () => applySG(), title: 'How many points the group copies; every point gives one map per symmetry site' });
+  slider(b, sgCur, 'seed', 'Seed', 1, 9999, 1, 'none', { int: true, after: () => applySG(), title: 'Where the seed points sit in the cell' });
+  slider(b, sgCur, 's', 'Contraction', 0.24, 0.68, 0.005, 'none', { after: () => applySG(), title: 'How much each map shrinks: low = sparse dust, high = dense and overlapping' });
+  if (sgCur().as !== 'chaos') slider(b, sgCur, 'depth', 'Depth', 1, 6, 1, 'none', { int: true, after: () => applySG(), title: 'Recursion levels. Large groups use fewer of their maps so this depth fits Max objects' });
+  b.append(el('div', 'sub2', 'Unit cell'));
+  const g = SPACE_GROUPS[sgCur().n - 1];
+  check(b, sgCur, 'unlock', 'Unlock (distort freely)', 'none', v => {
+    if (v) { const c = sgCell(Object.assign({}, sgCur(), { unlock: false })); Object.assign(sgCur(), { bR: c.b, cR: c.c, al: c.al, be: c.be, ga: c.ga }); }
+    applySG(true, false, true);
+  });
+  const keys = sgCur().unlock ? ['bR', 'cR', 'al', 'be', 'ga'] : SG_CELL_KEYS[g.sys];
+  const META = { bR: ['b / a', 0.5, 2, 0.01], cR: ['c / a', 0.5, 2.5, 0.01], al: ['α°', 60, 120, 1], be: ['β°', 60, 120, 1], ga: ['γ°', 60, 120, 1] };
+  keys.forEach(k => slider(b, sgCur, k, META[k][0], META[k][1], META[k][2], META[k][3], 'none', { after: () => applySG() }));
+  if (!keys.length) b.append(el('div', 'note', 'Cubic: a = b = c and every angle is 90°. Unlock to distort.'));
+  else if (!sgCur().unlock) b.append(el('div', 'note', `The sliders are the ones a ${g.sys} cell allows; the rest are fixed by its symmetry.`));
+  else b.append(el('div', 'note', 'Unlocked: the cell ignores its crystal system, so the operations are no longer pure rotations and mirrors. Each map is shrunk a little more where needed so it still contracts.'));
+  sgInfoEl = el('div', 'note'); b.append(sgInfoEl); refreshSGInfo();
+}
+
 function buildScriptSec() {
   const b = body('sec-script');
   b.append(el('div', 'note', 'The whole structure as text. Edit it here, or with the controls; each updates the other.'));
@@ -2215,7 +2291,7 @@ $('varclose').addEventListener('click', () => { $('vardlg').hidden = true; });
 function buildAll() {
   syncers.length = 0;
   renderer.setPlanes(R.planes);
-  buildStructure(); buildRules(); buildMaps(); buildShape(); buildColour(); buildScene(); buildRender(); buildSolidSec(); buildExport();
+  buildStructure(); buildRules(); buildMaps(); buildSG(); buildShape(); buildColour(); buildScene(); buildRender(); buildSolidSec(); buildExport();
   buildTabs();
 }
 
@@ -2235,7 +2311,7 @@ function buildTabs() {
   });
 }
 // Desktop: Structure/Rules/Maps/Script live in the right panel (#leftside, placed right by CSS order). Phone: every section joins the one tab strip.
-const LEFT_IDS = ['sec-structure', 'sec-rules', 'sec-maps', 'sec-map', 'sec-script'];
+const LEFT_IDS = ['sec-structure', 'sec-rules', 'sec-maps', 'sec-map', 'sec-sg', 'sec-script'];
 function placeSections() {
   const panel = $('panel'), lp = $('leftpanel');
   if (document.body.classList.contains('tabbed')) { const first = panel.firstElementChild; LEFT_IDS.forEach(id => panel.insertBefore($(id), first)); }
