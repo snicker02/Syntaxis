@@ -334,7 +334,28 @@ export function varParams(m) {
 }
 // { f, p } ready to evaluate, or null for none / linear / zero amount
 // tree: for Tree / Graph mode, where only deterministic, smooth Campfire variations apply (the rest act as linear)
+// A map can stack more variations after its first (m.vx: [{ vari, vamt, vp }]). Each bends the point the one before
+// it made, blended by its own amount: q ← q + (V(q) − q)·amount. With a stack, the compiled f applies them all, amounts
+// included, and has whole: true (the caller blends it at amount 1).
 export function compileVar(m, tree = false) {
+  const extra = Array.isArray(m.vx) ? m.vx.filter(v => v && v.on !== false) : [];
+  if (!extra.length || m.kind === 'invert') return compileOne(m, tree);
+  const steps = [m, ...extra].map(v => { const c = compileOne({ vari: v.vari, vamt: v.vamt, vp: v.vp }, tree); return c ? { c, a: Math.min(1, Math.max(0, +v.vamt || 0)) } : null; }).filter(Boolean);
+  if (!steps.length) return null;
+  const t = [0, 0, 0];
+  return {
+    id: steps.map(s => s.c.id).join('+'), p: [], whole: true,
+    f(x, y, z, _p, out) {
+      for (const s of steps) {
+        s.c.f(x, y, z, s.c.p, t);
+        x += (t[0] - x) * s.a; y += (t[1] - y) * s.a; z += (t[2] - z) * s.a;
+      }
+      out[0] = x; out[1] = y; out[2] = z;
+      return out;
+    },
+  };
+}
+function compileOne(m, tree = false) {
   // cf:<name>: one of Campfire's JWildfire variations (engine/campfire.js; null until Campfire has loaded)
   if (isCf(m.vari)) return m.kind === 'invert' || !(+m.vamt > 0) || (tree && !cfTreeOk(m.vari, m.vp)) ? null : cfCompile(m.vari, m.vp);
   const v = VAR_BY_ID[m.vari];

@@ -237,7 +237,7 @@ function tree(st, buckets, res) {
       maps, mats: maps.map(m => affFromMap(m)), hsv: maps.map(m => hsvOf(m.color)), rgb: maps.map(m => hexToRgb(m.color || '#ffffff')),
       mprim: maps.map(m => m.prim && m.prim !== 'inherit' ? PRIM_INDEX[m.prim] : -1),
       gids: maps.map(() => gid++),
-      vid: maps.map(m => { const c = compileVar(m, true); if (!c) return 0; vslots.push(c); return vslots.length - 1; }), vamt: maps.map(m => Math.min(1, Math.max(0, +m.vamt || 0))),
+      ...(() => { const cs = maps.map(m => compileVar(m, true)); return { vid: cs.map(c => { if (!c) return 0; vslots.push(c); return vslots.length - 1; }), vamt: cs.map((c, j) => (c && c.whole ? 1 : Math.min(1, Math.max(0, +maps[j].vamt || 0)))) }; })(),
       spot: mapSpots(maps),
       tgt: maps.map(m => (graph ? Math.min(src.length - 1, Math.max(0, m.target | 0)) : 0)),
       one: r.pick === 'one' && maps.length > 0, cum, tw,
@@ -500,7 +500,7 @@ export function makeChaosIterator(st, opts = {}) {
       q[0] = A[0] * p[0] + A[3] * p[1] + A[6] * p[2] + A[9];
       q[1] = A[1] * p[0] + A[4] * p[1] + A[7] * p[2] + A[10];
       q[2] = A[2] * p[0] + A[5] * p[1] + A[8] * p[2] + A[11];
-      const va = m.vamt || 0, vc = vcomp[j];
+      const vc = vcomp[j], va = vc && vc.whole ? 1 : m.vamt || 0;
       if (vc) {
         vc.f(q[0], q[1], q[2], vc.p, v);
         p[0] = q[0] + (v[0] - q[0]) * va; p[1] = q[1] + (v[1] - q[1]) * va; p[2] = q[2] + (v[2] - q[2]) * va;
