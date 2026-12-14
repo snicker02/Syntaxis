@@ -58,9 +58,11 @@ function trBlock(m, opts) {
   else if (m.setc) t.push('color ' + m.color);
   if (m.cb > 0) t.push(`blend ${m.color} ${fmt(m.cb)}`);
   if (!m.setc && !(m.cb > 0) && m.color && m.color.toLowerCase() !== '#ffffff') t.push('mapcolor ' + m.color);
-  if ((m.vari && m.vari !== 'linear') || m.vamt) {
-    const V = VAR_BY_ID[m.vari], ps = V && m.vp ? V.params.filter(pd => typeof m.vp[pd.k] === 'number').map(pd => ` ${pd.k} ${fmt(m.vp[pd.k])}`).join('') : '';
-    t.push(`var ${m.vari || 'linear'} ${fmt(m.vamt || 0)}${ps}`);
+  const vx = Array.isArray(m.vx) ? m.vx : [];
+  for (const v of [m, ...vx]) {
+    if (v === m && !((m.vari && m.vari !== 'linear') || m.vamt || vx.length)) continue;
+    const V = VAR_BY_ID[v.vari], ps = V && v.vp ? V.params.filter(pd => typeof v.vp[pd.k] === 'number').map(pd => ` ${pd.k} ${fmt(v.vp[pd.k])}`).join('') : '';
+    t.push(`var ${v.vari || 'linear'} ${fmt(v.vamt || 0)}${ps}`);
   }
   return t.join(' ');
 }
@@ -170,7 +172,7 @@ export function parse(src, prev) {
   const rules = []; // { name, line, def, maps: [{ m, target, line }] }
 
   const parseTransform = (m, allowVar) => { // after '{'
-    let spatial = false;
+    let spatial = false, cv = null; // cv: the variation the next parameters belong to (a second "var" stacks on the first)
     while (peek() !== '}') {
       if (peek() == null) fail('missing "}" to close the transform block');
       const l = lineOf(), raw = next(), k = raw.toLowerCase();
@@ -200,18 +202,19 @@ export function parse(src, prev) {
         case 'blend': m.color = hex('blend'); m.cb = num('blend amount'); break;
         case 'mapcolor': m.color = hex('mapcolor'); break;
         case 'var': {
-          const v = word('var', VARIATIONS); m.vari = v; m.vamt = num('var amount');
+          const v = word('var', VARIATIONS), amt = num('var amount');
           if (!allowVar) fail('"var" is not allowed in copytransform', l);
+          if (cv) { cv = { vari: v, vamt: amt }; (m.vx || (m.vx = [])).push(cv); } // stacked after the first
+          else { cv = m; m.vari = v; m.vamt = amt; delete m.vp; delete m.vx; }
           // optional parameters: var waves 0.4 ampx 0.5 freqx 6 …
           const keys = VAR_BY_ID[v].params.map(pd => pd.k);
-          delete m.vp;
-          while (peek() != null && keys.includes(String(peek()).toLowerCase())) { const k = String(next()).toLowerCase(); (m.vp || (m.vp = {}))[k] = num(`${v} ${k}`); }
+          while (peek() != null && keys.includes(String(peek()).toLowerCase())) { const k = String(next()).toLowerCase(); (cv.vp || (cv.vp = {}))[k] = num(`${v} ${k}`); }
           break;
         }
         default: {
           // a parameter of this map's variation, anywhere in the braces: { var waves .4 b .9 freqz 7 }
-          const V = m.vari && VAR_BY_ID[m.vari], key = String(raw).toLowerCase();
-          if (allowVar && V && V.params.some(pd => pd.k === key)) { (m.vp || (m.vp = {}))[key] = num(`${m.vari} ${key}`); break; }
+          const tv = cv || m, V = tv.vari && VAR_BY_ID[tv.vari], key = String(raw).toLowerCase();
+          if (allowVar && V && V.params.some(pd => pd.k === key)) { (tv.vp || (tv.vp = {}))[key] = num(`${tv.vari} ${key}`); break; }
           if (/^[A-Z_]/.test(raw) || l !== lineOf()) fail(`"${raw}" inside { } — is a "}" missing before the rule name?`, l);
           fail(`unknown transform "${raw}" (use x y z rx ry rz s, m, invert, hue sat b color blend mapcolor, var)`, l);
         }

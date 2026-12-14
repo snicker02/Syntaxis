@@ -329,6 +329,11 @@ The picker works like Campfire's:
 - **Phones:** a full-screen sheet with a search field opens instead.
 - Picking a variation on a map with amount 0 sets the amount to 0.5, so the change shows.
 
+**Stacking.** **＋ Add variation** puts another variation after the first, with its own amount and parameters; each one
+bends the point the ones above made (`q ← q + (V(q) − q)·amount`, in order). ↑ moves one up, ✕ removes it. In scripts,
+more than one `var` in a map's braces stacks them: `{ s 0.7 var twist 0.6 var waves 0.3 ampx 0.2 }` (parameters
+after a `var` belong to it).
+
 The groups:
 - **3D classics:**
   - **sinusoidal** (amplitude, frequency)
@@ -492,6 +497,8 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.5.0**: **stacked variations** in Tree, Graph and Chaos mode: **＋ Add variation** under a map's variation adds
+  another, each with its own amount and parameters, applied in order; reorder and remove them. Scripts stack repeated `var`s.
 - **2.4.0**: **flame variations are editable.** With a flame open, the Map palette shows each transform's variations
   (amount and every parameter) instead of just their names; add, remove and reorder them. Saved with the map.
 - **2.3.1**: the **status line** (object count, render progress, path-trace samples) is back: in the top bar on desktop,

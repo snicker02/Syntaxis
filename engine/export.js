@@ -209,7 +209,7 @@ function commonNotes(st, maps) {
   if (st.jitR > 0 || st.jitS > 0) notes.push('jitter is not exported');
   if (maps.some(m => m.prim && m.prim !== 'inherit')) notes.push('per-map primitive overrides are not exported');
   if (maps.some(m => m.kind !== 'invert' && m.mat)) notes.push('sheared maps are written as "m" matrices: Structure Synth multiplies them in; BrowserSynth replaces the whole current matrix with them (its own bug), so those parts land in the wrong place there');
-  if (maps.some(m => m.kind !== 'invert' && m.vamt > 0 && m.vari && m.vari !== 'linear')) notes.push('flame-style variations (bends) have no EisenScript equivalent; the maps were exported unbent');
+  if (maps.some(m => m.kind !== 'invert' && ((m.vamt > 0 && m.vari && m.vari !== 'linear') || (Array.isArray(m.vx) && m.vx.length)))) notes.push('flame-style variations (bends) have no EisenScript equivalent; the maps were exported unbent');
   if (maps.some(m => m.kind === 'invert')) notes.push('sphere-inversion maps have no EisenScript equivalent and were left out');
   if (st.colorMode === 'depth') notes.push('depth gradient colouring is approximated with hue steps' + (st.grad ? ' between the start and end colours (the Iris gradient is not carried over)' : ''));
   if (st.colorMode === 'index') notes.push('gradient-by-map colouring is approximated by blending toward each map’s gradient colour');

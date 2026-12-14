@@ -41,7 +41,7 @@ export const HELP = [
 <h4>The triangle editor</h4>
 <p>As in Campfire: each map is a triangle on a plane (XY, XZ or YZ). Drag the middle to move, a corner to rotate and scale, or pick a mouse mode (move / rotate / scale) above it. The grid can snap. A dragged triangle can shear; the map then keeps its exact matrix.</p>
 <h4>Variations</h4>
-<p>A variation bends a map after its affine part (twist, waves, spherical, and 50-odd more, grouped and alphabetical in the picker). <b>Amount</b> blends it in; many have their own parameters (wave amplitude and frequency, for example). Bends compound down the levels.</p>
+<p>A variation bends a map after its affine part (twist, waves, spherical, and 50-odd more, grouped and alphabetical in the picker). <b>Amount</b> blends it in; many have their own parameters (wave amplitude and frequency, for example). Bends compound down the levels. <b>＋ Add variation</b> stacks more on a map: each bends the result of the ones above, with its own amount; in scripts, write several <code>var</code>s in the braces.</p>
 <h4>Inversion</h4>
 <p>A map of <b>Type</b> <i>Sphere inversion</i> turns space inside out around a sphere — the classic Apollonian and Kleinian look.</p>`,
   },
