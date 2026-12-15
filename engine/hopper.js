@@ -7,6 +7,7 @@
 // each a scaled copy, so the cluster is self-similar. Every ring becomes four boxes (or one solid box at the
 // centre), coloured by the interference colour of a thin Bi₂O₃ film whose thickness grows with the level.
 import { mulberry32 } from './math.js';
+import { hopShapeOf } from './meshes.js';
 
 export const HOP_DEFAULT = {
   on: false, seed: 7, levels: 4, profile: 'bowl', rings: 6, ringJitter: 1, depth: 0.55, aspect: 1, aspectJitter: 0.12,
@@ -14,7 +15,7 @@ export const HOP_DEFAULT = {
   shell: 0, colour: 'film', filmBase: 60, filmLevel: 35, filmRing: 7, filmJitter: 40, material: 'metal',
 };
 export const HOP_PROFILES = [['bowl', 'Bowl (hopper)'], ['ziggurat', 'Ziggurat (steps up)']];
-export const HOP_COLOURS = [['film', 'Oxide film (iridescent)'], ['level', 'Gradient by level'], ['base', 'Base colour']];
+export const HOP_COLOURS = [['film', 'Oxide film (iridescent)'], ['level', 'Iris gradient (Colour section)'], ['base', 'Base colour']];
 
 const CORNERS = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -155,4 +156,61 @@ export function filmColour(d) {
   if (filmCache.size > 4000) filmCache.clear();
   filmCache.set(key, c);
   return c;
+}
+
+// ---- the hopper as maps: the same growth rules as transforms of the Hopper primitive (meshes.js), so the Maps
+// section, variations, graph rules and everything else work on it. Each rule is one map whose chance (p) is the
+// growth chance; Tree mode draws every level, coloured by the oxide film through the gradient.
+// Frame: the parent hopper fills x, z ∈ [-½, ½], y ∈ [-h/2, h/2] (h = Height).
+export function hopperMaps(p, shape) {
+  p = Object.assign({}, HOP_DEFAULT, p);
+  const h = shape.height, R = shape.steps, zig = shape.zig, tw = shape.twist;
+  const c = Math.max(0.05, Math.min(0.9, +p.childScale || 0.46)), hc = c * h;
+  const rim = zig ? -h / 2 + h / R : h / 2, top = k => (zig ? -h / 2 + h * (k + 1) / R : -h / 2 + h * (1 - k / R));
+  const maps = [], f = v => +(+v).toFixed(6);
+  const add = (o, chance, colour) => { if (chance > 0) maps.push(Object.assign({ on: true, kind: 'affine', tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, lock: true, w: 1, p: f(Math.min(1, chance)), color: colour }, o)); };
+  // corners: centred on the rim corners; two of them turned 90°
+  for (const [su, sv, turn] of [[1, 1, 0], [1, -1, 90], [-1, 1, 90], [-1, -1, 0]])
+    add({ tx: f(su * 0.46), ty: f(rim), tz: f(sv * 0.46), ry: turn, sx: f(c), sy: f(c), sz: f(c) }, p.corner, '#e8c35a');
+  // faces: grow sideways, up = the face normal
+  const cs = c * 0.9, hs = cs * h, out = 0.5 + 0.25 * hs;
+  add({ tx: f(out), rz: -90, sx: f(cs), sy: f(cs), sz: f(cs) }, p.side, '#c25ad6');
+  add({ tx: f(-out), rz: 90, sx: f(cs), sy: f(cs), sz: f(cs) }, p.side, '#c25ad6');
+  add({ tz: f(out), rx: 90, sx: f(cs), sy: f(cs), sz: f(cs) }, p.side, '#c25ad6');
+  add({ tz: f(-out), rx: -90, sx: f(cs), sy: f(cs), sz: f(cs) }, p.side, '#c25ad6');
+  // terraces: two small hoppers on the middle step, turned with it
+  const k = Math.max(1, Math.floor(R / 2)), m = 0.5 * (1 - (k + 0.5) / R), ct = c * 0.55, ang = k * tw * Math.PI / 180;
+  for (const [x, z] of [[m, 0], [0, -m]]) {
+    const X = Math.cos(ang) * x + Math.sin(ang) * z, Z = -Math.sin(ang) * x + Math.cos(ang) * z;
+    add({ tx: f(X), ty: f(top(k) + 0.3 * ct * h), tz: f(Z), ry: f(k * tw), sx: f(ct), sy: f(ct), sz: f(ct) }, p.terrace, '#4fa8e8');
+  }
+  // stack: a larger one seated in (bowl) or on top of (ziggurat) the crystal, off centre
+  const cb = Math.min(0.9, c * 1.25), yb = zig ? h / 2 + 0.5 * cb * h : -h / 2 + 0.35 * h + 0.5 * cb * h;
+  add({ tx: f(0.08), ty: f(yb), tz: f(-0.06), ry: 90, sx: f(cb), sy: f(cb), sz: f(cb) }, p.stack, '#5ad6b4');
+  return maps;
+}
+// the gradient the levels run through: the oxide film's colour from the first level's thickness to the last's
+export function filmGradient(p) {
+  p = Object.assign({}, HOP_DEFAULT, p);
+  const L = Math.max(1, (p.levels | 0) - 1), d0 = +p.filmBase || 0, d1 = d0 + L * (+p.filmLevel || 0), stops = [];
+  const hex = c => '#' + c.map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+  for (let i = 0; i <= 12; i++) stops.push([+(i / 12).toFixed(4), hex(filmColour(d0 + (d1 - d0) * i / 12))]);
+  return { name: `Bismuth oxide ${Math.round(d0)}–${Math.round(d1)} nm`, stops };
+}
+
+// The state fields "Build as: maps" sets (main.js and presets): Tree mode, every level drawn, the Hopper shape,
+// one map per growth rule, size jitter, and the colouring.
+export function hopStateParts(hp, MAP_DEFAULT) {
+  const p = Object.assign({}, HOP_DEFAULT, hp, { on: false, as: 'maps' });
+  const shape = hopShapeOf({ steps: p.rings, height: Math.min(1, Math.max(0.1, p.depth)), zig: p.profile === 'ziggurat', twist: p.twist });
+  const o = {
+    mode: 'tree', draw: 'all', pick: 'all', depth: Math.max(0, (p.levels | 0) - 1), prim: 'hopper',
+    hopSteps: shape.steps, hopHeight: shape.height, hopZig: shape.zig, hopTwist: shape.twist,
+    maps: hopperMaps(p, shape).map(m => Object.assign({}, MAP_DEFAULT, m)), rules: [],
+    jitR: 0, jitS: +(p.scaleJitter * 0.5).toFixed(4), hop: p,
+  };
+  if (p.colour === 'film') { o.colorMode = 'depth'; o.grad = filmGradient(p); }
+  else if (p.colour === 'level') o.colorMode = 'depth';
+  else { o.colorMode = 'hsv'; o.blend = 0; }
+  return o;
 }

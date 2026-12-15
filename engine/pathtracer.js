@@ -8,7 +8,7 @@
 //   bands so one frame never asks the GPU for too much at once (avoids driver timeouts).
 
 import { compile, program, dirFrom } from './renderer.js';
-import { buildMesh, PLATE_T, PRIMS, PRIM_INDEX, SOLID_SLOT, convexPlanes, edgeOf, CAPSULE_R, WIRE_IDS, wireSegments, wireOf } from './meshes.js';
+import { buildMesh, PLATE_T, PRIMS, PRIM_INDEX, SOLID_SLOT, convexPlanes, edgeOf, CAPSULE_R, WIRE_IDS, wireSegments, wireOf, hopShapeOf } from './meshes.js';
 const NS = SOLID_SLOT + 1; // per-shape table size: the primitives, then the solid mesh
 import { hexToRgb } from './math.js';
 import { lightsWorld } from './lights.js';
@@ -32,6 +32,7 @@ uniform float uMatFinish, uMatRough, uMatIor, uShine, uGlow;
 uniform float uShapeMat[${NS}]; // per primitive id (${SOLID_SLOT} = solid-mesh triangles): finish id, or −1 = default
 uniform vec4 uPoly[72]; uniform vec2 uPR[${PRIMS.length}]; // convex shapes' planes, and each shape's range in them
 uniform float uEdge; // edge size of the rounded shapes
+uniform vec4 uHop; // hopper crystal: steps, height, ziggurat (0/1), twist per step (radians)
 uniform sampler2D uWire; uniform vec2 uWireDim; uniform vec2 uWR[${WIRE_IDS.length}]; uniform float uWireR; // wireframes: bar end points (2 texels each), each shape's range, bar radius
 uniform vec3 uPC[6], uPN[6], uPU[6], uPV[6], uPCol1[6], uPCol2[6];
 uniform vec4 uPH[6]; // hu, hv, on, cell
@@ -136,8 +137,35 @@ float hitWire(float id, vec3 ro, vec3 rd, out vec3 n){
   n = pa2 - ba * clamp(dot(pa2, ba) / dot(ba, ba), 0.0, 1.0);
   return best / L;
 }
+// hopper crystal: the rings of square steps (as meshes.js hopperParts), each ring turned k·twist about Y
+float hitHopper(vec3 ro, vec3 rd, out vec3 n){
+  float R = uHop.x, H = uHop.y, st = 0.5 / R, best = -1.0; vec3 bn = vec3(0.0, 1.0, 0.0), nn;
+  if (hitBoxL(ro, rd, vec3(0.0), vec3(0.5, 0.5 * H, 0.5), nn) < 0.0) return -1.0;
+  for (int k = 0; k < 16; k++) {
+    float fk = float(k);
+    if (fk >= R) break;
+    float ang = fk * uHop.w, c = cos(ang), s = sin(ang);
+    float a = min(0.5 - fk * st, k > 0 ? 0.5 / (abs(c) + abs(s)) : 0.5), s2 = min(st, a);
+    float top = uHop.z > 0.5 ? -0.5 * H + H * (fk + 1.0) / R : -0.5 * H + H * (1.0 - fk / R), hy = 0.5 * (top + 0.5 * H), cy = -0.5 * H + hy;
+    vec3 lo = vec3(c * ro.x - s * ro.z, ro.y, s * ro.x + c * ro.z), ld = vec3(c * rd.x - s * rd.z, rd.y, s * rd.x + c * rd.z);
+    for (int j = 0; j < 4; j++) {
+      vec3 cc, hh;
+      bool solid = fk >= R - 1.0 || a - s2 <= 1e-6;
+      if (solid) { if (j > 0) break; cc = vec3(0.0, cy, 0.0); hh = vec3(a, hy, a); }
+      else if (j == 0) { cc = vec3(a - 0.5 * s2, cy, 0.0); hh = vec3(0.5 * s2, hy, a); }
+      else if (j == 1) { cc = vec3(-(a - 0.5 * s2), cy, 0.0); hh = vec3(0.5 * s2, hy, a); }
+      else if (j == 2) { cc = vec3(0.0, cy, a - 0.5 * s2); hh = vec3(a - s2, hy, 0.5 * s2); }
+      else { cc = vec3(0.0, cy, -(a - 0.5 * s2)); hh = vec3(a - s2, hy, 0.5 * s2); }
+      float t = hitBoxL(lo, ld, cc, hh, nn);
+      if (t > 0.0 && (best < 0.0 || t < best)) { best = t; bn = vec3(c * nn.x + s * nn.z, nn.y, -s * nn.x + c * nn.z); }
+    }
+  }
+  n = bn;
+  return best;
+}
 float hitPrim(float id, vec3 ro, vec3 rd, out vec3 n){
   n = vec3(0.0, 1.0, 0.0);
+  if (abs(id - ${PRIM_INDEX.hopper}.0) < 0.5) return hitHopper(ro, rd, n);
   if (id > ${PRIM_INDEX[WIRE_IDS[0]]}.0 - 0.5) return hitWire(id, ro, rd, n);
   if (id > ${PRIM_INDEX.plate}.5) { // the edge shapes
     float k = id - ${PRIM_INDEX.rbox}.0;
@@ -719,6 +747,7 @@ export class PathTracer {
     }
     { const e = edgeOf(o.edge); if (this.polyEdge !== e) { this.poly = polyPlanes(e); this.polyEdge = e; } }
     gl.uniform4fv(u.uPoly, this.poly.planes); gl.uniform2fv(u.uPR, this.poly.ranges); gl.uniform1f(u.uEdge, edgeOf(o.edge));
+    { const h = hopShapeOf(o.hopShape); gl.uniform4f(u.uHop, h.steps, h.height, h.zig ? 1 : 0, h.twist * Math.PI / 180); }
     { // volumetric fog: optical depth ptFog across the structure's radius, in a box ptFogExt radii out, cut at ptFogTop of its height
       const r = bounds.radius, e = r * (o.ptFogExt || 2.5), c = bounds.center, on = (o.ptFog || 0) > 0;
       gl.uniform1f(u.uFogD, on ? o.ptFog / r : 0); gl.uniform1f(u.uFogG, Math.max(-0.9, Math.min(0.95, o.ptFogG ?? 0.6)));

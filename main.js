@@ -2,7 +2,7 @@
 import { Renderer } from './engine/renderer.js';
 import { loadCampfire, cfReady, usesCampfire, cfMenuItems, cfParams, isCf, importFlame, cfTreeReason, cfTreeOk, cfTreeCount, flameVars, flameVarParams, cfName, CF_PREFIX } from './engine/campfire.js';
 import { generate, VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, makeChaosIterator, usesInversion, MATERIALS, gradLut, COLOR_POOLS } from './engine/ifs.js';
-import { PRIMS, SOLID_SLOT, setEdge, EDGE_DEFAULT, setWire, WIRE_DEFAULT } from './engine/meshes.js';
+import { PRIMS, SOLID_SLOT, setEdge, EDGE_DEFAULT, setWire, WIRE_DEFAULT, setHopShape, hopFromState, hopShapeOf, PRIM_INDEX } from './engine/meshes.js';
 import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps, sgStateParts } from './engine/presets.js';
 import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMeshOBJ } from './engine/export.js';
 import { mulberry32, hexToRgb, affFromMap, decomposeLinear, placeAff } from './engine/math.js';
@@ -23,10 +23,10 @@ import { PathTracer } from './engine/pathtracer.js';
 import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { SPACE_GROUPS, SG_DEFAULT, SG_CELL_KEYS, findSpaceGroup, sgLabel, sgSymbol, sgCell } from './engine/spacegroups.js';
-import { HOP_DEFAULT, HOP_PROFILES, HOP_COLOURS } from './engine/hopper.js';
+import { HOP_DEFAULT, HOP_PROFILES, HOP_COLOURS, hopStateParts } from './engine/hopper.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.7.0';
+const VERSION = '2.8.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -122,6 +122,7 @@ function renderOpts() {
   // per shape (from the table, else Default): 0 solid, 1 glass, 2 glow
   o.edge = applied ? applied.edge : EDGE_DEFAULT;
   o.wire = applied ? applied.wire : WIRE_DEFAULT;
+  o.hopShape = hopFromState(applied || st);
   o.shapeKind = Array.from({ length: SOLID_SLOT + 1 }, (_, i) => { let f = R.shapeMat[i]; if (!f || f === 'default') f = R.ptFinish; return f === 'glass' ? 1 : f === 'glow' ? 2 : 0; });
   o.anyGlass = o.shapeKind.includes(1) || appliedHasGlass;
   o.anyGlow = o.shapeKind.includes(2) || appliedHasGlow || PLANE_NAMES.some(([k]) => { const p = R.planes[k], G = p.giz; return p.on && G && G.on && (G.glow > 0 || G.mat === 'glow'); });
@@ -419,7 +420,7 @@ function genFrom(s) {
   const usesMat = mt => (applied.mode === 'graph' ? applied.rules : [{ material: 'inherit', maps: applied.maps }]).some(r => r.material === mt || r.maps.some(m => m.on && m.material === mt));
   appliedHasGlass = usesMat('glass'); appliedHasGlow = usesMat('glow');
   if (s.giz && s.giz.on) { appliedHasGlass = appliedHasGlass || s.giz.mat === 'glass'; appliedHasGlow = appliedHasGlow || s.giz.mat === 'glow' || s.giz.glow > 0; }
-  renderer.setDetail(s.detail); setEdge(s.edge); setWire(s.wire);
+  renderer.setDetail(s.detail); setEdge(s.edge); setWire(s.wire); setHopShape(hopFromState(s));
   // Campfire variations / a flame: generate once the engine is in (a few MB, loaded the first time it's needed)
   if (usesCampfire(s) && !cfReady()) {
     flash('Loading Campfire’s flame engine…');
@@ -1154,6 +1155,13 @@ function buildShape() {
   slider(b, st, 'primAspect', 'Shape stretch Y', 0.05, 6, 0.01, 'regen', { title: 'Lengthen or flatten the primitive along its own Y axis (cylinders → branches, boxes → plates)' });
   slider(b, st, 'detail', 'Round detail', 4, 48, 1, 'regen', { int: true, title: 'Segments for spheres, cylinders, cones and tori' });
   slider(b, st, 'edge', 'Edge size', 0.01, 0.45, 0.005, 'regen', { title: 'How far the Rounded box, Bevelled box and Rounded cylinder round or bevel their edges (in shape units; 0.5 would be fully round)' });
+  if (st.prim === 'hopper' || usedShapes().includes(PRIM_INDEX.hopper)) {
+    b.append(el('div', 'sub2', 'Hopper shape'));
+    slider(b, st, 'hopSteps', 'Steps', 2, 16, 1, 'regen', { int: true, title: 'Square steps (terraces) in the hopper shape' });
+    slider(b, st, 'hopHeight', 'Height', 0.1, 1, 0.01, 'regen', { title: 'Hopper height relative to its width. Maps made by the Hopper section place children for the height they were made with' });
+    check(b, st, 'hopZig', 'Ziggurat (steps up)', 'regen');
+    slider(b, st, 'hopTwist', 'Spiral twist °', -15, 15, 0.1, 'regen', { title: 'Each step turns this much against the one below' });
+  }
   slider(b, st, 'wire', 'Bar thickness', 0.005, 0.2, 0.0025, 'regen', { title: 'Radius of the round bars of the wireframe shapes (Cube, Tetrahedron, … edges); the Frame’s square bars are twice this wide' });
   slider(b, st, 'plateAbs', 'Plate thickness', 0, 0.1, 0.001, 'regen', { title: 'Plates (panes) get this thickness in world units however their cell is stretched; 0 = scale with the cell' });
   if (st.mode === 'graph') b.append(el('div', 'note', 'Rules can override the primitive and multiply scale/stretch (Rules tab).'));
@@ -1503,7 +1511,7 @@ function solidDone(mesh) {
 async function buildSolidMesh() {
   if (!result || !result.count || solidBusy) return;
   solidBusy = true; updateSolidStatus();
-  const msg = { edge: applied.edge, wire: applied.wire, groups: result.groups.map(g => g.slice()), bounds: result.bounds, res: R.solidRes, dilate: R.solidDilate, smooth: R.solidSmooth, keepTiny: R.solidTiny, maxCells: coarse ? 16e6 : 48e6 };
+  const msg = { edge: applied.edge, wire: applied.wire, hop: hopFromState(applied), groups: result.groups.map(g => g.slice()), bounds: result.bounds, res: R.solidRes, dilate: R.solidDilate, smooth: R.solidSmooth, keepTiny: R.solidTiny, maxCells: coarse ? 16e6 : 48e6 };
   const fallback = async () => {
     try { const { buildSolid } = await import('./engine/solid.js'); solidDone(buildSolid(msg)); }
     catch (e) { solidBusy = false; updateSolidStatus(); alert('Solid build failed: ' + e.message); }
@@ -2157,60 +2165,87 @@ function buildSG() {
 }
 
 // ------------------------------------------------------------------ hopper crystals
-// The Hopper section grows a fractal bismuth hopper crystal (engine/hopper.js, from Hopperforge) in place of the
-// maps: stepped square rings, with smaller hoppers on the corners, faces, terraces and on top, level after level.
+// The Hopper section makes fractal bismuth hopper crystals (engine/hopper.js, from Hopperforge) two ways:
+//  • as maps (default): the growth rules become maps of the Hopper primitive in Tree mode, so the Maps section,
+//    variations, rules and everything else work on them; changing a setting here rewrites the maps (Undo restores);
+//  • free growth: the original random grower, which grows in place of the maps (not editable as maps).
 let hopDraft = null;
-const hopCur = () => (st.hop && st.hop.on ? st.hop : (hopDraft || (hopDraft = Object.assign({}, HOP_DEFAULT))));
-function hopOn(on) {
+const hopCur = () => (st.hop ? st.hop : (hopDraft || (hopDraft = Object.assign({}, HOP_DEFAULT, { as: 'maps' }))));
+const hopAs = () => hopCur().as || (st.hop && st.hop.on ? 'grow' : 'maps');
+function applyHopMaps(fit = false) {
+  const parts = hopStateParts(hopCur(), MAP_DEFAULT);
+  Object.assign(st, parts);
+  const mat = parts.hop.material, cur = R.shapeMat[PRIM_INDEX.hopper];
+  if ((!cur || cur === 'default') && ['matte', 'glossy', 'metal', 'mirror', 'glass', 'glow'].includes(mat)) { R.shapeMat[PRIM_INDEX.hopper] = mat; lsSet('render', R); }
+  if (!st.name || st.name === 'Untitled' || !/hopper|bismuth/i.test(st.name)) st.name = 'Hopper crystal';
+  sel = 0; selRule = 0; scriptDirty = false;
+  buildAll(); regen(fit); syncScript();
+}
+function hopGrow(on) {
   if (on) {
-    st.hop = Object.assign({}, HOP_DEFAULT, hopCur(), { on: true });
+    st.hop = Object.assign({}, HOP_DEFAULT, hopCur(), { on: true, as: 'grow' });
     if (!['box', 'rbox', 'cbox'].includes(st.prim)) st.prim = 'box';
     if (!st.name || st.name === 'Untitled' || !/hopper/i.test(st.name)) st.name = 'Hopper crystal';
   } else if (st.hop) { hopDraft = Object.assign({}, st.hop, { on: false }); delete st.hop; }
   scriptDirty = false;
-  buildStructure(); buildMaps(); buildHopper(); buildShape(); buildTabs();
-  regen(true); syncScript();
+  buildAll(); regen(true); syncScript();
 }
 function buildHopper() {
-  const b = body('sec-hopper'), on = !!(st.hop && st.hop.on);
-  if (!on) {
-    b.append(el('div', 'note', 'Grow a fractal <b>bismuth hopper crystal</b>: stepped square rings like real bismuth, with smaller crystals on the corners, sideways off the faces, on the terraces and stacked on top, level after level — coloured by the thin oxide film that gives bismuth its gold → magenta → blue → teal. It replaces the maps while it’s on (they are kept).'));
+  const b = body('sec-hopper'), H = hopCur, grow = !!(st.hop && st.hop.on), asMaps = hopAs() === 'maps';
+  const made = !!(st.hop && !st.hop.on && st.hop.as === 'maps');
+  b.append(el('div', 'note', 'Fractal <b>bismuth hopper crystals</b>: stepped square crystals with smaller ones on the corners, sideways off the faces, on the terraces and on top, coloured by the oxide film (gold → magenta → blue → teal).'));
+  select(b, H, 'as', 'Build as', [['maps', 'Maps (editable, variations)'], ['grow', 'Free growth (random)']], 'none', v => {
+    if (v === 'grow') hopGrow(true); else { if (st.hop && st.hop.on) { st.hop.on = false; } applyHopMaps(true); }
+  }, { title: 'Maps: the growth rules become maps of the Hopper shape — edit them, add variations, use rules. Free growth: the original Hopperforge grower, more random, not editable as maps' });
+  if (asMaps && !made) {
+    b.append(el('div', 'note', 'Makes maps of the <b>Hopper</b> shape in Tree mode: one map per growth rule, its chance as the map’s <b>p</b>. <b>This replaces the current maps</b> (Undo brings them back).'));
     const go = el('div', 'btns'); b.append(go);
-    button(go, 'Grow a hopper crystal', () => hopOn(true), 'Turn the hopper crystal on').classList.add('primary');
-    return;
+    button(go, 'Make hopper maps', () => applyHopMaps(true), 'Replace the maps with the hopper’s').classList.add('primary');
   }
-  const bt = el('div', 'btns'); b.append(bt);
-  button(bt, '🎲 New seed', () => { st.hop.seed = 1 + Math.floor(Math.random() * 9999); syncers.forEach(f => f()); onChange('regen'); }, 'Grow a different crystal with the same settings');
-  button(bt, 'Back to maps', () => hopOn(false), 'Turn the hopper off; the maps come back');
-  const H = hopCur;
-  slider(b, H, 'seed', 'Seed', 1, 9999, 1, 'regen', { int: true });
-  slider(b, H, 'levels', 'Levels', 1, 6, 1, 'regen', { int: true, title: 'How many generations of crystals grow on each other (the fractal depth). Max objects caps the box count' });
-  select(b, H, 'profile', 'Profile', HOP_PROFILES, 'regen', null, { title: 'Bowl: walls step down into a hollow middle, like a real hopper. Ziggurat: steps rise to the middle' });
-  slider(b, H, 'rings', 'Steps', 2, 12, 1, 'regen', { int: true, title: 'Square rings (terraces) per crystal' });
-  slider(b, H, 'ringJitter', 'Step jitter', 0, 3, 0.1, 'regen', { title: 'Random spread in the number of steps from crystal to crystal' });
-  slider(b, H, 'depth', 'Height', 0.1, 1.2, 0.01, 'regen', { title: 'Crystal height relative to its width' });
-  slider(b, H, 'aspect', 'Aspect', 0.5, 2, 0.01, 'regen', { title: 'Rectangular crystals: depth / width' });
-  slider(b, H, 'aspectJitter', 'Aspect jitter', 0, 0.5, 0.01, 'regen');
-  slider(b, H, 'twist', 'Spiral twist °', 0, 15, 0.1, 'regen', { title: 'Each step turns a little against the one below, winding the terraces into a growth spiral' });
-  select(b, H, 'chirality', 'Spiral turns', [['random', 'Either way'], ['cw', 'Clockwise'], ['ccw', 'Anticlockwise']], 'regen');
-  slider(b, H, 'shell', 'Hollow walls', 0, 1, 0.01, 'regen', { title: '0 = solid steps down to the base; higher leaves only a shell under each step, like a skeletal hopper' });
+  if (!asMaps && !grow) {
+    const go = el('div', 'btns'); b.append(go);
+    button(go, 'Grow a hopper crystal', () => hopGrow(true)).classList.add('primary');
+  }
+  if (made || grow) {
+    const bt = el('div', 'btns'); b.append(bt);
+    if (grow) {
+      button(bt, '🎲 New seed', () => { st.hop.seed = 1 + Math.floor(Math.random() * 9999); syncers.forEach(f => f()); onChange('regen'); }, 'Grow a different crystal with the same settings');
+      button(bt, 'Back to maps', () => hopGrow(false), 'Turn free growth off; the maps come back');
+    } else {
+      button(bt, '🎲 New seed', () => { st.seed = 1 + Math.floor(Math.random() * 9999); syncers.forEach(f => f()); onChange('regen'); }, 'A different random pick of which crystals grow (Structure seed)');
+      b.append(el('div', 'note', 'These are ordinary maps now: edit them in <b>Maps</b>, add variations, switch to Graph. Moving a slider here rewrites them from these settings.'));
+    }
+  }
+  if (!made && !grow) return;
+  const kind = grow ? 'regen' : 'none', after = grow ? undefined : () => applyHopMaps(false);
+  const sl = (k, lab, lo, hi, stp, o = {}) => slider(b, H, k, lab, lo, hi, stp, kind, Object.assign({ after }, o));
+  const se = (k, lab, opts, o = {}) => select(b, H, k, lab, opts, kind, grow ? null : () => applyHopMaps(false), o);
+  if (grow) sl('seed', 'Seed', 1, 9999, 1, { int: true });
+  sl('levels', 'Levels', 1, 6, 1, { int: true, title: 'Generations of crystals growing on each other (the fractal depth)' });
+  se('profile', 'Profile', HOP_PROFILES, { title: 'Bowl: walls step down into a hollow middle, like a real hopper. Ziggurat: steps rise to the middle' });
+  sl('rings', 'Steps', 2, 12, 1, { int: true, title: 'Square rings (terraces) per crystal' });
+  if (grow) sl('ringJitter', 'Step jitter', 0, 3, 0.1);
+  sl('depth', 'Height', 0.1, 1, 0.01, { title: 'Crystal height relative to its width' });
+  if (grow) { sl('aspect', 'Aspect', 0.5, 2, 0.01); sl('aspectJitter', 'Aspect jitter', 0, 0.5, 0.01); }
+  sl('twist', 'Spiral twist °', 0, 15, 0.1, { title: 'Each step turns a little against the one below, winding the terraces into a growth spiral' });
+  if (grow) { se('chirality', 'Spiral turns', [['random', 'Either way'], ['cw', 'Clockwise'], ['ccw', 'Anticlockwise']]); sl('shell', 'Hollow walls', 0, 1, 0.01); }
   b.append(el('div', 'sub2', 'Growth (the fractal part)'));
-  slider(b, H, 'childScale', 'Child size', 0.15, 0.8, 0.01, 'regen', { title: 'Size of each new crystal relative to the one it grows on' });
-  slider(b, H, 'scaleJitter', 'Size jitter', 0, 0.6, 0.01, 'regen');
-  slider(b, H, 'corner', 'On corners', 0, 1, 0.01, 'regen', { title: 'Chance of a crystal on each rim corner' });
-  slider(b, H, 'side', 'Off the faces', 0, 1, 0.01, 'regen', { title: 'Chance of a crystal growing sideways out of each side face, at 90°' });
-  slider(b, H, 'terrace', 'On terraces', 0, 1, 0.01, 'regen', { title: 'Chance (three tries) of a small crystal sitting on an inner step' });
-  slider(b, H, 'stack', 'Stacked on top', 0, 1, 0.01, 'regen', { title: 'Chance of a larger crystal seated on top, off centre — builds stepped towers' });
+  sl('childScale', 'Child size', 0.15, 0.8, 0.01, { title: 'Size of each new crystal relative to the one it grows on' });
+  sl('scaleJitter', 'Size jitter', 0, 0.6, 0.01);
+  sl('corner', 'On corners', 0, 1, 0.01, { title: 'Chance of a crystal on each rim corner' });
+  sl('side', 'Off the faces', 0, 1, 0.01, { title: 'Chance of a crystal growing sideways out of each side face, at 90°' });
+  sl('terrace', 'On terraces', 0, 1, 0.01, { title: 'Chance of a small crystal on the middle step' });
+  sl('stack', 'Stacked on top', 0, 1, 0.01, { title: 'Chance of a larger crystal seated in the bowl or on top of the ziggurat' });
   b.append(el('div', 'sub2', 'Colour'));
-  select(b, H, 'colour', 'Colour by', HOP_COLOURS, 'regen', () => buildHopper(), { title: 'Oxide film: thin-film interference of the Bi₂O₃ layer. Gradient: the Colour section’s gradient across the levels. Base: the Colour section’s base colour' });
+  select(b, H, 'colour', 'Colour by', HOP_COLOURS, kind, () => { if (!grow) applyHopMaps(false); buildHopper(); }, { title: 'Oxide film: the levels run through the thin-film colours (written into the gradient). Iris gradient: the Colour section’s gradient across the levels. Base: the Colour section’s base colour' });
   if (H().colour === 'film') {
-    slider(b, H, 'filmBase', 'Film (nm)', 0, 400, 1, 'regen', { title: 'Oxide thickness on the first crystal: about 40 gold, 60 violet, 140 gold, 160 magenta, 180 blue, 200 teal' });
-    slider(b, H, 'filmLevel', 'Thicker per level', 0, 120, 1, 'regen', { title: 'Each generation’s oxide is this much thicker, so the colours step through the sequence' });
-    slider(b, H, 'filmRing', 'Thicker per step', 0, 30, 0.5, 'regen', { title: 'Oxide thickness change from one terrace to the next, banding each crystal' });
-    slider(b, H, 'filmJitter', 'Film jitter', 0, 150, 1, 'regen');
+    sl('filmBase', 'Film (nm)', 0, 400, 1, { title: 'Oxide thickness on the first crystal: about 40 gold, 60 violet, 140 gold, 160 magenta, 180 blue, 200 teal' });
+    sl('filmLevel', 'Thicker per level', 0, 120, 1, { title: 'Each generation’s oxide is this much thicker' });
+    if (grow) { sl('filmRing', 'Thicker per step', 0, 30, 0.5); sl('filmJitter', 'Film jitter', 0, 150, 1); }
   }
-  select(b, H, 'material', 'Material', MATERIALS, 'regen', null, { title: 'Metal for real bismuth; the path tracer gives it true reflections' });
-  b.append(el('div', 'note', 'The shape is Box, Rounded box or Bevelled box (Shape section; others fall back to Box). From Hopperforge, Brad’s bismuth app.'));
+  if (H().colour === 'level') b.append(el('div', 'note', 'Pick the gradient in <b>Colour</b> (Iris gradients included); it runs from the first level to the last.'));
+  if (grow) select(b, H, 'material', 'Material', MATERIALS, 'regen');
+  else b.append(el('div', 'note', 'Material: Shape → By shape → Hopper (set to Metal when the maps were made).'));
 }
 
 function buildScriptSec() {
