@@ -2,7 +2,7 @@
 import { Renderer } from './engine/renderer.js';
 import { loadCampfire, cfReady, usesCampfire, cfMenuItems, cfParams, isCf, importFlame, cfTreeReason, cfTreeOk, cfTreeCount, flameVars, flameVarParams, cfName, CF_PREFIX } from './engine/campfire.js';
 import { generate, VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, makeChaosIterator, usesInversion, MATERIALS, gradLut, COLOR_POOLS } from './engine/ifs.js';
-import { PRIMS, SOLID_SLOT, setEdge, EDGE_DEFAULT, setWire, WIRE_DEFAULT, setHopShape, hopFromState, hopShapeOf, PRIM_INDEX } from './engine/meshes.js';
+import { PRIMS, SOLID_SLOT, setEdge, EDGE_DEFAULT, setWire, WIRE_DEFAULT, setHopShape, hopFromState, hopShapeOf, expandHoppers, PRIM_INDEX } from './engine/meshes.js';
 import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps, sgStateParts } from './engine/presets.js';
 import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMeshOBJ } from './engine/export.js';
 import { mulberry32, hexToRgb, affFromMap, decomposeLinear, placeAff } from './engine/math.js';
@@ -26,7 +26,7 @@ import { SPACE_GROUPS, SG_DEFAULT, SG_CELL_KEYS, findSpaceGroup, sgLabel, sgSymb
 import { HOP_DEFAULT, HOP_PROFILES, HOP_COLOURS, hopStateParts } from './engine/hopper.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.8.0';
+const VERSION = '2.8.1';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -199,7 +199,7 @@ function startPtBuild(k) {
   const mesh = k[0] === 'm';
   const msg = mesh
     ? { kind: 'mesh', id: k, mesh: { pos: solidMesh.pos.slice(), idx: solidMesh.idx.slice(), col: solidMesh.col.slice() } }
-    : { kind: 'inst', id: k, groups: withPlaneDetail(result.groups) };
+    : { kind: 'inst', id: k, groups: expandHoppers(withPlaneDetail(result.groups), hopFromState(applied || st)) };
   const done = d => {
     ptBuild.busy = false;
     if (d.ok) {
@@ -1282,7 +1282,7 @@ function buildRender() {
     b.append(el('div', 'sub2', 'Path tracing'));
     slider(b, R, 'ptSpp', 'Samples', 8, 4096, 8, 'live', { int: true, title: 'Samples per pixel to stop at' });
     slider(b, R, 'ptBounces', 'Bounces', 1, 12, 1, 'live', { int: true, title: 'Diffuse and glossy bounces per path. Passing through glass doesn’t use these up (see Glass depth)' });
-    slider(b, R, 'ptGlassDepth', 'Glass depth', 2, 64, 1, 'live', { int: true, title: 'How many glass surfaces a path may pass through or reflect off. Raise it for dense clusters of glass pieces if parts still look dark' });
+    slider(b, R, 'ptGlassDepth', 'Glass depth', 2, 16, 1, 'live', { int: true, title: 'How many glass surfaces a path may pass through or reflect off before it goes straight through the rest. Bounces and glass share 16 steps per path' });
     slider(b, R, 'ptExposure', 'Exposure', 0.1, 4, 0.01, 'live');
     b.append(el('div', 'sub2', 'Depth of field'));
     slider(b, R, 'ptAperture', 'Blur (aperture)', 0, 2, 0.01, 'live', { title: 'Lens aperture (0 = pin-hole, everything sharp)' });

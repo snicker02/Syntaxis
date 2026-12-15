@@ -543,6 +543,10 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.8.1**: **path tracer shader made much lighter again** after it froze the browser and went black. 2.6.2 had grown
+  the path loop to 76 steps and 2.8.0 added a nested hopper loop inside every hit test; on Windows the graphics driver
+  compiles those as huge unrolled shaders. The loop is back to 16 steps (bounces and glass share them; Glass depth now
+  goes to 16), and hoppers are split into their step boxes when the scene is built, so the shader just sees boxes.
 - **2.8.0**: **hopper crystals as maps.** New **Hopper** primitive (square steps as a bowl or ziggurat, with Steps,
   Height, Ziggurat and Spiral twist in the Shape tab; exact in the path tracer and the solid mesh). The Hopper section
   now builds as **Maps** by default: each growth rule (corners, faces, terraces, stacked) becomes a map of the Hopper
@@ -555,7 +559,7 @@ No dependencies, no build step. Serve the folder over HTTP, because ES modules d
   layer (or by gradient / base colour). Four presets, `set hopper { … }` in scripts.
 - **2.6.2**: **dense glass no longer turns black.** Passing through glass used to spend the path's 5 bounces, and a ray
   through a cluster of overlapping pieces crosses 70–100+ glass surfaces, so most paths ended inside it. Glass now has
-  its own budget, **Glass depth** (Render tab, default 8); once it's used up the path goes straight through any further
+  its own budget, **Glass depth** (Render tab, default 8, up to 16); once it's used up the path goes straight through any further
   glass. New **Glass tint** (Shape tab): each coloured piece filters the light by its colour (red then green lets almost
   nothing through), so lower it to keep many overlapping coloured pieces clear. Glass shadows follow it too.
 - **2.6.1**: **glass on rounded box, rounded cylinder, capsule and torus** no longer path traces black. Rays that had
