@@ -26,7 +26,7 @@ import { SPACE_GROUPS, SG_DEFAULT, SG_CELL_KEYS, findSpaceGroup, sgLabel, sgSymb
 import { HOP_DEFAULT, HOP_PROFILES, HOP_COLOURS, hopStateParts } from './engine/hopper.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.8.1';
+const VERSION = '2.8.2';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -102,6 +102,15 @@ const curMaps = () => (st.mode === 'graph' ? (st.rules[selRule] || st.rules[0]).
 
 // ------------------------------------------------------------------ renderer
 const canvas = $('view');
+// If the graphics driver resets (a frame took too long — Windows gives a GPU about 2 s), the view goes black and the
+// browser may switch WebGL off after a few. Say so plainly instead of counting samples into nothing.
+let glLost = false;
+canvas.addEventListener('webglcontextlost', e => {
+  e.preventDefault(); glLost = true;
+  if (R.renderer === 'pt') { R.renderer = 'raster'; lsSet('render', R); }
+  const st_ = document.getElementById('stats');
+  if (st_) st_.innerHTML = '<span class="warn">The graphics card stopped responding and the browser reset it. Reload the page; the path tracer was switched off. Before turning it back on, set Render → GPU load to Gentle.</span>';
+});
 let renderer;
 try { renderer = new Renderer(canvas); }
 catch (e) { $('err').hidden = false; $('err').textContent = e.message; throw e; }
@@ -441,7 +450,7 @@ function requestRegen() {
 function updateApply() { $('apply').hidden = !pending; $('apply2').hidden = !pending; }
 const fmtN = n => n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(0) + 'k' : String(Math.round(n));
 function updateStats() {
-  if (!result) return;
+  if (!result || glLost) return;
   let s;
   if (flameActive()) s = `flame · ${flame.spp.toFixed(1)} / ${R.flameSpp} samples per pixel${flame.spp >= R.flameSpp ? ' · done' : ''}`;
   else if (ptWanted() && pt && !pt.ok) s = `<span class="warn">Path tracing unavailable: ${pt.reason}</span>`;
