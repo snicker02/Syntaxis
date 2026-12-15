@@ -1,7 +1,7 @@
 // Syntaxis — IFS structure synth. MIT © 2026 Brad Stefanov (snicker02)
 import { Renderer } from './engine/renderer.js';
 import { loadCampfire, cfReady, usesCampfire, cfMenuItems, cfParams, isCf, importFlame, cfTreeReason, cfTreeOk, cfTreeCount, flameVars, flameVarParams, cfName, CF_PREFIX } from './engine/campfire.js';
-import { generate, VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, makeChaosIterator, usesInversion, MATERIALS, gradLut, COLOR_POOLS } from './engine/ifs.js';
+import { generate, VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, makeChaosIterator, usesInversion, MATERIALS, MAT_CODE, gradLut, COLOR_POOLS } from './engine/ifs.js';
 import { PRIMS, SOLID_SLOT, setEdge, EDGE_DEFAULT, setWire, WIRE_DEFAULT, setHopShape, hopFromState, hopShapeOf, expandHoppers, PRIM_INDEX } from './engine/meshes.js';
 import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps, sgStateParts } from './engine/presets.js';
 import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMeshOBJ } from './engine/export.js';
@@ -26,7 +26,7 @@ import { SPACE_GROUPS, SG_DEFAULT, SG_CELL_KEYS, findSpaceGroup, sgLabel, sgSymb
 import { HOP_DEFAULT, HOP_PROFILES, HOP_COLOURS, hopStateParts } from './engine/hopper.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.8.4';
+const VERSION = '2.8.5';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -208,7 +208,7 @@ function startPtBuild(k) {
   const mesh = k[0] === 'm';
   const msg = mesh
     ? { kind: 'mesh', id: k, mesh: { pos: solidMesh.pos.slice(), idx: solidMesh.idx.slice(), col: solidMesh.col.slice() } }
-    : { kind: 'inst', id: k, groups: expandHoppers(withPlaneDetail(result.groups), hopFromState(applied || st)) };
+    : { kind: 'inst', id: k, groups: expandHoppers(withPlaneDetail(result.groups), hopFromState(applied || st), MAT_CODE[R.shapeMat[PRIM_INDEX.hopper]] || 0) };
   const done = d => {
     ptBuild.busy = false;
     if (d.ok) {

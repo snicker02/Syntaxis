@@ -138,7 +138,6 @@ float hitWire(float id, vec3 ro, vec3 rd, out vec3 n){
 }
 float hitPrim(float id, vec3 ro, vec3 rd, out vec3 n){
   n = vec3(0.0, 1.0, 0.0);
-  if (abs(id - ${PRIM_INDEX.hopper}.0) < 0.5) return hitBoxL(ro, rd, vec3(0.0), vec3(0.5), n); // hopper: expanded into its step boxes when the scene is built
   if (id > ${PRIM_INDEX[WIRE_IDS[0]]}.0 - 0.5) return hitWire(id, ro, rd, n);
   if (id > ${PRIM_INDEX.plate}.5) { // the edge shapes
     float k = id - ${PRIM_INDEX.rbox}.0;
@@ -242,6 +241,8 @@ float hitPrim(float id, vec3 ro, vec3 rd, out vec3 n){
 }
 
 // Scene hit. kind: 0 none, 1 structure, 2 plane. mp = (material code, primitive id). Returns t.
+float structFinish(vec2 mp);
+bool gSkipGlass = false; // set once a path has used up its glass budget: it then goes straight through any more glass
 float trace(vec3 ro, vec3 rd, float tmax, bool anyHit, out vec3 nW, out vec3 col, out float kind, out float pid, out vec2 mp){
   float best = tmax; kind = 0.0; pid = 0.0; nW = vec3(0.0, 1.0, 0.0); col = vec3(1.0); mp = vec2(0.0);
   for (int i = 0; i < 6; i++) {
@@ -270,7 +271,10 @@ float trace(vec3 ro, vec3 rd, float tmax, bool anyHit, out vec3 nW, out vec3 col
           vec4 r0 = tx(uItems, uItemDim, id), r1 = tx(uItems, uItemDim, id + 1.0), r2 = tx(uItems, uItemDim, id + 2.0), cc = tx(uItems, uItemDim, id + 3.0);
           float t = -1.0; vec3 nl;
           float mcode = floor(cc.w / 1000.0 + 0.0005), prim = cc.w - mcode * 1000.0;
-          if (prim > 99.0) { // triangle (world space)
+          bool skipIt = false;
+          if (gSkipGlass) skipIt = abs(structFinish(vec2(mcode, prim > 99.0 ? ${SOLID_SLOT}.0 : prim)) - 4.0) < 0.5; // glass: passed through
+          if (skipIt) {}
+          else if (prim > 99.0) { // triangle (world space)
             vec3 e1 = r1.xyz - r0.xyz, e2 = r2.xyz - r0.xyz, pv = cross(rd, e2);
             float det = dot(e1, pv);
             if (abs(det) > 1e-20) {
@@ -421,8 +425,8 @@ void main(){
   float seeBulbs = 1.0; // 1: bulbs set to show (camera, through glass) · 2: every bulb (sharp reflections) · 0: none
   // bnc counts bounces (diffuse, glossy, fog); passing into or out of glass doesn't, it has its own budget (uGlassDepth),
   // so a cluster of glass pieces stays see-through instead of turning black when the bounces run out
-  int bnc = 0; float glassN = 0.0;
-  for (int it = 0; it < 16; it++) { // kept short: a long loop around trace() can take a Windows (D3D) driver minutes to compile
+  int bnc = 0; float glassN = 0.0; gSkipGlass = false;
+  for (int it = 0; it < 76; it++) {
     if (float(bnc) >= uBounces) break;
     vec3 nW, col; float kind, pid; vec2 mp;
     float t = trace(ro, rd, 1e30, false, nW, col, kind, pid, mp);
@@ -473,7 +477,6 @@ void main(){
     bool inside = dot(n, rd) > 0.0;
     vec3 nf = inside ? -n : n; // facing the incoming ray
     if (finish > 4.5 && kind < 1.5) { acc += thr * alb * uGlow; break; } // glow: an emitter (found by every path, so it lights the scene)
-    if (finish > 3.5 && kind < 1.5 && glassN >= uGlassDepth) { ro = p + rd * uEps * 2.0; continue; } // glass budget used: straight on through
     if (finish > 3.5 && kind < 1.5) { // glass
       float eta = inside ? uMatIor : 1.0 / uMatIor;
       float cosi = -dot(rd, nf);
@@ -483,7 +486,7 @@ void main(){
       if (k < 0.0 || rnd() < F) { rd = glossDir(reflect(rd, nf), nf, rough * 0.3); ro = p + nf * uEps * 2.0; if (!diffuse) seeBulbs = 2.0; }
       else { rd = normalize(eta * rd + (eta * cosi - sqrt(k)) * nf); ro = p - nf * uEps * 2.0; if (!inside) thr *= mix(vec3(1.0), alb, uGlassTint); } // each piece entered filters by its colour
       spec = !diffuse;
-      glassN += 1.0;
+      glassN += 1.0; if (glassN >= uGlassDepth) gSkipGlass = true; // budget used: the rest of the glass lets it straight through
       continue;
     }
     ro = p + nf * uEps * 2.0;
@@ -685,7 +688,7 @@ export class PathTracer {
     gl.uniform1f(u.uFrame, (this.frame++ % 100000) + Math.random());
     gl.uniform1f(u.uN, T.counts[b]);
     gl.uniform1f(u.uBandLo, b * bandH); gl.uniform1f(u.uBandHi, Math.min(T.h, (b + 1) * bandH));
-    gl.uniform1f(u.uBounces, o.ptBounces || 4); gl.uniform1f(u.uGlassDepth, Math.min(16, o.ptGlassDepth || 8)); gl.uniform1f(u.uGlassTint, o.ptGlassTint ?? 1); gl.uniform1f(u.uClamp, o.ptClamp || 20);
+    gl.uniform1f(u.uBounces, o.ptBounces || 4); gl.uniform1f(u.uGlassDepth, o.ptGlassDepth || 8); gl.uniform1f(u.uGlassTint, o.ptGlassTint ?? 1); gl.uniform1f(u.uClamp, o.ptClamp || 20);
     const L = dirFrom(o.az ?? 40, o.el ?? 50);
     gl.uniform3fv(u.uSun, L);
     const key = o.key ?? 1;

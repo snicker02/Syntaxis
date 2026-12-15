@@ -543,6 +543,10 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.8.5**: **path tracing works again on Windows.** Tested on Brad's RTX 4090 (D3D11): the path tracer's shader is back
+  to exactly the one from v2.7.0 (the last one that worked there), and hoppers reach the path tracer as plain boxes, so
+  its shader has no hopper code at all. The Hopper's By-shape finish still applies. (Since 2.8.0, every version had
+  failed in Windows' shader compiler: "Error compiling dynamic pixel executable".) Glass depth is the v2.6.2 version again.
 - **2.8.4**: **no more stale modules after an update.** The engine and UI modules were loaded without a version, so a
   browser could run a new main.js with an old cached pathtracer.js — v2.8.1 could still run 2.8.0's heavy hopper shader,
   which froze Windows' D3D shader compiler. An import map now gives every module the version. The page also explains
