@@ -18,6 +18,7 @@ import { GIZ_DEFAULT, GIZ_STYLES } from './gizmo.js';
 import { STATE_DEFAULT, MAP_DEFAULT, RULE_DEFAULT } from './presets.js';
 import { PRIMS } from './meshes.js';
 import { VARIATIONS, VAR_BY_ID } from './ifs.js';
+import { HOP_DEFAULT } from './hopper.js';
 
 const PRIM_IDS = PRIMS.map(p => p.id);
 const MATS = ['inherit', 'matte', 'glossy', 'metal', 'mirror', 'glass', 'glow'];
@@ -93,6 +94,11 @@ export function serialize(st) {
   if (st.jitR || st.jitS) L.push(`set jitter ${fmt(st.jitR || 0)} ${fmt(st.jitS || 0)}`);
   if (st.pool && st.pool !== 'randomhue') L.push('set colorpool ' + st.pool);
   if (st.grad && st.grad.stops && st.grad.stops.length) L.push(`set gradient "${String(st.grad.name || 'gradient').replace(/"/g, "'")}" ${st.grad.stops.map(([t, c]) => `${fmt(t)} ${c}`).join('  ')}`);
+  if (st.hop && st.hop.on) { // hopper crystal: every setting that differs from the default
+    const H = Object.assign({}, HOP_DEFAULT, st.hop);
+    const kv = Object.keys(HOP_DEFAULT).filter(k => k !== 'on' && H[k] !== HOP_DEFAULT[k]).map(k => `${k.toLowerCase()} ${typeof H[k] === 'number' ? fmt(H[k]) : H[k]}`);
+    L.push(`set hopper { ${kv.join(' ')}${kv.length ? ' ' : ''}}`);
+  }
   if (st.giz && st.giz.on) {
     const G = Object.assign({}, GIZ_DEFAULT, st.giz);
     L.push(`set greebles { style ${G.style} density ${fmt(G.density)} size ${fmt(G.size)} relief ${fmt(G.height)} top ${G.top ? 1 : 0} sides ${G.sides ? 1 : 0} bottom ${G.bottom ? 1 : 0} shade ${fmt(G.shade)} mat ${G.mat} glow ${fmt(G.glow)} glowcolor ${G.glowColor} budget ${G.budget | 0} seed ${G.seed | 0}${G.perBlock ? ' perblock 1' : ''} }`);
@@ -250,6 +256,20 @@ export function parse(src, prev) {
           st.pool = v === 'grayscale' ? 'greyscale' : v;
           continue;
         }
+        if (key === 'hopper') { // set hopper { levels 5 profile bowl … }   a bismuth hopper crystal instead of the maps
+          if (next() !== '{') fail('hopper: expected "{"', l);
+          const H = Object.assign({}, HOP_DEFAULT, { on: true }), KEYS = Object.keys(HOP_DEFAULT).filter(k => k !== 'on');
+          while (peek() != null && peek() !== '}') {
+            const raw = String(next()), k = KEYS.find(q => q.toLowerCase() === raw.toLowerCase()), v = next();
+            if (!k) fail('hopper: unknown setting ' + raw + ' (' + KEYS.map(q => q.toLowerCase()).join(', ') + ')', l);
+            if (v == null) fail('hopper: missing value for ' + raw, l);
+            if (typeof HOP_DEFAULT[k] === 'number') { const x = +v; if (!isFinite(x)) fail(`hopper ${raw}: expected a number`, l); H[k] = x; }
+            else H[k] = String(v);
+          }
+          if (next() !== '}') fail('hopper: expected "}"', l);
+          st.hop = H;
+          continue;
+        }
         if (key === 'greebles') { // set greebles { style pipes density .6 … }   the detail pass
           if (next() !== '{') fail('greebles: expected "{"', l);
           const G = Object.assign({}, GIZ_DEFAULT, { on: true });
@@ -378,6 +398,7 @@ set maxobjects 200000   set minsize 0.01   set jitter 10 0.05
 set copies 20   set copytransform { ry 18 }
 set place { rx -90 s 2 }   (move / turn / scale the finished structure)
 set greebles { style pipes density .6 size .25 relief .5 top 1 sides 1 bottom 0 glow .1 }   (detail on the shapes)
+set hopper { levels 4 profile bowl rings 6 twist 2.5 corner .55 side .35 terrace .45 stack .3 filmbase 60 }   (a bismuth hopper crystal instead of the maps)
 set prim box    set shapescale 1   set stretch 1   set platethick 0.01
 set colormode hsv | map | depth | index   set base #e8e4da   set end #3a7bd5
 set gradient "Name" 0 #000000  0.5 #ff8800  1 #ffffff   (Iris gradient for depth / index colouring)

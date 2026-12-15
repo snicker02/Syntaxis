@@ -142,6 +142,23 @@ The groups are in their standard settings (monoclinic b-unique, rhombohedral gro
 4,425 operations in all, checked operation for operation against [spglib](https://spglib.readthedocs.io/)
 (`tools/check-spacegroups.py`); `tests/spacegroups.mjs` checks the maps. Ported from the 230 Space Group Generator.
 
+## Hopper crystals
+
+The **Hopper crystal** section grows a fractal bismuth hopper crystal (ported from Hopperforge) in place of the maps.
+
+- **Shape of each crystal:** square **Steps** as a **Bowl** (stepping down into a hollow middle, like a real hopper) or a
+  **Ziggurat** (stepping up). **Spiral twist** winds the steps; **Hollow walls** leaves a shell under each step; **Aspect**
+  makes them rectangular. Every ring is four boxes, so the shape can be Box, Rounded box or Bevelled box.
+- **The fractal part:** each crystal grows smaller ones on its **corners**, **off its faces** (sideways, at 90°, so the
+  whole cluster stays on bismuth's cubic lattice), **on its terraces** and **stacked on top**, for up to 6 **Levels**.
+- **Colour:** **Oxide film** is thin-film interference of a Bi₂O₃ layer (n ≈ 2.45) on the metal, integrated over the
+  visible spectrum at normal incidence: about 40 nm gold, 60 violet, 140 gold, 160 magenta, 180 blue, 200 teal. The
+  film thickens per level and per step. Or colour by the gradient across levels, or the base colour.
+- Material defaults to **Metal**; the path tracer gives real reflections. Greebles, Solid, exports and the
+  animation tools work as on any structure; EisenScript export doesn't (there's no EisenScript form).
+- Script: `set hopper { levels 5 profile ziggurat twist 4 … }` (any setting that differs from the default).
+  Presets: **Structure → Preset → Hopper crystals (bismuth)**.
+
 ## Primitives
 Box, sphere, cylinder, cone, torus, tetrahedron, octahedron, icosahedron, frame (cube edges), plate, and the edge shapes:
 **Rounded box**, **Bevelled box**, **Rounded cylinder**, **Capsule**, **Hex prism** and **Wedge** (a ramp). **Edge size** (Shape tab)
@@ -519,6 +536,10 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.7.0**: **Hopper crystals** — fractal bismuth hopper crystals from Brad's Hopperforge, as a new section that grows
+  in place of the maps: stepped square bowls or ziggurats with a spiral twist, and smaller crystals on the corners, off
+  the faces, on the terraces and stacked on top, level after level; coloured by thin-film interference of the oxide
+  layer (or by gradient / base colour). Four presets, `set hopper { … }` in scripts.
 - **2.6.2**: **dense glass no longer turns black.** Passing through glass used to spend the path's 5 bounces, and a ray
   through a cluster of overlapping pieces crosses 70–100+ glass surfaces, so most paths ended inside it. Glass now has
   its own budget, **Glass depth** (Render tab, default 8); once it's used up the path goes straight through any further

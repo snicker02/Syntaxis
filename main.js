@@ -23,9 +23,10 @@ import { PathTracer } from './engine/pathtracer.js';
 import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { SPACE_GROUPS, SG_DEFAULT, SG_CELL_KEYS, findSpaceGroup, sgLabel, sgSymbol, sgCell } from './engine/spacegroups.js';
+import { HOP_DEFAULT, HOP_PROFILES, HOP_COLOURS } from './engine/hopper.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.6.2';
+const VERSION = '2.7.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -82,6 +83,7 @@ function sanitize(s) {
   o.place = Object.assign({ tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 }, s.place || {});
   o.giz = Object.assign({}, GIZ_DEFAULT, s.giz || {});
   if (s.sg) o.sg = Object.assign({}, SG_DEFAULT, s.sg);
+  if (s.hop) o.hop = Object.assign({}, HOP_DEFAULT, s.hop);
   if (o.mode === 'graph' && !o.rules.length) o.rules = rulesFromMaps(o);
   return o;
 }
@@ -452,7 +454,7 @@ function updateStats() {
     if (applied && applied.mode !== 'chaos') s += ` · depth ${result.levels}`;
     if (applied && usesInversion(applied)) s += ' · Möbius order';
   }
-  $('stats').innerHTML = s + (result.truncated ? ' · <span class="warn">capped by Max objects</span>' : '') + (result.note ? ` · <span class="warn">${result.note}</span>` : '');
+  $('stats').innerHTML = s + (result.truncated ? ' · <span class="warn">capped by Max objects</span>' : '') + (result.note ? ` · <span class="warn">${result.note}</span>` : '') + (result.info ? ` · ${result.info}` : '');
 }
 
 // ------------------------------------------------------------------ undo
@@ -668,7 +670,7 @@ function buildStructure() {
   const b = body('sec-structure');
   const pr = el('div', 'row wide'); pr.append(el('span', 'lab', 'Preset'));
   const ps = el('select'); ps.append(new Option('— choose —', ''));
-  const groups = [['Start', p => p.group === 'start'], ['Tree', p => !p.group && !p.mode && p.pick !== 'one'], ['Tentacles & vines (random walk)', p => !p.mode && p.pick === 'one'], ['Graph (multi-rule)', p => p.mode === 'graph'], ['Chaos game', p => p.mode === 'chaos'], ['Space groups', p => p.group === 'sg']];
+  const groups = [['Start', p => p.group === 'start'], ['Tree', p => !p.group && !p.mode && p.pick !== 'one'], ['Tentacles & vines (random walk)', p => !p.mode && p.pick === 'one'], ['Graph (multi-rule)', p => p.mode === 'graph'], ['Chaos game', p => p.mode === 'chaos'], ['Space groups', p => p.group === 'sg'], ['Hopper crystals (bismuth)', p => p.group === 'hop']];
   for (const [label, test] of groups) {
     const og = document.createElement('optgroup'); og.label = label;
     PRESETS.forEach((p, i) => { if (test(p)) og.append(new Option(p.name, i)); });
@@ -958,6 +960,7 @@ function mountTriBox(parent) {
 }
 function buildMaps() {
   let b = body('sec-maps');
+  if (st.hop && st.hop.on) b.append(el('div', 'note warn', 'A <b>hopper crystal</b> is growing in place of the maps (Hopper section). The maps are kept; turn the hopper off to use them again.'));
   const maps = curMaps();
   if (sel >= maps.length) sel = Math.max(0, maps.length - 1);
   if (st.mode === 'graph') b.append(el('div', 'note', `Maps of rule <b>${st.rules[selRule].name}</b>`));
@@ -1934,10 +1937,12 @@ function buildExport() {
   const b4 = el('div', 'btns'); b.append(b4);
   const es = () => exportEisen(Object.assign({}, applied, { bg: R.bgBot }), 'v' + VERSION);
   button(b4, 'Download .es', () => {
+    if (applied.hop && applied.hop.on) { alert('A hopper crystal has no EisenScript form — export the geometry (OBJ, STL, glTF) instead.'); return; }
     if (applied.mode === 'chaos') { alert('EisenScript export works for Tree and Graph modes — the chaos game has no Structure Synth equivalent.'); return; }
     download(new Blob([es()], { type: 'text/plain' }), `Syntaxis-${slug()}.es`);
   });
   button(b4, 'Copy script', async () => {
+    if (applied.hop && applied.hop.on) { alert('A hopper crystal has no EisenScript form.'); return; }
     if (applied.mode === 'chaos') { alert('EisenScript export works for Tree and Graph modes only.'); return; }
     try { await navigator.clipboard.writeText(es()); flash('EisenScript copied'); } catch (e) { alert(es()); }
   });
@@ -2151,6 +2156,63 @@ function buildSG() {
   sgInfoEl = el('div', 'note'); b.append(sgInfoEl); refreshSGInfo();
 }
 
+// ------------------------------------------------------------------ hopper crystals
+// The Hopper section grows a fractal bismuth hopper crystal (engine/hopper.js, from Hopperforge) in place of the
+// maps: stepped square rings, with smaller hoppers on the corners, faces, terraces and on top, level after level.
+let hopDraft = null;
+const hopCur = () => (st.hop && st.hop.on ? st.hop : (hopDraft || (hopDraft = Object.assign({}, HOP_DEFAULT))));
+function hopOn(on) {
+  if (on) {
+    st.hop = Object.assign({}, HOP_DEFAULT, hopCur(), { on: true });
+    if (!['box', 'rbox', 'cbox'].includes(st.prim)) st.prim = 'box';
+    if (!st.name || st.name === 'Untitled' || !/hopper/i.test(st.name)) st.name = 'Hopper crystal';
+  } else if (st.hop) { hopDraft = Object.assign({}, st.hop, { on: false }); delete st.hop; }
+  scriptDirty = false;
+  buildStructure(); buildMaps(); buildHopper(); buildShape(); buildTabs();
+  regen(true); syncScript();
+}
+function buildHopper() {
+  const b = body('sec-hopper'), on = !!(st.hop && st.hop.on);
+  if (!on) {
+    b.append(el('div', 'note', 'Grow a fractal <b>bismuth hopper crystal</b>: stepped square rings like real bismuth, with smaller crystals on the corners, sideways off the faces, on the terraces and stacked on top, level after level — coloured by the thin oxide film that gives bismuth its gold → magenta → blue → teal. It replaces the maps while it’s on (they are kept).'));
+    const go = el('div', 'btns'); b.append(go);
+    button(go, 'Grow a hopper crystal', () => hopOn(true), 'Turn the hopper crystal on').classList.add('primary');
+    return;
+  }
+  const bt = el('div', 'btns'); b.append(bt);
+  button(bt, '🎲 New seed', () => { st.hop.seed = 1 + Math.floor(Math.random() * 9999); syncers.forEach(f => f()); onChange('regen'); }, 'Grow a different crystal with the same settings');
+  button(bt, 'Back to maps', () => hopOn(false), 'Turn the hopper off; the maps come back');
+  const H = hopCur;
+  slider(b, H, 'seed', 'Seed', 1, 9999, 1, 'regen', { int: true });
+  slider(b, H, 'levels', 'Levels', 1, 6, 1, 'regen', { int: true, title: 'How many generations of crystals grow on each other (the fractal depth). Max objects caps the box count' });
+  select(b, H, 'profile', 'Profile', HOP_PROFILES, 'regen', null, { title: 'Bowl: walls step down into a hollow middle, like a real hopper. Ziggurat: steps rise to the middle' });
+  slider(b, H, 'rings', 'Steps', 2, 12, 1, 'regen', { int: true, title: 'Square rings (terraces) per crystal' });
+  slider(b, H, 'ringJitter', 'Step jitter', 0, 3, 0.1, 'regen', { title: 'Random spread in the number of steps from crystal to crystal' });
+  slider(b, H, 'depth', 'Height', 0.1, 1.2, 0.01, 'regen', { title: 'Crystal height relative to its width' });
+  slider(b, H, 'aspect', 'Aspect', 0.5, 2, 0.01, 'regen', { title: 'Rectangular crystals: depth / width' });
+  slider(b, H, 'aspectJitter', 'Aspect jitter', 0, 0.5, 0.01, 'regen');
+  slider(b, H, 'twist', 'Spiral twist °', 0, 15, 0.1, 'regen', { title: 'Each step turns a little against the one below, winding the terraces into a growth spiral' });
+  select(b, H, 'chirality', 'Spiral turns', [['random', 'Either way'], ['cw', 'Clockwise'], ['ccw', 'Anticlockwise']], 'regen');
+  slider(b, H, 'shell', 'Hollow walls', 0, 1, 0.01, 'regen', { title: '0 = solid steps down to the base; higher leaves only a shell under each step, like a skeletal hopper' });
+  b.append(el('div', 'sub2', 'Growth (the fractal part)'));
+  slider(b, H, 'childScale', 'Child size', 0.15, 0.8, 0.01, 'regen', { title: 'Size of each new crystal relative to the one it grows on' });
+  slider(b, H, 'scaleJitter', 'Size jitter', 0, 0.6, 0.01, 'regen');
+  slider(b, H, 'corner', 'On corners', 0, 1, 0.01, 'regen', { title: 'Chance of a crystal on each rim corner' });
+  slider(b, H, 'side', 'Off the faces', 0, 1, 0.01, 'regen', { title: 'Chance of a crystal growing sideways out of each side face, at 90°' });
+  slider(b, H, 'terrace', 'On terraces', 0, 1, 0.01, 'regen', { title: 'Chance (three tries) of a small crystal sitting on an inner step' });
+  slider(b, H, 'stack', 'Stacked on top', 0, 1, 0.01, 'regen', { title: 'Chance of a larger crystal seated on top, off centre — builds stepped towers' });
+  b.append(el('div', 'sub2', 'Colour'));
+  select(b, H, 'colour', 'Colour by', HOP_COLOURS, 'regen', () => buildHopper(), { title: 'Oxide film: thin-film interference of the Bi₂O₃ layer. Gradient: the Colour section’s gradient across the levels. Base: the Colour section’s base colour' });
+  if (H().colour === 'film') {
+    slider(b, H, 'filmBase', 'Film (nm)', 0, 400, 1, 'regen', { title: 'Oxide thickness on the first crystal: about 40 gold, 60 violet, 140 gold, 160 magenta, 180 blue, 200 teal' });
+    slider(b, H, 'filmLevel', 'Thicker per level', 0, 120, 1, 'regen', { title: 'Each generation’s oxide is this much thicker, so the colours step through the sequence' });
+    slider(b, H, 'filmRing', 'Thicker per step', 0, 30, 0.5, 'regen', { title: 'Oxide thickness change from one terrace to the next, banding each crystal' });
+    slider(b, H, 'filmJitter', 'Film jitter', 0, 150, 1, 'regen');
+  }
+  select(b, H, 'material', 'Material', MATERIALS, 'regen', null, { title: 'Metal for real bismuth; the path tracer gives it true reflections' });
+  b.append(el('div', 'note', 'The shape is Box, Rounded box or Bevelled box (Shape section; others fall back to Box). From Hopperforge, Brad’s bismuth app.'));
+}
+
 function buildScriptSec() {
   const b = body('sec-script');
   b.append(el('div', 'note', 'The whole structure as text. Edit it here, or with the controls; each updates the other.'));
@@ -2293,7 +2355,7 @@ $('varclose').addEventListener('click', () => { $('vardlg').hidden = true; });
 function buildAll() {
   syncers.length = 0;
   renderer.setPlanes(R.planes);
-  buildStructure(); buildRules(); buildMaps(); buildSG(); buildShape(); buildColour(); buildScene(); buildRender(); buildSolidSec(); buildExport();
+  buildStructure(); buildRules(); buildMaps(); buildSG(); buildHopper(); buildShape(); buildColour(); buildScene(); buildRender(); buildSolidSec(); buildExport();
   buildTabs();
 }
 
@@ -2313,7 +2375,7 @@ function buildTabs() {
   });
 }
 // Desktop: Structure/Rules/Maps/Script live in the right panel (#leftside, placed right by CSS order). Phone: every section joins the one tab strip.
-const LEFT_IDS = ['sec-structure', 'sec-rules', 'sec-maps', 'sec-map', 'sec-sg', 'sec-script'];
+const LEFT_IDS = ['sec-structure', 'sec-rules', 'sec-maps', 'sec-map', 'sec-sg', 'sec-hopper', 'sec-script'];
 function placeSections() {
   const panel = $('panel'), lp = $('leftpanel');
   if (document.body.classList.contains('tabbed')) { const first = panel.firstElementChild; LEFT_IDS.forEach(id => panel.insertBefore($(id), first)); }

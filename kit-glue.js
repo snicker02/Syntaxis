@@ -37,8 +37,8 @@ function start() {
   const cl = $('confirm').closest('label'); cl.dataset.wide = '';
   const ss = $('sec-structure'); ss.insertBefore(cl, ss.querySelector('.body'));
   $('sec-export').append(document.querySelector('#panel .foot'));
-  const ICONS = { structure: 'layers', rules: 'curve', maps: 'shape', map: 'detail', sg: 'sparkle', script: 'detail', shape: 'shape', colour: 'color', scene: 'light', render: 'render', solid: 'detail', export: 'save' };
-  const ids = ['structure', 'rules', 'maps', 'map', 'sg', 'script', 'shape', 'colour', 'scene', 'render', 'solid', 'export'];
+  const ICONS = { structure: 'layers', rules: 'curve', maps: 'shape', map: 'detail', sg: 'sparkle', hopper: 'shape', script: 'detail', shape: 'shape', colour: 'color', scene: 'light', render: 'render', solid: 'detail', export: 'save' };
+  const ids = ['structure', 'rules', 'maps', 'map', 'sg', 'hopper', 'script', 'shape', 'colour', 'scene', 'render', 'solid', 'export'];
   const sections = ids.map((k) => ({ id: 'sx-' + k, title: $('sec-' + k).querySelector('h2').textContent, icon: ICONS[k], el: $('sec-' + k) }));
   const kit = window.SnickerKit.create({
     app: 'Syntaxis', version: document.querySelector('.ver') ? document.querySelector('.ver').textContent.replace(/^v/, '') : '',
