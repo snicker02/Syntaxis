@@ -26,7 +26,7 @@ import { SPACE_GROUPS, SG_DEFAULT, SG_CELL_KEYS, findSpaceGroup, sgLabel, sgSymb
 import { HOP_DEFAULT, HOP_PROFILES, HOP_COLOURS, hopStateParts } from './engine/hopper.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.8.2';
+const VERSION = '2.8.3';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -328,12 +328,25 @@ function focusInfo() {
   const c = renderer.camera(canvas.width / canvas.height), f = focusDist(c);
   return R.ptFocusPt ? `Focus: picked point, ${f.toPrecision(3)} units away (stays locked while you orbit)` : `Focus: ${(+R.ptFocus).toFixed(2)} × orbit distance = ${f.toPrecision(3)} units`;
 }
+// Auto GPU load: the path tracer times each band (gl.finish) and splits the image into more, smaller bands when one
+// takes too long, so no single GPU burst gets near the ~2 s after which Windows resets the graphics card.
+let ptBandMul = 4; // start cautious (small bands); it drops back as soon as bands come back fast
+const ptEffBands = h => Math.max(1, Math.min(Math.max(1, h >> 1), R.ptBands * ptBandMul));
+function ptTimedStep(T, cam, o) {
+  const t0 = performance.now();
+  pt.step(T, cam, o, result.bounds, R.planes);
+  pt.gl.finish();
+  return performance.now() - t0;
+}
 function ptRun() {
   const moving = performance.now() - interacting < 180 || R.spin;
   const ready = ensurePT() && ptSceneReady();
   if (ptJob) {
     if (!ready) return;
-    pt.step(ptJob.T, ptJob.cam, ptJob.opts, result.bounds, R.planes);
+    const dt = ptTimedStep(ptJob.T, ptJob.cam, ptJob.opts);
+    if (dt > 150 && ptJob.T.bands < ptJob.T.h >> 1) { // too heavy for this GPU: restart the export with smaller bands
+      ptBandMul *= 2; pt.resetTarget(ptJob.T, Math.min(ptJob.T.h >> 1, ptJob.T.bands * 2));
+    }
     pt.present(ptJob.T, R.ptExposure, canvas.width, canvas.height);
     if (performance.now() - ptStatT > 250) { ptStatT = performance.now(); updateStats(); }
     if (ptJob.T.spp >= ptJob.spp) finishPtJob();
@@ -345,10 +358,14 @@ function ptRun() {
     return;
   }
   const w = Math.max(1, Math.round(canvas.width * R.ptScale)), h = Math.max(1, Math.round(canvas.height * R.ptScale));
-  const T = pt.ensureView(w, h, R.ptBands);
-  if (camDirty || ptReset) { pt.resetTarget(T, R.ptBands); camDirty = false; ptReset = false; }
+  const T = pt.ensureView(w, h, ptEffBands(h));
+  if (camDirty || ptReset) { pt.resetTarget(T, ptEffBands(h)); camDirty = false; ptReset = false; }
   let stepped = false;
-  if (T.spp < R.ptSpp) { pt.step(T, ptCam(w / h), renderOpts(), result.bounds, R.planes); stepped = true; }
+  if (T.spp < R.ptSpp) {
+    const dt = ptTimedStep(T, ptCam(w / h), renderOpts()); stepped = true;
+    if (dt > 120 && ptEffBands(h) < h >> 1) { ptBandMul *= 2; ptReset = true; }          // heavy: smaller bands
+    else if (dt < 12 && ptBandMul > 1 && T.spp > 2) { ptBandMul /= 2; ptReset = true; }  // light again: bigger bands
+  }
   if (stepped || dirty) {
     pt.present(T, R.ptExposure, canvas.width, canvas.height);
     if (R.showMaps) renderer.drawLines(renderer.camera(canvas.width / canvas.height));
@@ -361,7 +378,8 @@ function ptRun() {
 function renderNow() {
   if (flameActive() && flamePix && flamePix.length === canvas.width * canvas.height * 4) renderer.drawImage(flamePix, canvas.width, canvas.height, R);
   else if (ptWanted() && pt && pt.ok && ptSceneReady()) {
-    const T = pt.ensureView(Math.max(1, Math.round(canvas.width * R.ptScale)), Math.max(1, Math.round(canvas.height * R.ptScale)), R.ptBands);
+    const hh = Math.max(1, Math.round(canvas.height * R.ptScale));
+    const T = pt.ensureView(Math.max(1, Math.round(canvas.width * R.ptScale)), hh, ptEffBands(hh));
     if (T.spp > 0) pt.present(T, R.ptExposure, canvas.width, canvas.height); else { const o = renderOpts(); o.hideOverlay = true; renderer.render(o); }
   } else { const o = renderOpts(); o.hideOverlay = true; renderer.render(o); }
   dirty = true;
@@ -1305,7 +1323,7 @@ function buildRender() {
     const fi = el('div', 'note'); fi.id = 'focusinfo'; fi.textContent = focusInfo(); b.append(fi);
     if (!(R.ptAperture > 0)) b.append(el('div', 'note', 'Raise Blur above 0 to see depth of field.'));
     select(b, R, 'ptBgSky', 'Background', [[false, 'Gradient (as preview)'], [true, 'Sky light']], 'live');
-    select(b, R, 'ptBands', 'GPU load', [[16, 'Gentle (16 bands)'], [8, 'Light (8)'], [4, 'Normal (4)'], [2, 'Heavy (2)'], [1, 'Full frame']], 'live', null, { title: 'Each frame traces one band of the image — more bands = smaller GPU bursts, no driver timeouts' });
+    select(b, R, 'ptBands', 'GPU load', [[16, 'Gentle (16 bands)'], [8, 'Light (8)'], [4, 'Normal (4)'], [2, 'Heavy (2)'], [1, 'Full frame']], 'live', null, { title: 'Each frame traces one band of the image — more bands = smaller GPU bursts. Syntaxis also splits bands further on its own when a band takes over ~0.1 s, so the graphics driver never times out' });
     select(b, R, 'ptScale', 'Resolution', [[0.5, '50%'], [0.75, '75%'], [1, '100%']], 'live');
     slider(b, R, 'ptClamp', 'Firefly clamp', 2, 100, 1, 'live', { int: true });
     b.append(el('div', 'note', 'While you orbit or zoom you see the fast preview; tracing restarts when you stop. Rendering stops at the sample target.'));
@@ -1624,7 +1642,7 @@ function savePNG(opts = {}) {
     if (ptJob) { if (opts.onFail) opts.onFail(new Error('a path-traced render is already running')); return; }
     // progressive hi-res path-traced render; bands keep each GPU burst about the size of a view band
     const viewBandH = Math.max(1, Math.round(oh * R.ptScale) / R.ptBands);
-    const T = pt.makeTarget(w, h); pt.resetTarget(T, Math.max(R.ptBands, Math.ceil(h / viewBandH)));
+    const T = pt.makeTarget(w, h); pt.resetTarget(T, Math.min(Math.max(1, h >> 1), Math.max(R.ptBands, Math.ceil(h / viewBandH)) * ptBandMul));
     ptJob = { T, cam: withExportFov(w, h, () => ptCam(w / h), va, fixedSize), opts: renderOpts(), spp: R.ptExportSpp, onCanvas: opts.onCanvas, onFail: opts.onFail };
     updateFrame();
     buildExport(); updateStats();
