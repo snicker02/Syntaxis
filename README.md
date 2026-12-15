@@ -519,6 +519,11 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.6.2**: **dense glass no longer turns black.** Passing through glass used to spend the path's 5 bounces, and a ray
+  through a cluster of overlapping pieces crosses 70–100+ glass surfaces, so most paths ended inside it. Glass now has
+  its own budget, **Glass depth** (Render tab, default 8); once it's used up the path goes straight through any further
+  glass. New **Glass tint** (Shape tab): each coloured piece filters the light by its colour (red then green lets almost
+  nothing through), so lower it to keep many overlapping coloured pieces clear. Glass shadows follow it too.
 - **2.6.1**: **glass on rounded box, rounded cylinder, capsule and torus** no longer path traces black. Rays that had
   refracted into these shapes stopped at the surface they had just crossed and got trapped; they now march out properly.
 - **2.6.0**: **Space group** section: grow the maps from any of the 230 crystallographic space groups (seed points ×

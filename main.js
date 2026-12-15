@@ -25,7 +25,7 @@ import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/an
 import { SPACE_GROUPS, SG_DEFAULT, SG_CELL_KEYS, findSpaceGroup, sgLabel, sgSymbol, sgCell } from './engine/spacegroups.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.6.1';
+const VERSION = '2.6.2';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -43,7 +43,7 @@ const RENDER_DEFAULT = {
   renderer: 'raster', planes: planeDefaults(), shapeMat: {}, lights: [], showLights: true, lightGap: 0.15,
   ptFinish: 'matte', ptRough: 0.3, ptIor: 1.5, ptShine: 0.04, glow: 3, bloom: 0.8, bloomR: 18,
   vidKind: 'turntable', vidSize: '1920x1080', vidSecs: 6, vidFps: 30, vidTurns: 1, vidEase: true, vidPingPong: false, vidSpp: 48, vidFlameSpp: 25, imgBg: false, imgEnv: false, envStr: 1, envRot: 0, ptBounces: 5, ptSpp: 256, ptSun: 1, ptSoft: 3, ptSky: 1, ptExposure: 1,
-  ptAperture: 0, ptFocus: 1, ptFocusPt: null, ptFocusMark: true, ptBgSky: false, ptBands: coarse ? 8 : 4, ptScale: coarse ? 0.5 : 1, ptClamp: 20, ptMaxIt: 4000, ptExportSpp: 256,
+  ptAperture: 0, ptFocus: 1, ptFocusPt: null, ptFocusMark: true, ptBgSky: false, ptBands: coarse ? 8 : 4, ptScale: coarse ? 0.5 : 1, ptClamp: 20, ptGlassDepth: 8, ptGlassTint: 1, ptMaxIt: 4000, ptExportSpp: 256,
 };
 function loadRender(saved) {
   const r = Object.assign({}, RENDER_DEFAULT, saved || {});
@@ -1160,6 +1160,7 @@ function buildShape() {
   slider(b, R, 'ptRough', 'Roughness', 0, 1, 0.01, 'live', { title: 'Glossy / metal / mirror / glass blur — lower is shinier, with tighter highlights' });
   slider(b, R, 'ptShine', 'Glossy shine', 0, 1, 0.01, 'live', { title: 'Path tracer: how much a Glossy surface reflects head-on (0.04 is a plastic or painted coat; edges always reflect more)' });
   slider(b, R, 'ptIor', 'Glass IOR', 1, 2.5, 0.01, 'live');
+  slider(b, R, 'ptGlassTint', 'Glass tint', 0, 1, 0.01, 'live', { title: 'How strongly glass is coloured by its shape’s colour. Light passing through several pieces is filtered by each one (red then green lets almost nothing through), so many overlapping coloured pieces turn dark; lower this to keep them clear' });
   // per-shape table: only shapes the current structure uses
   const used = usedShapes(); usedShapesKey = used.join(',');
   if (used.length) b.append(el('div', 'note', 'By shape — e.g. plates as glass, frames as matte:'));
@@ -1172,7 +1173,7 @@ function buildShape() {
   slider(b, R, 'glow', 'Glow strength', 0, 20, 0.1, 'live', { title: 'Path tracer: how much light glowing parts give off (they light the scene). Preview: lifts them toward white' });
   slider(b, R, 'bloom', 'Bloom', 0, 3, 0.01, 'live', { title: 'Fast preview: the halo around glowing parts' });
   slider(b, R, 'bloomR', 'Bloom radius', 2, 80, 1, 'live', { int: true, title: 'Fast preview: halo size in pixels (at 900 px tall)' });
-  b.append(el('div', 'note', 'Priority: rule material → map material → this table → Default. Glass shows see-through in the fast preview; reflections, refraction and glass shadows need the path tracer (Render tab). Glow parts are emissive: in the path tracer they light the scene around them.'));
+  b.append(el('div', 'note', 'Priority: rule material → map material → this table → Default. Glass shows see-through in the fast preview; reflections, refraction and glass shadows need the path tracer (Render tab). Many overlapping coloured glass pieces filter each other’s colours to near black: lower Glass tint, or the IOR, to keep them clear. Glow parts are emissive: in the path tracer they light the scene around them.'));
 }
 
 function buildColour() {
@@ -1269,7 +1270,8 @@ function buildRender() {
     b.append(el('div', 'note', 'Materials (matte, glossy, metal, mirror, glass) are set in the Shape tab, per rule and per map.'));
     b.append(el('div', 'sub2', 'Path tracing'));
     slider(b, R, 'ptSpp', 'Samples', 8, 4096, 8, 'live', { int: true, title: 'Samples per pixel to stop at' });
-    slider(b, R, 'ptBounces', 'Bounces', 1, 12, 1, 'live', { int: true });
+    slider(b, R, 'ptBounces', 'Bounces', 1, 12, 1, 'live', { int: true, title: 'Diffuse and glossy bounces per path. Passing through glass doesn’t use these up (see Glass depth)' });
+    slider(b, R, 'ptGlassDepth', 'Glass depth', 2, 64, 1, 'live', { int: true, title: 'How many glass surfaces a path may pass through or reflect off. Raise it for dense clusters of glass pieces if parts still look dark' });
     slider(b, R, 'ptExposure', 'Exposure', 0.1, 4, 0.01, 'live');
     b.append(el('div', 'sub2', 'Depth of field'));
     slider(b, R, 'ptAperture', 'Blur (aperture)', 0, 2, 0.01, 'live', { title: 'Lens aperture (0 = pin-hole, everything sharp)' });
