@@ -62,9 +62,10 @@ export function hopperParts(o = curHop) {
   }
   return out;
 }
-// The path tracer sees a hopper as its step boxes: each hopper instance (16 floats: columns a, b, c, colour in 3/7/11,
-// translation 12–14, material 15) becomes one unit-box instance per box, still in the hopper's group.
-export function expandHoppers(groups, shape) {
+// The path tracer sees a hopper as plain boxes: each hopper instance (16 floats: columns a, b, c, colour in 3/7/11,
+// translation 12–14, material 15) becomes one box instance per step box, added to the Box group — so the path tracer's
+// shader needs no hopper code at all. matCode (0 = none) stands in for the Hopper's own By-shape finish.
+export function expandHoppers(groups, shape, matCode = 0) {
   const gi = PRIM_INDEX.hopper, g = groups[gi];
   if (!g || !g.length) return groups;
   const P = hopperParts(hopShapeOf(shape)), n = g.length / 16, out = new Float32Array(n * P.length * 16);
@@ -76,11 +77,13 @@ export function expandHoppers(groups, shape) {
       const c = Math.cos(b.ang), s = Math.sin(b.ang), T = ([x, y, z]) => [c * x + s * z, y, -s * x + c * z];
       const cols = [T([2 * b.h[0], 0, 0]), T([0, 2 * b.h[1], 0]), T([0, 0, 2 * b.h[2]])].map(M), t = M(T(b.c));
       for (let k = 0; k < 3; k++) { out[o + k] = cols[0][k]; out[o + 4 + k] = cols[1][k]; out[o + 8 + k] = cols[2][k]; out[o + 12 + k] = g[i + 12 + k] + t[k]; }
-      out[o + 3] = g[i + 3]; out[o + 7] = g[i + 7]; out[o + 11] = g[i + 11]; out[o + 15] = g[i + 15];
+      out[o + 3] = g[i + 3]; out[o + 7] = g[i + 7]; out[o + 11] = g[i + 11]; out[o + 15] = g[i + 15] || matCode;
       o += 16;
     }
   }
-  const res = groups.slice(); res[gi] = out;
+  const res = groups.slice(), bi = PRIM_INDEX.box, box = new Float32Array(res[bi].length + out.length);
+  box.set(res[bi]); box.set(out, res[bi].length);
+  res[bi] = box; res[gi] = new Float32Array(0);
   return res;
 }
 // inside test in the primitive's own space
