@@ -26,7 +26,7 @@ import { SPACE_GROUPS, SG_DEFAULT, SG_CELL_KEYS, findSpaceGroup, sgLabel, sgSymb
 import { HOP_DEFAULT, HOP_PROFILES, HOP_COLOURS, hopStateParts } from './engine/hopper.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.8.3';
+const VERSION = '2.8.4';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -113,7 +113,7 @@ canvas.addEventListener('webglcontextlost', e => {
 });
 let renderer;
 try { renderer = new Renderer(canvas); }
-catch (e) { $('err').hidden = false; $('err').textContent = e.message; throw e; }
+catch (e) { $('err').hidden = false; $('err').textContent = e.message + ' If it worked before, the browser has probably switched WebGL off after a graphics crash: quit it completely (Chrome: ⋮ → Exit) and start it again, or check chrome://gpu.'; throw e; }
 renderer.setPlanes(R.planes);
 
 function resize() {
@@ -226,7 +226,7 @@ function startPtBuild(k) {
     done(Object.assign(r, { ok: true, id: k, ms: Date.now() - t0 }));
   };
   try {
-    if (!ptWorker) ptWorker = new Worker(new URL('./engine/pt-worker.js', import.meta.url), { type: 'module' });
+    if (!ptWorker) ptWorker = new Worker(new URL('./engine/pt-worker.js?v=' + VERSION, import.meta.url), { type: 'module' });
     ptWorker.onmessage = e => done(e.data);
     ptWorker.onerror = e => { e.preventDefault(); ptWorker = null; fallback(); };
     const tr = mesh ? [msg.mesh.pos.buffer, msg.mesh.idx.buffer, msg.mesh.col.buffer] : msg.groups.map(g => g.buffer);
@@ -1544,7 +1544,7 @@ async function buildSolidMesh() {
     catch (e) { solidBusy = false; updateSolidStatus(); alert('Solid build failed: ' + e.message); }
   };
   try {
-    if (!solidWorker) solidWorker = new Worker(new URL('./engine/solid-worker.js', import.meta.url), { type: 'module' });
+    if (!solidWorker) solidWorker = new Worker(new URL('./engine/solid-worker.js?v=' + VERSION, import.meta.url), { type: 'module' });
     solidWorker.onmessage = e => { if (e.data.ok) solidDone(e.data.mesh); else { solidBusy = false; updateSolidStatus(); alert('Solid build failed: ' + e.data.error); } };
     solidWorker.onerror = e => { e.preventDefault(); solidWorker = null; fallback(); };
     solidWorker.postMessage(msg, msg.groups.map(g => g.buffer));
