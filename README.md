@@ -543,6 +543,9 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.8.3**: **automatic GPU load.** The path tracer times every band it draws and splits the image into more, smaller
+  bands as soon as one takes over ~0.1 s (and merges them again when they come back fast). It starts cautious, so the
+  first frames are small too. No single GPU burst should get near the ~2 s after which Windows resets the card.
 - **2.8.2**: **path tracer lighter still.** 2.6.2 put a per-shape material lookup (a loop over every shape) inside the
   BVH traversal, so it ran at every object test of every ray, including shadow rays — far heavier on the GPU than it
   looked, and the likeliest cause of the driver resets (black view, then WebGL switched off). It's gone: once a path
