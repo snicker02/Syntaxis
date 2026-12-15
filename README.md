@@ -543,6 +543,12 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.8.2**: **path tracer lighter still.** 2.6.2 put a per-shape material lookup (a loop over every shape) inside the
+  BVH traversal, so it ran at every object test of every ray, including shadow rays — far heavier on the GPU than it
+  looked, and the likeliest cause of the driver resets (black view, then WebGL switched off). It's gone: once a path
+  has used its glass budget it just carries on straight through each further glass surface. Path tracing runs about
+  1.6× faster than 2.8.1 here. If the graphics driver resets anyway, Syntaxis now says so and switches the path
+  tracer off instead of counting samples into a black view.
 - **2.8.1**: **path tracer shader made much lighter again** after it froze the browser and went black. 2.6.2 had grown
   the path loop to 76 steps and 2.8.0 added a nested hopper loop inside every hit test; on Windows the graphics driver
   compiles those as huge unrolled shaders. The loop is back to 16 steps (bounces and glass share them; Glass depth now
