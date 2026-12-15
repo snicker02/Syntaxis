@@ -144,7 +144,14 @@ The groups are in their standard settings (monoclinic b-unique, rhombohedral gro
 
 ## Hopper crystals
 
-The **Hopper crystal** section grows a fractal bismuth hopper crystal (ported from Hopperforge) in place of the maps.
+The **Hopper crystal** section makes fractal bismuth hopper crystals (ported from Hopperforge), two ways:
+
+- **Build as: Maps** (default): **Make hopper maps** writes one map per growth rule — four corners, four faces, two
+  terraces, one stacked — each a scaled, turned copy of the **Hopper** primitive, with the rule's chance as the map's
+  **p**, in Tree mode drawing every level. They are ordinary maps: edit them, add variations, switch to Graph. Moving a
+  slider in the Hopper section rewrites them from its settings (Undo restores). Colour: the oxide film's colours are
+  written into the gradient (colour by depth), so you can swap in any Iris gradient.
+- **Build as: Free growth**: the original Hopperforge grower, which grows in place of the maps:
 
 - **Shape of each crystal:** square **Steps** as a **Bowl** (stepping down into a hollow middle, like a real hopper) or a
   **Ziggurat** (stepping up). **Spiral twist** winds the steps; **Hollow walls** leaves a shell under each step; **Aspect**
@@ -536,6 +543,12 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.8.0**: **hopper crystals as maps.** New **Hopper** primitive (square steps as a bowl or ziggurat, with Steps,
+  Height, Ziggurat and Spiral twist in the Shape tab; exact in the path tracer and the solid mesh). The Hopper section
+  now builds as **Maps** by default: each growth rule (corners, faces, terraces, stacked) becomes a map of the Hopper
+  shape with its chance as the map's p, in Tree mode with every level drawn — so the maps, variations and rules all work
+  on it. The oxide film goes into the gradient, so any Iris gradient can replace it (or pick **Iris gradient** under
+  Colour by, which also works in Free growth). The original grower stays as **Free growth**. Three new presets.
 - **2.7.0**: **Hopper crystals** — fractal bismuth hopper crystals from Brad's Hopperforge, as a new section that grows
   in place of the maps: stepped square bowls or ziggurats with a spiral twist, and smaller crystals on the corners, off
   the faces, on the terraces and stacked on top, level after level; coloured by thin-film interference of the oxide

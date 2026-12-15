@@ -2,6 +2,7 @@
 import { GIZ_DEFAULT } from './gizmo.js';
 import { affFromParams } from './math.js';
 import { SG_DEFAULT, spaceGroupMaps } from './spacegroups.js';
+import { hopStateParts } from './hopper.js';
 
 export const MAP_DEFAULT = {
   on: true, kind: 'affine', tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, sx: .5, sy: .5, sz: .5, lock: true, ir: 1,
@@ -24,7 +25,7 @@ export const RULE = (name, o, maps) => Object.assign({}, RULE_DEFAULT, { name },
 
 export const STATE_DEFAULT = {
   name: 'Untitled', mode: 'tree', depth: 4, minLevel: 0, draw: 'leaves', maxObjects: 200000, minSize: 0, seed: 1,
-  jitR: 0, jitS: 0, pick: 'all', copies: 1, copyMap: { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 }, place: { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 }, edge: 0.12, wire: 0.03, giz: Object.assign({}, GIZ_DEFAULT), chaosN: 200000, chaosSize: 0.02, chaosRender: 'prims',
+  jitR: 0, jitS: 0, pick: 'all', copies: 1, copyMap: { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 }, place: { tx: 0, ty: 0, tz: 0, rx: 0, ry: 0, rz: 0, s: 1 }, edge: 0.12, wire: 0.03, hopSteps: 6, hopHeight: 0.55, hopZig: false, hopTwist: 2.5, giz: Object.assign({}, GIZ_DEFAULT), chaosN: 200000, chaosSize: 0.02, chaosRender: 'prims',
   prim: 'box', primScale: 1, primAspect: 1, plateAbs: 0, detail: 16,
   colorMode: 'hsv', base: '#e8e4da', end: '#3a7bd5', blend: 0.35, hueLong: false, grad: null, pool: 'randomhue',
   maps: [], rules: [],
@@ -436,12 +437,16 @@ PRESETS.push(
 );
 
 // Hopper crystals: a fractal bismuth hopper crystal (engine/hopper.js, from Hopperforge) instead of maps.
-const HOPP = (name, hop, o) => Object.assign({ name, group: 'hop', hop: Object.assign({ on: true }, hop), prim: 'box', maps: [], maxObjects: 200000 }, o);
+const HOPP = (name, hop, o) => Object.assign({ name, group: 'hop', hop: Object.assign({ on: true, as: 'grow' }, hop), prim: 'box', maps: [], maxObjects: 200000 }, o);
+const HOPM = (name, hop, o) => Object.assign({ name, group: 'hop', hop: Object.assign({ as: 'maps' }, hop), maps: [], maxObjects: 200000 }, o);
 PRESETS.push(
-  HOPP('Bismuth hopper', { seed: 7, levels: 4 }),
-  HOPP('Ziggurat towers', { seed: 21, levels: 4, profile: 'ziggurat', stack: 0.65, corner: 0.35, side: 0.2, terrace: 0.3, filmBase: 140, filmLevel: 22 }),
-  HOPP('Vicsek bloom', { seed: 3, levels: 5, corner: 1, side: 0, terrace: 0, stack: 0, childScale: 0.42, scaleJitter: 0, aspectJitter: 0, ringJitter: 0, twist: 0, filmBase: 40, filmLevel: 40, filmJitter: 0 }),
-  HOPP('Skeletal hopper', { seed: 12, levels: 4, rings: 9, shell: 0.3, terrace: 0.7, twist: 4, filmBase: 160, filmLevel: 30 }),
+  HOPM('Hopper maps', { levels: 5 }),
+  HOPM('Hopper maps · twisted ziggurat', { levels: 5, profile: 'ziggurat', twist: 6, stack: 0.6, corner: 0.4, side: 0.25, filmBase: 140, filmLevel: 22 }),
+  HOPM('Hopper maps · swirled', { levels: 5, corner: 0.7, side: 0.3 }, { hopVar: { vari: 'swirl', vamt: 0.25 } }),
+  HOPP('Bismuth hopper (free growth)', { seed: 7, levels: 4 }),
+  HOPP('Ziggurat towers (free growth)', { seed: 21, levels: 4, profile: 'ziggurat', stack: 0.65, corner: 0.35, side: 0.2, terrace: 0.3, filmBase: 140, filmLevel: 22 }),
+  HOPP('Vicsek bloom (free growth)', { seed: 3, levels: 5, corner: 1, side: 0, terrace: 0, stack: 0, childScale: 0.42, scaleJitter: 0, aspectJitter: 0, ringJitter: 0, twist: 0, filmBase: 40, filmLevel: 40, filmJitter: 0 }),
+  HOPP('Skeletal hopper (free growth)', { seed: 12, levels: 4, rings: 9, shell: 0.3, terrace: 0.7, twist: 4, filmBase: 160, filmLevel: 30 }),
 );
 
 export function presetState(p) {
@@ -451,6 +456,8 @@ export function presetState(p) {
   s.maps = (p.maps || []).map(m => Object.assign({}, MAP_DEFAULT, m));
   s.rules = (p.rules || []).map(r => Object.assign({}, RULE_DEFAULT, r, { maps: r.maps.map(m => Object.assign({}, MAP_DEFAULT, m)) }));
   if (p.sg) Object.assign(s, sgStateParts(Object.assign({}, SG_DEFAULT, p.sg, { on: true }), s.maxObjects).parts);
+  if (p.hop && p.hop.as === 'maps') Object.assign(s, hopStateParts(p.hop, MAP_DEFAULT));
+  if (p.hopVar) { s.maps.forEach(m => Object.assign(m, p.hopVar)); delete s.hopVar; }
   return s;
 }
 

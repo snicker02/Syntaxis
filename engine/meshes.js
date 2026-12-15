@@ -30,9 +30,46 @@ export const PRIMS = [
   { id: 'whex',     label: 'Hex prism (edges)',   es: 'grid' },
   { id: 'wcyl',     label: 'Cylinder (edges)',    es: 'grid' },
   { id: 'wsphere',  label: 'Sphere (rings)',      es: 'grid' },
+  // a bismuth hopper crystal: square steps as a bowl or ziggurat (Steps, Height, Profile, Spiral twist in the Shape tab)
+  { id: 'hopper',   label: 'Hopper (bismuth steps)', es: 'box' },
 ];
 // the solid mesh's slot in per-shape tables (one past the primitives)
 export const SOLID_SLOT = PRIMS.length;
+
+// ---- hopper crystal primitive: R square rings; ring k is one step narrower, its top lower (bowl) or higher
+// (ziggurat), turned k·twist about Y. Fills x, z in [-½, ½]; y in [-H/2, H/2].
+export const HOP_SHAPE_DEFAULT = { steps: 6, height: 0.55, zig: false, twist: 2.5 };
+let curHop = Object.assign({}, HOP_SHAPE_DEFAULT);
+export const hopShapeOf = o => ({
+  steps: Math.max(2, Math.min(16, Math.round(+(o && o.steps) || HOP_SHAPE_DEFAULT.steps))),
+  height: Math.max(0.1, Math.min(1, +(o && o.height) || HOP_SHAPE_DEFAULT.height)),
+  zig: !!(o && o.zig), twist: Math.max(-15, Math.min(15, +(o && o.twist) || 0)),
+});
+export function setHopShape(o) { curHop = hopShapeOf(o); }
+export const getHopShape = () => curHop;
+export const hopFromState = s => hopShapeOf({ steps: s.hopSteps, height: s.hopHeight, zig: s.hopZig, twist: s.hopTwist });
+export const hopKey = () => `${curHop.steps}:${curHop.height}:${curHop.zig ? 1 : 0}:${curHop.twist}`;
+// the boxes: { c: [x, y, z], h: [hx, hy, hz] (half sizes, in the ring's turned frame), ang (radians about Y) }
+export function hopperParts(o = curHop) {
+  const R = o.steps, H = o.height, st = 0.5 / R, tw = o.twist * Math.PI / 180, out = [];
+  for (let k = 0; k < R; k++) {
+    const ang = k * tw, fit = 0.5 / (Math.abs(Math.cos(ang)) + Math.abs(Math.sin(ang))); // turned rings stay in the box
+    const a = Math.min(0.5 - k * st, k ? fit : 0.5), s2 = Math.min(st, a);
+    const top = o.zig ? -H / 2 + H * (k + 1) / R : -H / 2 + H * (1 - k / R), hy = (top + H / 2) / 2, cy = -H / 2 + hy;
+    if (k === R - 1 || a - s2 <= 1e-6) { out.push({ c: [0, cy, 0], h: [a, hy, a], ang }); continue; }
+    out.push({ c: [a - s2 / 2, cy, 0], h: [s2 / 2, hy, a], ang }, { c: [-(a - s2 / 2), cy, 0], h: [s2 / 2, hy, a], ang });
+    out.push({ c: [0, cy, a - s2 / 2], h: [a - s2, hy, s2 / 2], ang }, { c: [0, cy, -(a - s2 / 2)], h: [a - s2, hy, s2 / 2], ang });
+  }
+  return out;
+}
+// inside test in the primitive's own space
+export function insideHopper(x, y, z, o = curHop) {
+  for (const b of hopperParts(o)) {
+    const c = Math.cos(b.ang), s = Math.sin(b.ang), lx = c * x - s * z, lz = s * x + c * z; // into the ring's frame
+    if (Math.abs(lx - b.c[0]) <= b.h[0] && Math.abs(y - b.c[1]) <= b.h[1] && Math.abs(lz - b.c[2]) <= b.h[2]) return true;
+  }
+  return false;
+}
 // shapes whose geometry depends on the edge size
 export const EDGE_PRIMS = new Set(['rbox', 'cbox', 'rcyl']);
 export const EDGE_DEFAULT = 0.12;
@@ -250,6 +287,15 @@ export function buildMesh(id, detail = 16, edge = curEdge) {
       const nx = (B[1] - A[1]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[1] - A[1]), ny = (B[2] - A[2]) * (C[0] - A[0]) - (B[0] - A[0]) * (C[2] - A[2]), nz = (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]);
       const vn = [0, 1, 2].map(q => m.n[i0 * 3 + q] + m.n[i1 * 3 + q] + m.n[i2 * 3 + q]);
       if (nx * vn[0] + ny * vn[1] + nz * vn[2] < 0) { m.i[t + 1] = i2; m.i[t + 2] = i1; }
+    }
+    return m.done();
+  }
+  if (id === 'hopper') {
+    for (const b of hopperParts()) {
+      const c = Math.cos(b.ang), s = Math.sin(b.ang), T = ([x, y, z]) => [c * x + s * z, y, -s * x + c * z]; // ring frame → shape
+      const [cx, cy, cz] = b.c, [hx, hy, hz] = b.h;
+      const P = [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]].map(([i, j, k]) => T([cx + i * hx, cy + j * hy, cz + k * hz]));
+      for (const f of [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [3, 7, 6, 2], [0, 4, 7, 3], [1, 2, 6, 5]]) { m.ftri(P[f[0]], P[f[1]], P[f[2]]); m.ftri(P[f[0]], P[f[2]], P[f[3]]); }
     }
     return m.done();
   }

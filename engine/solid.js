@@ -2,7 +2,7 @@
 // Every instance is rasterised into an occupancy grid (exact inside tests per primitive), optionally
 // thickened (dilation) and smoothed (box blur), then one closed surface is extracted at iso 0.5.
 
-import { PRIMS, buildMesh, PLATE_T, sdfPrim, setEdge, getEdge, setWire, getWire, WIRE_IDS, wireSegments } from './meshes.js';
+import { PRIMS, buildMesh, PLATE_T, sdfPrim, setEdge, getEdge, setWire, getWire, WIRE_IDS, wireSegments, insideHopper, setHopShape } from './meshes.js';
 
 function convexPlanes(id) {
   const m = buildMesh(id, 8), P = [];
@@ -42,6 +42,7 @@ function insideTests() {
   };
   return PRIMS.map(p => {
     if (WIRE_IDS.includes(p.id)) return wire(p.id);
+    if (p.id === 'hopper') return (x, y, z) => insideHopper(x, y, z);
     switch (p.id) {
       case 'box': return (x, y, z) => Math.abs(x) <= .5 && Math.abs(y) <= .5 && Math.abs(z) <= .5;
       case 'plate': return (x, y, z) => Math.abs(x) <= .5 && Math.abs(y) <= PLATE_T / 2 && Math.abs(z) <= .5;
@@ -60,10 +61,11 @@ function insideTests() {
   });
 }
 
-export function buildSolid({ groups, bounds, res = 128, dilate = 0, smooth = 1, keepTiny = true, maxCells = 48e6, edge, wire }) {
+export function buildSolid({ groups, bounds, res = 128, dilate = 0, smooth = 1, keepTiny = true, maxCells = 48e6, edge, wire, hop }) {
   const t0 = Date.now();
   if (edge != null) setEdge(edge);
   if (wire != null) setWire(wire);
+  if (hop) setHopShape(hop);
   const tests = insideTests();
   const ext = [bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]];
   const longest = Math.max(ext[0], ext[1], ext[2], 1e-9);
