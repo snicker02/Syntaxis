@@ -16,7 +16,7 @@ export const HELP = [
 <li>Switch <b>Render → Renderer</b> to <i>Path traced</i> for the final look, then <b>Export → Save PNG</b>.</li>
 </ol>
 <h4>The two panels</h4>
-<p>The structure side holds <b>Structure</b>, <b>Rules</b>, <b>Maps</b>, <b>Space group</b> and the <b>Script</b>. The look side holds <b>Shape</b>, <b>Colour</b>, <b>Scene</b>, <b>Render</b>, <b>Solid</b> and <b>Export</b>. ◧ and ◨ hide either panel. On a phone the sections become tabs under the view.</p>
+<p>The structure side holds <b>Structure</b>, <b>Rules</b>, <b>Maps</b>, <b>Space group</b>, <b>Hopper crystal</b> and the <b>Script</b>. The look side holds <b>Shape</b>, <b>Colour</b>, <b>Scene</b>, <b>Render</b>, <b>Solid</b> and <b>Export</b>. ◧ and ◨ hide either panel. On a phone the sections become tabs under the view.</p>
 <p><b>🎲 Build</b> picks a new random seed and rebuilds, like Structure Synth’s Build: rules with several versions, <i>Pick one</i> and chances below 1 come out differently each press.</p>
 <p><b>✦ Variations</b> shows eight mutations of the current design; click one to adopt it and breed again. ${k('Ctrl')}+${k('Z')} / ${k('Ctrl')}+${k('Y')} undo and redo.</p>`,
   },
@@ -39,6 +39,12 @@ export const HELP = [
     html: `<p><b>Space group</b> builds the maps from one of the 230 crystallographic space groups. Each <b>seed point</b> is copied by every symmetry operation of the group, and each copy becomes a map: it keeps that copy of the seed fixed and applies the operation’s rotation or mirror, shrunk by the <b>Contraction</b>.</p>
 <p>Pick a group from the list, step with <b>‹ Prev</b> / <b>Next ›</b>, or type a number, symbol or example in <b>Find</b> (227, Fd-3m, spinel) and press ${k('Enter')}. <b>Build as</b> <i>Solid</i> grows a tree; <i>Attractor</i> runs the chaos game. Big groups have hundreds of maps, so the tree uses an evenly spaced subset that fits <b>Max objects</b>; the attractor uses them all.</p>
 <p>The <b>Unit cell</b> shows only the lengths and angles its crystal system allows. <b>Unlock</b> frees them all for distorted, less symmetric shapes. Changing anything here replaces the maps; Undo brings them back.</p>`,
+  },
+  {
+    title: 'Hopper crystals',
+    html: `<p><b>Hopper crystal</b> grows a fractal bismuth crystal (from Hopperforge) in place of the maps. Each crystal is a stack of square <b>Steps</b>: a <b>Bowl</b> steps down into a hollow middle like a real hopper, a <b>Ziggurat</b> steps up to the middle. <b>Spiral twist</b> turns each step a little against the one below; <b>Hollow walls</b> leaves only a shell under the steps.</p>
+<p>The fractal part: every crystal can grow smaller ones <b>on its corners</b>, <b>off its faces</b> (sideways, at 90°), <b>on its terraces</b> and <b>stacked on top</b>, for as many <b>Levels</b> as you set. Each slider is the chance of that kind of growth; <b>Child size</b> is how big the new crystals are.</p>
+<p><b>Oxide film</b> colours each crystal by thin-film interference in its Bi₂O₃ layer, the way real bismuth gets its gold → magenta → blue → teal. <b>Film (nm)</b> sets the first crystal's oxide thickness; each level and each step gets thicker. Use <b>Metal</b> and the path tracer for real reflections. Script: <code>set hopper { levels 5 profile ziggurat … }</code>. <b>Back to maps</b> turns it off; the maps were kept.</p>`,
   },
   {
     title: 'Maps & variations',

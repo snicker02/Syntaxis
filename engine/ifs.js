@@ -19,6 +19,7 @@ import { addDetail } from './gizmo.js';
 import { affIdentity, affMul, affFromMap, affFromParams, affSize, hexToRgb, rgbToHsv, hsvToRgb, mulberry32, placeAff } from './math.js';
 import { PRIMS, PRIM_INDEX, PLATE_T } from './meshes.js';
 import { compileVar } from './variations.js';
+import { growHoppers, hopperBoxes, filmColour, HOP_DEFAULT } from './hopper.js';
 
 // Material codes stored in each instance's last slot (0 = default: shape table / global finish).
 export const MATERIALS = [['inherit', 'Default'], ['matte', 'Matte'], ['glossy', 'Glossy'], ['metal', 'Metal'], ['mirror', 'Mirror'], ['glass', 'Glass'], ['glow', 'Glow (emissive)']];
@@ -88,7 +89,8 @@ export function generate(st) {
   const t0 = performance.now();
   const buckets = PRIMS.map(() => new Bucket());
   const res = { groups: null, count: 0, levels: 0, truncated: false, ms: 0, bounds: null, note: '' };
-  if (st.mode === 'chaos') {
+  if (st.hop && st.hop.on) hopper(st, buckets, res); // a hopper crystal replaces the maps
+  else if (st.mode === 'chaos') {
     if (!st.maps.some(m => m.on)) res.note = 'No maps enabled'; else chaos(st, buckets, res);
   } else tree(st, buckets, res);
   res.groups = buckets.map(b => b.out());
@@ -102,6 +104,27 @@ export function generate(st) {
   res.bounds = st.mode === 'chaos' ? robustBounds(res.groups) : computeBounds(res.groups);
   res.ms = performance.now() - t0;
   return res;
+}
+
+// Hopper crystal (engine/hopper.js): boxes of every ring of every hopper, coloured by oxide film, level or base.
+const HOP_PRIMS = new Set(['box', 'rbox', 'cbox']);
+function hopper(st, buckets, res) {
+  const p = Object.assign({}, HOP_DEFAULT, st.hop);
+  const G = growHoppers(p, Math.max(1000, st.maxObjects || 200000));
+  const prim = PRIM_INDEX[HOP_PRIMS.has(st.prim) ? st.prim : 'box'], B = buckets[prim];
+  const mat = Math.max(0, MATERIALS.findIndex(m => m[0] === p.material));
+  const lut = p.colour === 'level' ? gradLut(st) : null, base = hexToRgb(st.base || '#ffffff'), tmp = [0, 0, 0];
+  const L = Math.max(1, (p.levels | 0) - 1);
+  const colourOf = (h, k) => p.colour === 'film' ? filmColour(h.film + k * (+p.filmRing || 0))
+    : p.colour === 'level' ? lutAt(lut, h.level / L, tmp).slice() : base;
+  const sz = +st.primScale || 1;
+  hopperBoxes(G, (M, r, g, b) => {
+    if (sz !== 1) for (let i = 0; i < 9; i++) M[i] *= sz;
+    B.push(M, r, g, b, mat);
+  }, colourOf);
+  res.levels = G.hoppers.reduce((m, h) => Math.max(m, h.level + 1), 0);
+  res.truncated = G.truncated;
+  res.info = `${G.hoppers.length} hopper crystals`;
 }
 
 // Image of the frame's sphere (centre M.t, radius ½·size) under inversion in sphere (c, R).

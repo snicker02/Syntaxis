@@ -435,6 +435,15 @@ PRESETS.push(
   SGP('I4₁/a · glide planes (flame)', { n: 88, seeds: 1, seed: 1, s: .35, as: 'chaos' }, { chaosRender: 'flame', chaosN: 300000, chaosSize: .01, prim: 'octa', base: '#ff6fc8', end: '#3db6ff' }),
 );
 
+// Hopper crystals: a fractal bismuth hopper crystal (engine/hopper.js, from Hopperforge) instead of maps.
+const HOPP = (name, hop, o) => Object.assign({ name, group: 'hop', hop: Object.assign({ on: true }, hop), prim: 'box', maps: [], maxObjects: 200000 }, o);
+PRESETS.push(
+  HOPP('Bismuth hopper', { seed: 7, levels: 4 }),
+  HOPP('Ziggurat towers', { seed: 21, levels: 4, profile: 'ziggurat', stack: 0.65, corner: 0.35, side: 0.2, terrace: 0.3, filmBase: 140, filmLevel: 22 }),
+  HOPP('Vicsek bloom', { seed: 3, levels: 5, corner: 1, side: 0, terrace: 0, stack: 0, childScale: 0.42, scaleJitter: 0, aspectJitter: 0, ringJitter: 0, twist: 0, filmBase: 40, filmLevel: 40, filmJitter: 0 }),
+  HOPP('Skeletal hopper', { seed: 12, levels: 4, rings: 9, shell: 0.3, terrace: 0.7, twist: 4, filmBase: 160, filmLevel: 30 }),
+);
+
 export function presetState(p) {
   const s = JSON.parse(JSON.stringify(STATE_DEFAULT));
   Object.assign(s, JSON.parse(JSON.stringify(p)));
