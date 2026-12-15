@@ -149,15 +149,19 @@ float hitPrim(float id, vec3 ro, vec3 rd, out vec3 n){
     float L = length(rd); vec3 d = rd / L, inv = safeInv(rd);
     vec3 a0 = (vec3(-0.5) - ro) * inv, a1 = (vec3(0.5) - ro) * inv, mn = min(a0, a1), mx = max(a0, a1);
     float sT = max(max(max(mn.x, mn.y), mn.z), uEps) * L, se = min(min(mx.x, mx.y), mx.z) * L;
-    for (int i = 0; i < 96; i++) {
+    // a ray that starts inside (glass, after refracting in) marches on -sdf to find its way out; it first steps off
+    // the surface it just crossed, or it would 'hit' it again at once and stay trapped (glass rendered black)
+    float sg = sdfPrim(id, ro + d * sT) < 0.0 ? -1.0 : 1.0;
+    if (sg < 0.0) sT += 4e-4;
+    for (int i = 0; i < 128; i++) {
       vec3 p = ro + d * sT;
-      float dist = sdfPrim(id, p);
+      float dist = sg * sdfPrim(id, p);
       if (dist < 2e-5) {
         vec2 h = vec2(1e-4, -1e-4);
         n = h.xyy * sdfPrim(id, p + h.xyy) + h.yyx * sdfPrim(id, p + h.yyx) + h.yxy * sdfPrim(id, p + h.yxy) + h.xxx * sdfPrim(id, p + h.xxx);
         return sT / L;
       }
-      sT += dist;
+      sT += max(dist, 1e-5);
       if (sT > se) break;
     }
     return -1.0;
@@ -202,11 +206,14 @@ float hitPrim(float id, vec3 ro, vec3 rd, out vec3 n){
     vec3 a0 = (vec3(-0.5,-0.15,-0.5) - ro) * inv, a1 = (vec3(0.5,0.15,0.5) - ro) * inv;
     vec3 mn = min(a0, a1), mx = max(a0, a1);
     float s = max(max(max(mn.x, mn.y), mn.z), uEps) * L, se = min(min(mx.x, mx.y), mx.z) * L;
-    for (int i = 0; i < 64; i++) {
+    vec3 p0 = ro + d * s; // starting inside (glass): march out on -sdf, after stepping off the surface just crossed
+    float sg = length(vec2(length(p0.xz) - 0.35, p0.y)) - 0.15 < 0.0 ? -1.0 : 1.0;
+    if (sg < 0.0) s += 4e-4;
+    for (int i = 0; i < 96; i++) {
       vec3 p = ro + d * s;
-      float dist = length(vec2(length(p.xz) - 0.35, p.y)) - 0.15;
+      float dist = sg * (length(vec2(length(p.xz) - 0.35, p.y)) - 0.15);
       if (dist < 1e-4) { vec2 q = normalize(p.xz) * 0.35; n = p - vec3(q.x, 0.0, q.y); return s / L; }
-      s += dist;
+      s += max(dist, 1e-5);
       if (s > se) break;
     }
     return -1.0;
