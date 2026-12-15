@@ -543,6 +543,10 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.8.4**: **no more stale modules after an update.** The engine and UI modules were loaded without a version, so a
+  browser could run a new main.js with an old cached pathtracer.js — v2.8.1 could still run 2.8.0's heavy hopper shader,
+  which froze Windows' D3D shader compiler. An import map now gives every module the version. The page also explains
+  what to do when the browser has switched WebGL off.
 - **2.8.3**: **automatic GPU load.** The path tracer times every band it draws and splits the image into more, smaller
   bands as soon as one takes over ~0.1 s (and merges them again when they come back fast). It starts cautious, so the
   first frames are small too. No single GPU burst should get near the ~2 s after which Windows resets the card.

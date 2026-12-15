@@ -76,4 +76,4 @@ function start() {
   $('top').style.display = 'none'; $('main').style.display = 'none';
   kit.syncHistory();
 }
-(function wait(n) { if (window.syntaxisKit || n > 400) start(); else setTimeout(() => wait(n + 1), 25); })(0);
+(function wait(n) { if (window.syntaxisKit) start(); else if (n < 400) setTimeout(() => wait(n + 1), 25); })(0); // no kit if the app couldn't start (e.g. no WebGL): its own error stays visible
