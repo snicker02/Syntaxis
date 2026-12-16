@@ -26,7 +26,7 @@ import { SPACE_GROUPS, SG_DEFAULT, SG_CELL_KEYS, findSpaceGroup, sgLabel, sgSymb
 import { HOP_DEFAULT, HOP_PROFILES, HOP_COLOURS, hopStateParts } from './engine/hopper.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.8.5';
+const VERSION = '2.8.6';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -2199,14 +2199,25 @@ function buildSG() {
 let hopDraft = null;
 const hopCur = () => (st.hop ? st.hop : (hopDraft || (hopDraft = Object.assign({}, HOP_DEFAULT, { as: 'maps' }))));
 const hopAs = () => hopCur().as || (st.hop && st.hop.on ? 'grow' : 'maps');
-function applyHopMaps(fit = false) {
+// keepHop: called from a Hopper slider being dragged or wheel-scrolled — rewrite the maps and regenerate now, but
+// leave the Hopper section's controls in place (rebuilding them would swap out the very field being scrolled) and
+// rebuild the other sections once the changes pause.
+let hopRebuildT = 0;
+function applyHopMaps(fit = false, keepHop = false) {
   const parts = hopStateParts(hopCur(), MAP_DEFAULT);
   Object.assign(st, parts);
   const mat = parts.hop.material, cur = R.shapeMat[PRIM_INDEX.hopper];
   if ((!cur || cur === 'default') && ['matte', 'glossy', 'metal', 'mirror', 'glass', 'glow'].includes(mat)) { R.shapeMat[PRIM_INDEX.hopper] = mat; lsSet('render', R); }
   if (!st.name || st.name === 'Untitled' || !/hopper|bismuth/i.test(st.name)) st.name = 'Hopper crystal';
   sel = 0; selRule = 0; scriptDirty = false;
-  buildAll(); regen(fit); syncScript();
+  if (!keepHop) { buildAll(); regen(fit); syncScript(); return; }
+  regen(fit);
+  clearTimeout(hopRebuildT);
+  hopRebuildT = setTimeout(() => {
+    syncers.length = 0; renderer.setPlanes(R.planes);
+    buildStructure(); buildRules(); buildMaps(); buildSG(); buildShape(); buildColour(); buildScene(); buildRender(); buildSolidSec(); buildExport();
+    buildTabs(); syncScript();
+  }, 350);
 }
 function hopGrow(on) {
   if (on) {
@@ -2244,7 +2255,7 @@ function buildHopper() {
     }
   }
   if (!made && !grow) return;
-  const kind = grow ? 'regen' : 'none', after = grow ? undefined : () => applyHopMaps(false);
+  const kind = grow ? 'regen' : 'none', after = grow ? undefined : () => applyHopMaps(false, true);
   const sl = (k, lab, lo, hi, stp, o = {}) => slider(b, H, k, lab, lo, hi, stp, kind, Object.assign({ after }, o));
   const se = (k, lab, opts, o = {}) => select(b, H, k, lab, opts, kind, grow ? null : () => applyHopMaps(false), o);
   if (grow) sl('seed', 'Seed', 1, 9999, 1, { int: true });
