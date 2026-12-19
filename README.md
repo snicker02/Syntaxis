@@ -166,6 +166,25 @@ The **Hopper crystal** section makes fractal bismuth hopper crystals (ported fro
 - Script: `set hopper { levels 5 profile ziggurat twist 4 … }` (any setting that differs from the default).
   Presets: **Structure → Preset → Hopper crystals (bismuth)**.
 
+## Isometric sculptures
+
+The **Isometric** section builds sculptures from square bars that run only along the three cube axes — the way welded
+steel "impossible" sculptures are made — in place of the maps (they are kept; **Back to maps** returns to them).
+Each straight run is one box, lengthened by the bar width so the corners close up solid.
+
+- **◇ Isometric view** looks straight down the cube diagonal, orthographic. The three axes then sit 120° apart, a
+  cube's Petrie polygon (the six edges that miss two opposite corners) reads as a flat regular hexagon, and bars that
+  pass in front of or behind each other seem to interlock. Loading an isometric preset switches to it.
+- **Hexagon rings:** that six-edge cube loop as a frame; rings 1–3 are pushed out along the three axes by **Offset**
+  (less than **Ring size** interlocks them), 4–6 and 7–9 further out with alternating handedness.
+- **Symmetric lattice walk:** a random path (Steps, Longest run, Seed), repeated by the 3-fold turn about the
+  diagonal, and optionally the point mirror for 6-fold.
+- **Fractal lattice curve:** a hexagon, square or single bar whose every edge is replaced by a motif (F forward,
+  U/D up/down, L/R left/right), level after level; the motif's up direction turns 90° each level so it goes 3D.
+- **Bar width**, **Colour by** (base colour, the gradient across the three directions, or along the paths) and
+  **Material** (Metal by default — path trace it with a little Roughness for brushed steel).
+- Script: `set iso { pattern walk steps 20 sym 6 … }`. Presets: **Structure → Preset → Isometric sculptures**.
+
 ## Primitives
 Box, sphere, cylinder, cone, torus, tetrahedron, octahedron, icosahedron, frame (cube edges), plate, and the edge shapes:
 **Rounded box**, **Bevelled box**, **Rounded cylinder**, **Capsule**, **Hex prism** and **Wedge** (a ramp). **Edge size** (Shape tab)
@@ -543,6 +562,10 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.9.0**: **Isometric sculptures** — a new section that builds square-bar lattice sculptures (like welded steel
+  "impossible" pieces) in place of the maps: interlocked **hexagon rings**, **symmetric lattice walks** and **fractal
+  lattice curves**, all on the three cube axes, plus an **Isometric view** (orthographic, down the cube diagonal).
+  Six presets; `set iso { … }` in scripts.
 - **2.8.6**: Hopper section sliders (Build as: Maps) work with the mouse wheel and dragging again. Each change rebuilt the
   whole panel, replacing the field under the pointer after the first step; now the maps update live and the other
   sections refresh once you pause.

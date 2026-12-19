@@ -19,6 +19,7 @@ import { STATE_DEFAULT, MAP_DEFAULT, RULE_DEFAULT } from './presets.js';
 import { PRIMS } from './meshes.js';
 import { VARIATIONS, VAR_BY_ID } from './ifs.js';
 import { HOP_DEFAULT } from './hopper.js';
+import { ISO_DEFAULT } from './iso.js';
 
 const PRIM_IDS = PRIMS.map(p => p.id);
 const MATS = ['inherit', 'matte', 'glossy', 'metal', 'mirror', 'glass', 'glow'];
@@ -94,6 +95,11 @@ export function serialize(st) {
   if (st.jitR || st.jitS) L.push(`set jitter ${fmt(st.jitR || 0)} ${fmt(st.jitS || 0)}`);
   if (st.pool && st.pool !== 'randomhue') L.push('set colorpool ' + st.pool);
   if (st.grad && st.grad.stops && st.grad.stops.length) L.push(`set gradient "${String(st.grad.name || 'gradient').replace(/"/g, "'")}" ${st.grad.stops.map(([t, c]) => `${fmt(t)} ${c}`).join('  ')}`);
+  if (st.iso && st.iso.on) { // isometric sculpture: every setting that differs from the default
+    const I = Object.assign({}, ISO_DEFAULT, st.iso);
+    const kv = Object.keys(ISO_DEFAULT).filter(k => k !== 'on' && I[k] !== ISO_DEFAULT[k]).map(k => `${k.toLowerCase()} ${typeof I[k] === 'number' ? fmt(I[k]) : I[k]}`);
+    L.push(`set iso { ${kv.join(' ')}${kv.length ? ' ' : ''}}`);
+  }
   if (st.hop && st.hop.on) { // hopper crystal: every setting that differs from the default
     const H = Object.assign({}, HOP_DEFAULT, st.hop);
     const kv = Object.keys(HOP_DEFAULT).filter(k => k !== 'on' && H[k] !== HOP_DEFAULT[k]).map(k => `${k.toLowerCase()} ${typeof H[k] === 'number' ? fmt(H[k]) : H[k]}`);
@@ -254,6 +260,21 @@ export function parse(src, prev) {
           const v = String(next() || '').toLowerCase();
           if (!/^(randomhue|randomrgb|greyscale|grayscale|list:\S+)$/.test(v)) fail('set colorpool: randomhue, randomrgb, greyscale or list:#hex,#hex,…', l);
           st.pool = v === 'grayscale' ? 'greyscale' : v;
+          continue;
+        }
+        if (key === 'iso') { // set iso { pattern walk steps 20 sym 6 … }   an isometric lattice sculpture instead of the maps
+          if (next() !== '{') fail('iso: expected "{"', l);
+          const I = Object.assign({}, ISO_DEFAULT, { on: true }), KEYS = Object.keys(ISO_DEFAULT).filter(k => k !== 'on');
+          while (peek() != null && peek() !== '}') {
+            const raw = String(next()), k = KEYS.find(q => q.toLowerCase() === raw.toLowerCase()), v = next();
+            if (!k) fail('iso: unknown setting ' + raw + ' (' + KEYS.map(q => q.toLowerCase()).join(', ') + ')', l);
+            if (v == null) fail('iso: missing value for ' + raw, l);
+            if (typeof ISO_DEFAULT[k] === 'number') { const x = +v; if (!isFinite(x)) fail(`iso ${raw}: expected a number`, l); I[k] = x; }
+            else if (typeof ISO_DEFAULT[k] === 'boolean') I[k] = v === true || /^(1|true|on|yes)$/i.test(String(v));
+            else I[k] = String(v);
+          }
+          if (next() !== '}') fail('iso: expected "}"', l);
+          st.iso = I;
           continue;
         }
         if (key === 'hopper') { // set hopper { levels 5 profile bowl … }   a bismuth hopper crystal instead of the maps
