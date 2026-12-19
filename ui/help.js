@@ -41,6 +41,10 @@ export const HELP = [
 <p>The <b>Unit cell</b> shows only the lengths and angles its crystal system allows. <b>Unlock</b> frees them all for distorted, less symmetric shapes. Changing anything here replaces the maps; Undo brings them back.</p>`,
   },
   {
+    title: 'Isometric sculptures',
+    html: `<p><b>Isometric</b> builds square-bar sculptures on the cube lattice in place of the maps: <b>Hexagon rings</b> (cube loops that read as hexagons, offset so they interlock), a <b>Symmetric lattice walk</b> (a random path repeated around the cube diagonal, 3- or 6-fold) or a <b>Fractal lattice curve</b> (every edge replaced by a small motif, level after level). <b>◇ Isometric view</b> looks straight down the diagonal in orthographic, where the axes sit 120° apart and the bars seem to interlock. Metal plus the path tracer gives the welded-steel look. Script: <code>set iso { … }</code>.</p>`,
+  },
+  {
     title: 'Hopper crystals',
     html: `<p><b>Hopper crystal</b> makes fractal bismuth crystals (from Hopperforge). <b>Build as: Maps</b> writes one map per growth rule using the <b>Hopper</b> shape, so you can edit the maps, add variations and use rules; its oxide-film colours go into the gradient, which any Iris gradient can replace. <b>Free growth</b> is the original random grower, in place of the maps. Each crystal is a stack of square <b>Steps</b>: a <b>Bowl</b> steps down into a hollow middle like a real hopper, a <b>Ziggurat</b> steps up to the middle. <b>Spiral twist</b> turns each step a little against the one below; <b>Hollow walls</b> leaves only a shell under the steps.</p>
 <p>The fractal part: every crystal can grow smaller ones <b>on its corners</b>, <b>off its faces</b> (sideways, at 90°), <b>on its terraces</b> and <b>stacked on top</b>, for as many <b>Levels</b> as you set. Each slider is the chance of that kind of growth; <b>Child size</b> is how big the new crystals are.</p>

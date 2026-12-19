@@ -24,9 +24,10 @@ import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { SPACE_GROUPS, SG_DEFAULT, SG_CELL_KEYS, findSpaceGroup, sgLabel, sgSymbol, sgCell } from './engine/spacegroups.js';
 import { HOP_DEFAULT, HOP_PROFILES, HOP_COLOURS, hopStateParts } from './engine/hopper.js';
+import { ISO_DEFAULT, ISO_PATTERNS, ISO_MOTIFS, ISO_BASES, ISO_COLOURS } from './engine/iso.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.8.6';
+const VERSION = '2.9.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -84,6 +85,7 @@ function sanitize(s) {
   o.giz = Object.assign({}, GIZ_DEFAULT, s.giz || {});
   if (s.sg) o.sg = Object.assign({}, SG_DEFAULT, s.sg);
   if (s.hop) o.hop = Object.assign({}, HOP_DEFAULT, s.hop);
+  if (s.iso) o.iso = Object.assign({}, ISO_DEFAULT, s.iso);
   if (o.mode === 'graph' && !o.rules.length) o.rules = rulesFromMaps(o);
   return o;
 }
@@ -676,7 +678,8 @@ function body(id) { const b = $(id).querySelector('.body'); b.innerHTML = ''; re
 const primOpts = (inherit) => [...(inherit ? [['inherit', 'Inherit']] : []), ...PRIMS.map(p => [p.id, p.label])];
 const randColor = () => '#' + Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0');
 
-function loadState(s, fit = true) { st = sanitize(s); sel = 0; selRule = 0; scriptDirty = false; scriptHold = false; buildAll(); regen(fit); }
+function loadState(s, fit = true) { st = sanitize(s); sel = 0; selRule = 0; scriptDirty = false; scriptHold = false; if (fit && st.iso && st.iso.on) isoView(false);
+  buildAll(); regen(fit); }
 
 // Everything back to factory settings: structure, render, scene planes, materials, camera. UI choices
 // (theme, panel visibility, confirm mode, open tab) are kept. The structure change is an undo step.
@@ -698,7 +701,7 @@ function buildStructure() {
   const b = body('sec-structure');
   const pr = el('div', 'row wide'); pr.append(el('span', 'lab', 'Preset'));
   const ps = el('select'); ps.append(new Option('— choose —', ''));
-  const groups = [['Start', p => p.group === 'start'], ['Tree', p => !p.group && !p.mode && p.pick !== 'one'], ['Tentacles & vines (random walk)', p => !p.mode && p.pick === 'one'], ['Graph (multi-rule)', p => p.mode === 'graph'], ['Chaos game', p => p.mode === 'chaos'], ['Space groups', p => p.group === 'sg'], ['Hopper crystals (bismuth)', p => p.group === 'hop']];
+  const groups = [['Start', p => p.group === 'start'], ['Tree', p => !p.group && !p.mode && p.pick !== 'one'], ['Tentacles & vines (random walk)', p => !p.mode && p.pick === 'one'], ['Graph (multi-rule)', p => p.mode === 'graph'], ['Chaos game', p => p.mode === 'chaos'], ['Space groups', p => p.group === 'sg'], ['Hopper crystals (bismuth)', p => p.group === 'hop'], ['Isometric sculptures', p => p.group === 'iso']];
   for (const [label, test] of groups) {
     const og = document.createElement('optgroup'); og.label = label;
     PRESETS.forEach((p, i) => { if (test(p)) og.append(new Option(p.name, i)); });
@@ -989,6 +992,7 @@ function mountTriBox(parent) {
 function buildMaps() {
   let b = body('sec-maps');
   if (st.hop && st.hop.on) b.append(el('div', 'note warn', 'A <b>hopper crystal</b> is growing in place of the maps (Hopper section). The maps are kept; turn the hopper off to use them again.'));
+  if (st.iso && st.iso.on) b.append(el('div', 'note warn', 'An <b>isometric sculpture</b> is built in place of the maps (Isometric section). The maps are kept; turn it off to use them again.'));
   const maps = curMaps();
   if (sel >= maps.length) sel = Math.max(0, maps.length - 1);
   if (st.mode === 'graph') b.append(el('div', 'note', `Maps of rule <b>${st.rules[selRule].name}</b>`));
@@ -2206,6 +2210,7 @@ let hopRebuildT = 0;
 function applyHopMaps(fit = false, keepHop = false) {
   const parts = hopStateParts(hopCur(), MAP_DEFAULT);
   Object.assign(st, parts);
+  if (st.iso) st.iso.on = false;
   const mat = parts.hop.material, cur = R.shapeMat[PRIM_INDEX.hopper];
   if ((!cur || cur === 'default') && ['matte', 'glossy', 'metal', 'mirror', 'glass', 'glow'].includes(mat)) { R.shapeMat[PRIM_INDEX.hopper] = mat; lsSet('render', R); }
   if (!st.name || st.name === 'Untitled' || !/hopper|bismuth/i.test(st.name)) st.name = 'Hopper crystal';
@@ -2222,6 +2227,7 @@ function applyHopMaps(fit = false, keepHop = false) {
 function hopGrow(on) {
   if (on) {
     st.hop = Object.assign({}, HOP_DEFAULT, hopCur(), { on: true, as: 'grow' });
+    if (st.iso) st.iso.on = false;
     if (!['box', 'rbox', 'cbox'].includes(st.prim)) st.prim = 'box';
     if (!st.name || st.name === 'Untitled' || !/hopper/i.test(st.name)) st.name = 'Hopper crystal';
   } else if (st.hop) { hopDraft = Object.assign({}, st.hop, { on: false }); delete st.hop; }
@@ -2284,6 +2290,61 @@ function buildHopper() {
   if (H().colour === 'level') b.append(el('div', 'note', 'Pick the gradient in <b>Colour</b> (Iris gradients included); it runs from the first level to the last.'));
   if (grow) select(b, H, 'material', 'Material', MATERIALS, 'regen');
   else b.append(el('div', 'note', 'Material: Shape → By shape → Hopper (set to Metal when the maps were made).'));
+}
+
+// ------------------------------------------------------------------ isometric sculptures
+// engine/iso.js: square bars along the three cube axes only, built in place of the maps. The Isometric view looks down
+// the cube diagonal (orthographic), where the axes are 120° apart and the pieces seem to interlock.
+let isoDraft = null;
+const isoCur = () => (st.iso ? st.iso : (isoDraft || (isoDraft = Object.assign({}, ISO_DEFAULT))));
+function isoView(fitNow = true) { // fitNow false: a regen(fit) is on its way and will frame it
+  Object.assign(renderer.cam, { yaw: Math.PI / 4, pitch: Math.asin(1 / Math.sqrt(3)), ortho: true });
+  dirty = camDirty = true;
+  if (fitNow) { renderer.fit(); syncers.forEach(f => f()); }
+}
+function isoOn(on) {
+  if (on) {
+    st.iso = Object.assign({}, ISO_DEFAULT, isoCur(), { on: true });
+    if (st.hop) st.hop.on = false;
+    if (!['box', 'rbox', 'cbox'].includes(st.prim)) st.prim = 'box';
+    if (!st.name || st.name === 'Untitled' || !/iso/i.test(st.name)) st.name = 'Isometric sculpture';
+  } else if (st.iso) { isoDraft = Object.assign({}, st.iso, { on: false }); delete st.iso; }
+  scriptDirty = false;
+  if (on) isoView(false);
+  buildAll(); regen(true); syncScript();
+}
+function buildIso() {
+  const b = body('sec-iso'), on = !!(st.iso && st.iso.on), I = isoCur;
+  b.append(el('div', 'note', '<b>Isometric sculptures</b>: square bars along the three cube axes only, like welded “impossible” steel sculptures. In the <b>Isometric view</b> (looking down the cube diagonal) the axes sit 120° apart, cube loops read as flat hexagons and the bars seem to interlock.'));
+  const bt = el('div', 'btns'); b.append(bt);
+  if (!on) { button(bt, 'Build an isometric sculpture', () => isoOn(true), 'Builds in place of the maps (they are kept)').classList.add('primary'); return; }
+  button(bt, '◇ Isometric view', isoView, 'Look straight down the cube diagonal, orthographic');
+  button(bt, '🎲 New seed', () => { st.iso.seed = 1 + Math.floor(Math.random() * 9999); syncers.forEach(f => f()); onChange('regen'); });
+  button(bt, 'Back to maps', () => isoOn(false), 'Turn the sculpture off; the maps come back');
+  const sl = (k, lab, lo, hi, stp, o = {}) => slider(b, I, k, lab, lo, hi, stp, 'regen', o);
+  select(b, I, 'pattern', 'Pattern', ISO_PATTERNS, 'regen', () => buildIso(), { title: 'Hexagon rings: cube loops that read as hexagons, offset so they interlock. Lattice walk: a random path repeated around the diagonal. Fractal: every edge of a loop replaced by a small lattice motif, level after level' });
+  const pat = I().pattern;
+  if (pat === 'rings') {
+    sl('size', 'Ring size', 1, 16, 1, { int: true, title: 'Cube side of each loop, in lattice steps' });
+    sl('count', 'Rings', 1, 9, 1, { int: true, title: 'Rings 1–3 are pushed out along the three axes; 4–6 and 7–9 go further, alternating handedness' });
+    sl('offset', 'Offset', 0, 12, 1, { int: true, title: 'How far each ring is pushed out; less than the ring size makes them interlock' });
+    check(b, I, 'flip', 'Mirror the loops', 'regen');
+  } else if (pat === 'walk') {
+    sl('seed', 'Seed', 1, 9999, 1, { int: true });
+    sl('steps', 'Steps', 2, 60, 1, { int: true, title: 'Turns in the random path' });
+    sl('maxRun', 'Longest run', 1, 8, 1, { int: true, title: 'Each straight run is 1 to this many lattice steps' });
+    select(b, I, 'sym', 'Symmetry', [[1, 'None'], [3, '3-fold (turn about the diagonal)'], [6, '6-fold (+ point mirror)']], 'regen');
+  } else {
+    select(b, I, 'base', 'Start from', ISO_BASES, 'regen');
+    select(b, I, 'motif', 'Motif', ISO_MOTIFS, 'regen', null, { title: 'What every edge becomes: F forward, U/D up/down, L/R left/right (one step each); the up direction turns 90° every level so the curve goes 3D' });
+    sl('levels', 'Levels', 0, 4, 1, { int: true, title: 'Times every edge is replaced by the motif' });
+    select(b, I, 'sym', 'Symmetry', [[1, 'None'], [3, '3-fold'], [6, '6-fold']], 'regen');
+    check(b, I, 'flip', 'Mirror the loop', 'regen');
+  }
+  sl('bar', 'Bar width', 0.05, 0.9, 0.01, { title: 'Bar thickness as a fraction of one lattice step (the smallest step for fractals)' });
+  select(b, I, 'colour', 'Colour by', ISO_COLOURS, 'regen', null, { title: 'Base colour, or the Colour section’s (Iris) gradient across the three directions or along the paths' });
+  select(b, I, 'material', 'Material', MATERIALS, 'regen');
+  b.append(el('div', 'note', 'Brushed steel look: Material Metal, path tracer, a little Roughness. The shape is Box, Rounded box or Bevelled box (Shape section).'));
 }
 
 function buildScriptSec() {
@@ -2428,7 +2489,7 @@ $('varclose').addEventListener('click', () => { $('vardlg').hidden = true; });
 function buildAll() {
   syncers.length = 0;
   renderer.setPlanes(R.planes);
-  buildStructure(); buildRules(); buildMaps(); buildSG(); buildHopper(); buildShape(); buildColour(); buildScene(); buildRender(); buildSolidSec(); buildExport();
+  buildStructure(); buildRules(); buildMaps(); buildSG(); buildHopper(); buildIso(); buildShape(); buildColour(); buildScene(); buildRender(); buildSolidSec(); buildExport();
   buildTabs();
 }
 
@@ -2448,7 +2509,7 @@ function buildTabs() {
   });
 }
 // Desktop: Structure/Rules/Maps/Script live in the right panel (#leftside, placed right by CSS order). Phone: every section joins the one tab strip.
-const LEFT_IDS = ['sec-structure', 'sec-rules', 'sec-maps', 'sec-map', 'sec-sg', 'sec-hopper', 'sec-script'];
+const LEFT_IDS = ['sec-structure', 'sec-rules', 'sec-maps', 'sec-map', 'sec-sg', 'sec-hopper', 'sec-iso', 'sec-script'];
 function placeSections() {
   const panel = $('panel'), lp = $('leftpanel');
   if (document.body.classList.contains('tabbed')) { const first = panel.firstElementChild; LEFT_IDS.forEach(id => panel.insertBefore($(id), first)); }

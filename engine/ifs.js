@@ -20,6 +20,7 @@ import { affIdentity, affMul, affFromMap, affFromParams, affSize, hexToRgb, rgbT
 import { PRIMS, PRIM_INDEX, PLATE_T } from './meshes.js';
 import { compileVar } from './variations.js';
 import { growHoppers, hopperBoxes, filmColour, HOP_DEFAULT } from './hopper.js';
+import { isoPaths, isoBars, ISO_DEFAULT } from './iso.js';
 
 // Material codes stored in each instance's last slot (0 = default: shape table / global finish).
 export const MATERIALS = [['inherit', 'Default'], ['matte', 'Matte'], ['glossy', 'Glossy'], ['metal', 'Metal'], ['mirror', 'Mirror'], ['glass', 'Glass'], ['glow', 'Glow (emissive)']];
@@ -89,7 +90,8 @@ export function generate(st) {
   const t0 = performance.now();
   const buckets = PRIMS.map(() => new Bucket());
   const res = { groups: null, count: 0, levels: 0, truncated: false, ms: 0, bounds: null, note: '' };
-  if (st.hop && st.hop.on) hopper(st, buckets, res); // a hopper crystal replaces the maps
+  if (st.iso && st.iso.on) isoSculpture(st, buckets, res); // an isometric lattice sculpture replaces the maps
+  else if (st.hop && st.hop.on) hopper(st, buckets, res); // a hopper crystal replaces the maps
   else if (st.mode === 'chaos') {
     if (!st.maps.some(m => m.on)) res.note = 'No maps enabled'; else chaos(st, buckets, res);
   } else tree(st, buckets, res);
@@ -104,6 +106,39 @@ export function generate(st) {
   res.bounds = st.mode === 'chaos' ? robustBounds(res.groups) : computeBounds(res.groups);
   res.ms = performance.now() - t0;
   return res;
+}
+
+// Isometric lattice sculpture (engine/iso.js): one box per straight run of square bar, lengthened by the bar width
+// at both ends so the corners close up solid; scaled so the whole piece spans about 2 units.
+function isoSculpture(st, buckets, res) {
+  const p = Object.assign({}, ISO_DEFAULT, st.iso);
+  const bars = isoBars(isoPaths(p));
+  if (!bars.length) { res.note = 'Nothing to draw'; return; }
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const b of bars) for (const q of [b.a, b.b]) for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], q[i]); hi[i] = Math.max(hi[i], q[i]); }
+  const ext = Math.max(1, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]), u = 2 / ext, c = lo.map((v, i) => (v + hi[i]) / 2);
+  // bar width: a fraction of the smallest lattice step used (fractal curves get thinner as they get finer)
+  let minRun = Infinity; for (const b of bars) minRun = Math.min(minRun, Math.abs(b.b[0] - b.a[0]) + Math.abs(b.b[1] - b.a[1]) + Math.abs(b.b[2] - b.a[2]));
+  const unit = p.pattern === 'fractal' ? Math.max(1, minRun) : 1, w = Math.max(0.02, Math.min(0.95, +p.bar || 0.3)) * unit * u;
+  const prim = PRIM_INDEX[['box', 'rbox', 'cbox'].includes(st.prim) ? st.prim : 'box'], B = buckets[prim];
+  const mat = Math.max(0, MATERIALS.findIndex(m => m[0] === p.material));
+  const lut = p.colour === 'single' ? null : gradLut(st), base = hexToRgb(st.base || '#cfd3d8'), tmp = [0, 0, 0];
+  const M = new Float64Array(12);
+  const cap = Math.max(1000, st.maxObjects || 200000);
+  let n = 0;
+  for (const b of bars) {
+    if (n >= cap) { res.truncated = true; break; }
+    const col = p.colour === 'axis' ? lutAt(lut, b.axis / 2, tmp) : p.colour === 'path' ? lutAt(lut, b.t, tmp) : base;
+    M.fill(0);
+    for (let i = 0; i < 3; i++) {
+      const a0 = Math.min(b.a[i], b.b[i]), a1 = Math.max(b.a[i], b.b[i]);
+      const size = (a1 - a0) * u + w;
+      M[i * 3 + i] = size; M[9 + i] = ((a0 + a1) / 2 - c[i]) * u;
+    }
+    B.push(M, col[0], col[1], col[2], mat); n++;
+  }
+  res.levels = 1;
+  res.info = `${bars.length} bars`;
 }
 
 // Hopper crystal (engine/hopper.js): boxes of every ring of every hopper, coloured by oxide film, level or base.

@@ -449,6 +449,17 @@ PRESETS.push(
   HOPP('Skeletal hopper (free growth)', { seed: 12, levels: 4, rings: 9, shell: 0.3, terrace: 0.7, twist: 4, filmBase: 160, filmLevel: 30 }),
 );
 
+// Isometric sculptures (engine/iso.js): square bars along the cube axes, instead of maps.
+const ISOP = (name, iso, o) => Object.assign({ name, group: 'iso', iso: Object.assign({ on: true }, iso), prim: 'box', maps: [], base: '#c9ccd2' }, o);
+PRESETS.push(
+  ISOP('Interlocked hexagons', { pattern: 'rings', size: 6, count: 3, offset: 2, bar: 0.5 }),
+  ISOP('Six hexagons', { pattern: 'rings', size: 5, count: 6, offset: 2, bar: 0.45 }),
+  ISOP('Lattice snowflake', { pattern: 'walk', seed: 11, steps: 10, maxRun: 4, sym: 6, bar: 0.5 }),
+  ISOP('Lattice knot', { pattern: 'walk', seed: 27, steps: 18, maxRun: 2, sym: 3, bar: 0.35 }),
+  ISOP('Stepped hexagon', { pattern: 'fractal', base: 'hex', motif: 'FUFDF', levels: 2, sym: 1, bar: 0.4 }),
+  ISOP('Corkscrew loop', { pattern: 'fractal', base: 'hex', motif: 'FUFLFDFRF', levels: 2, sym: 1, bar: 0.35 }),
+);
+
 export function presetState(p) {
   const s = JSON.parse(JSON.stringify(STATE_DEFAULT));
   Object.assign(s, JSON.parse(JSON.stringify(p)));
