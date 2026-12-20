@@ -2,7 +2,7 @@
 import { Renderer } from './engine/renderer.js';
 import { loadCampfire, cfReady, usesCampfire, cfMenuItems, cfParams, isCf, importFlame, cfTreeReason, cfTreeOk, cfTreeCount, flameVars, flameVarParams, cfName, CF_PREFIX } from './engine/campfire.js';
 import { generate, VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, makeChaosIterator, usesInversion, MATERIALS, MAT_CODE, gradLut, COLOR_POOLS } from './engine/ifs.js';
-import { PRIMS, SOLID_SLOT, setEdge, EDGE_DEFAULT, setWire, WIRE_DEFAULT, setHopShape, hopFromState, hopShapeOf, expandHoppers, PRIM_INDEX } from './engine/meshes.js';
+import { PRIMS, SOLID_SLOT, setEdge, EDGE_DEFAULT, setWire, WIRE_DEFAULT, setHopShape, hopFromState, hopShapeOf, expandHoppers, expandIsoCorners, PRIM_INDEX } from './engine/meshes.js';
 import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps, sgStateParts } from './engine/presets.js';
 import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMeshOBJ } from './engine/export.js';
 import { mulberry32, hexToRgb, affFromMap, decomposeLinear, placeAff } from './engine/math.js';
@@ -24,10 +24,10 @@ import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { SPACE_GROUPS, SG_DEFAULT, SG_CELL_KEYS, findSpaceGroup, sgLabel, sgSymbol, sgCell } from './engine/spacegroups.js';
 import { HOP_DEFAULT, HOP_PROFILES, HOP_COLOURS, hopStateParts } from './engine/hopper.js';
-import { ISO_DEFAULT, ISO_PATTERNS, ISO_MOTIFS, ISO_BASES, ISO_COLOURS } from './engine/iso.js';
+import { ISO_DEFAULT, ISO_PATTERNS, ISO_MOTIFS, ISO_BASES, ISO_COLOURS, ISO_SHAPES, ISO_PROFILES, ISO_CORNERS, ISO_USES } from './engine/iso.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.9.0';
+const VERSION = '2.10.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -210,7 +210,7 @@ function startPtBuild(k) {
   const mesh = k[0] === 'm';
   const msg = mesh
     ? { kind: 'mesh', id: k, mesh: { pos: solidMesh.pos.slice(), idx: solidMesh.idx.slice(), col: solidMesh.col.slice() } }
-    : { kind: 'inst', id: k, groups: expandHoppers(withPlaneDetail(result.groups), hopFromState(applied || st), MAT_CODE[R.shapeMat[PRIM_INDEX.hopper]] || 0) };
+    : { kind: 'inst', id: k, groups: expandIsoCorners(expandHoppers(withPlaneDetail(result.groups), hopFromState(applied || st), MAT_CODE[R.shapeMat[PRIM_INDEX.hopper]] || 0), MAT_CODE[R.shapeMat[PRIM_INDEX.isocorner]] || 0) };
   const done = d => {
     ptBuild.busy = false;
     if (d.ok) {
@@ -2315,36 +2315,58 @@ function isoOn(on) {
 }
 function buildIso() {
   const b = body('sec-iso'), on = !!(st.iso && st.iso.on), I = isoCur;
-  b.append(el('div', 'note', '<b>Isometric sculptures</b>: square bars along the three cube axes only, like welded “impossible” steel sculptures. In the <b>Isometric view</b> (looking down the cube diagonal) the axes sit 120° apart, cube loops read as flat hexagons and the bars seem to interlock.'));
+  b.append(el('div', 'note', '<b>Isometric sculptures</b>: bars along the three cube axes only, like welded “impossible” steel sculptures. In the <b>Isometric view</b> (looking down the cube diagonal) the axes sit 120° apart, cube loops read as flat hexagons, x-y-z runs as triangles, and the bars seem to interlock.'));
   const bt = el('div', 'btns'); b.append(bt);
   if (!on) { button(bt, 'Build an isometric sculpture', () => isoOn(true), 'Builds in place of the maps (they are kept)').classList.add('primary'); return; }
+  const pat = I().pattern, uses = ISO_USES[pat] || [];
   button(bt, '◇ Isometric view', isoView, 'Look straight down the cube diagonal, orthographic');
-  button(bt, '🎲 New seed', () => { st.iso.seed = 1 + Math.floor(Math.random() * 9999); syncers.forEach(f => f()); onChange('regen'); });
+  button(bt, '🎲 New seed', () => {
+    st.iso.seed = 1 + Math.floor(Math.random() * 9999);
+    // patterns that only vary through Randomness: give it some, or a new seed would change nothing
+    if (uses.includes('random') && !(+st.iso.random > 0)) { st.iso.random = 0.35; flash('Randomness set to 0.35 so the seed has something to change'); }
+    syncers.forEach(f => f()); onChange('regen');
+  }, 'A different random version of this pattern');
   button(bt, 'Back to maps', () => isoOn(false), 'Turn the sculpture off; the maps come back');
-  const sl = (k, lab, lo, hi, stp, o = {}) => slider(b, I, k, lab, lo, hi, stp, 'regen', o);
-  select(b, I, 'pattern', 'Pattern', ISO_PATTERNS, 'regen', () => buildIso(), { title: 'Hexagon rings: cube loops that read as hexagons, offset so they interlock. Lattice walk: a random path repeated around the diagonal. Fractal: every edge of a loop replaced by a small lattice motif, level after level' });
-  const pat = I().pattern;
-  if (pat === 'rings') {
-    sl('size', 'Ring size', 1, 16, 1, { int: true, title: 'Cube side of each loop, in lattice steps' });
-    sl('count', 'Rings', 1, 9, 1, { int: true, title: 'Rings 1–3 are pushed out along the three axes; 4–6 and 7–9 go further, alternating handedness' });
-    sl('offset', 'Offset', 0, 12, 1, { int: true, title: 'How far each ring is pushed out; less than the ring size makes them interlock' });
-    check(b, I, 'flip', 'Mirror the loops', 'regen');
+  const sl = (k, lab, lo, hi, stp, o = {}) => { if (!o.always && !uses.includes(k)) return; slider(b, I, k, lab, lo, hi, stp, 'regen', o); };
+  const se = (k, lab, opts, o = {}) => { if (!o.always && !uses.includes(k)) return; select(b, I, k, lab, opts, 'regen', o.after || null, o); };
+  se('pattern', 'Pattern', ISO_PATTERNS, { always: true, after: () => buildIso(), title: 'Hexagon rings and Impossible triangles: cube loops and x-y-z runs that read as flat shapes in the isometric view. Walk / Hooks: random lattice paths repeated around the diagonal. Fractal: every edge of a loop replaced by a small motif. Hilbert: the space-filling curve. Space frame: a grid with random bars removed' });
+  slider(b, I, 'seed', 'Seed', 1, 9999, 1, 'regen', { int: true, title: uses.includes('random') ? 'Picks the random variations — only when Randomness is above 0' : 'Picks the random path / layout' });
+  sl('random', 'Randomness', 0, 1, 0.01, { title: 'How much the seed varies this pattern: sizes, positions, handedness (rings, triangles), flipped motifs (fractal), turns and cuts (Hilbert). 0 = the regular form, and the seed does nothing' });
+  if (pat === 'rings' || pat === 'tribar') {
+    sl('size', pat === 'rings' ? 'Ring size' : 'Triangle size', 1, 16, 1, { int: true, title: 'Cube side, in lattice steps' });
+    sl('count', pat === 'rings' ? 'Rings' : 'Triangles', 1, 9, 1, { int: true, title: '1–3 are pushed out along the three axes; 4–6 and 7–9 further, alternating handedness' });
+    sl('offset', 'Offset', 0, 12, 1, { int: true, title: 'How far each one is pushed out; less than the size makes them interlock' });
+    sl('nest', 'Nested inside', 0, 6, 1, { int: true, title: 'Smaller copies inside each one, sharing its centre in the view — triangles 3 steps smaller each, hexagons 2 smaller and turning alternate ways' });
+    check(b, I, 'flip', 'Mirror (handedness)', 'regen');
   } else if (pat === 'walk') {
-    sl('seed', 'Seed', 1, 9999, 1, { int: true });
     sl('steps', 'Steps', 2, 60, 1, { int: true, title: 'Turns in the random path' });
     sl('maxRun', 'Longest run', 1, 8, 1, { int: true, title: 'Each straight run is 1 to this many lattice steps' });
-    select(b, I, 'sym', 'Symmetry', [[1, 'None'], [3, '3-fold (turn about the diagonal)'], [6, '6-fold (+ point mirror)']], 'regen');
-  } else {
-    select(b, I, 'base', 'Start from', ISO_BASES, 'regen');
-    select(b, I, 'motif', 'Motif', ISO_MOTIFS, 'regen', null, { title: 'What every edge becomes: F forward, U/D up/down, L/R left/right (one step each); the up direction turns 90° every level so the curve goes 3D' });
+  } else if (pat === 'hooks') {
+    sl('hooks', 'Hooks', 1, 40, 1, { int: true, title: 'Random short paths, each repeated by the symmetry' });
+    sl('hookLen', 'Turns per hook', 2, 8, 1, { int: true });
+    sl('maxRun', 'Longest run', 1, 8, 1, { int: true });
+    sl('spread', 'Spread', 1, 16, 1, { int: true, title: 'How far from the centre the hooks start' });
+  } else if (pat === 'fractal') {
+    se('base', 'Start from', ISO_BASES);
+    se('motif', 'Motif', ISO_MOTIFS, { title: 'What every edge becomes: F forward, U/D up/down, L/R left/right (one step each); the up direction turns 90° every level so the curve goes 3D' });
     sl('levels', 'Levels', 0, 4, 1, { int: true, title: 'Times every edge is replaced by the motif' });
-    select(b, I, 'sym', 'Symmetry', [[1, 'None'], [3, '3-fold'], [6, '6-fold']], 'regen');
     check(b, I, 'flip', 'Mirror the loop', 'regen');
+  } else if (pat === 'hilbert') {
+    sl('order', 'Order', 1, 4, 1, { int: true, title: '1: 8 cells, 2: 64, 3: 512, 4: 4096 — one unbroken path through every cell of the cube' });
+  } else if (pat === 'truss') {
+    sl('grid', 'Grid', 1, 8, 1, { int: true, title: 'Cells along each side of the grid' });
+    sl('keep', 'Bars kept', 0.02, 1, 0.01, { title: 'Chance of keeping each bar (decided once per symmetry group)' });
+    se('shape', 'Outline', ISO_SHAPES);
   }
-  sl('bar', 'Bar width', 0.05, 0.9, 0.01, { title: 'Bar thickness as a fraction of one lattice step (the smallest step for fractals)' });
-  select(b, I, 'colour', 'Colour by', ISO_COLOURS, 'regen', null, { title: 'Base colour, or the Colour section’s (Iris) gradient across the three directions or along the paths' });
+  if (uses.includes('sym')) select(b, I, 'sym', 'Symmetry', [[1, 'None'], [3, '3-fold (turn about the diagonal)'], [6, '6-fold (+ point mirror)']], 'regen');
+  b.append(el('div', 'sub2', 'Bars'));
+  select(b, I, 'profile', 'Profile', ISO_PROFILES, 'regen', () => buildIso(), { title: 'Square tube (the Shape section’s Box / Rounded / Bevelled box), flat bar, or round rod' });
+  slider(b, I, 'bar', 'Bar width', 0.05, 0.9, 0.01, 'regen', { title: 'Bar thickness as a fraction of one lattice step (the smallest step for fractals)' });
+  if (I().profile === 'flat') slider(b, I, 'depth', 'Depth', 0.1, 4, 0.01, 'regen', { title: 'The flat bar’s other side, as a multiple of its width' });
+  select(b, I, 'corners', 'Corners', ISO_CORNERS, 'regen', null, { title: 'Solid: bars run past each other so corners close up. Notched: bars end at the corner point, leaving a notch. Open: bars stop short, so every run stands apart' });
+  select(b, I, 'colour', 'Colour by', ISO_COLOURS, 'regen', null, { title: 'Base colour, or the Colour section’s (Iris) gradient across the directions, along the paths, by piece, or by depth along the view' });
   select(b, I, 'material', 'Material', MATERIALS, 'regen');
-  b.append(el('div', 'note', 'Brushed steel look: Material Metal, path tracer, a little Roughness. The shape is Box, Rounded box or Bevelled box (Shape section).'));
+  b.append(el('div', 'note', 'Brushed steel look: Material Metal, path tracer, a little Roughness, and a lighter background or brighter lights (metal shows what it reflects).'));
 }
 
 function buildScriptSec() {

@@ -4,46 +4,46 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Syntaxis — IFS Structure Synth</title>
-<link rel="stylesheet" href="css/style.css?v=2.9.0">
+<link rel="stylesheet" href="css/style.css?v=2.10.0">
 <link rel="stylesheet" href="https://snicker02.github.io/snicker-kit.css">
 <!-- Cache-busting for the ES modules: every engine/ui import gets the version, so a new release never runs with
      modules the browser cached from the last one (that mixed old pathtracer.js into v2.8.1 and froze the GPU). -->
 <script type="importmap">
 {
   "imports": {
-    "./engine/anim.js": "./engine/anim.js?v=2.9.0",
-    "./engine/blocks.js": "./engine/blocks.js?v=2.9.0",
-    "./engine/bvh.js": "./engine/bvh.js?v=2.9.0",
-    "./engine/campfire.js": "./engine/campfire.js?v=2.9.0",
-    "./engine/cf-smooth.js": "./engine/cf-smooth.js?v=2.9.0",
-    "./engine/eisen-import.js": "./engine/eisen-import.js?v=2.9.0",
-    "./engine/export.js": "./engine/export.js?v=2.9.0",
-    "./engine/flame.js": "./engine/flame.js?v=2.9.0",
-    "./engine/gizmo.js": "./engine/gizmo.js?v=2.9.0",
-    "./engine/gltf.js": "./engine/gltf.js?v=2.9.0",
-    "./engine/hopper.js": "./engine/hopper.js?v=2.9.0",
-    "./engine/iso.js": "./engine/iso.js?v=2.9.0",
-    "./engine/ifs.js": "./engine/ifs.js?v=2.9.0",
-    "./engine/lights.js": "./engine/lights.js?v=2.9.0",
-    "./engine/math.js": "./engine/math.js?v=2.9.0",
-    "./engine/meshes.js": "./engine/meshes.js?v=2.9.0",
-    "./engine/mutate.js": "./engine/mutate.js?v=2.9.0",
-    "./engine/pathtracer.js": "./engine/pathtracer.js?v=2.9.0",
-    "./engine/planes.js": "./engine/planes.js?v=2.9.0",
-    "./engine/presets.js": "./engine/presets.js?v=2.9.0",
-    "./engine/pt-worker.js": "./engine/pt-worker.js?v=2.9.0",
-    "./engine/renderer.js": "./engine/renderer.js?v=2.9.0",
-    "./engine/script.js": "./engine/script.js?v=2.9.0",
-    "./engine/solid-worker.js": "./engine/solid-worker.js?v=2.9.0",
-    "./engine/solid.js": "./engine/solid.js?v=2.9.0",
-    "./engine/spacegroups.js": "./engine/spacegroups.js?v=2.9.0",
-    "./engine/variations.js": "./engine/variations.js?v=2.9.0",
-    "./engine/video.js": "./engine/video.js?v=2.9.0",
-    "./ui/graphview.js": "./ui/graphview.js?v=2.9.0",
-    "./ui/grid.js": "./ui/grid.js?v=2.9.0",
-    "./ui/help.js": "./ui/help.js?v=2.9.0",
-    "./ui/triangles.js": "./ui/triangles.js?v=2.9.0",
-    "./ui/varpicker.js": "./ui/varpicker.js?v=2.9.0"
+    "./engine/anim.js": "./engine/anim.js?v=2.10.0",
+    "./engine/blocks.js": "./engine/blocks.js?v=2.10.0",
+    "./engine/bvh.js": "./engine/bvh.js?v=2.10.0",
+    "./engine/campfire.js": "./engine/campfire.js?v=2.10.0",
+    "./engine/cf-smooth.js": "./engine/cf-smooth.js?v=2.10.0",
+    "./engine/eisen-import.js": "./engine/eisen-import.js?v=2.10.0",
+    "./engine/export.js": "./engine/export.js?v=2.10.0",
+    "./engine/flame.js": "./engine/flame.js?v=2.10.0",
+    "./engine/gizmo.js": "./engine/gizmo.js?v=2.10.0",
+    "./engine/gltf.js": "./engine/gltf.js?v=2.10.0",
+    "./engine/hopper.js": "./engine/hopper.js?v=2.10.0",
+    "./engine/iso.js": "./engine/iso.js?v=2.10.0",
+    "./engine/ifs.js": "./engine/ifs.js?v=2.10.0",
+    "./engine/lights.js": "./engine/lights.js?v=2.10.0",
+    "./engine/math.js": "./engine/math.js?v=2.10.0",
+    "./engine/meshes.js": "./engine/meshes.js?v=2.10.0",
+    "./engine/mutate.js": "./engine/mutate.js?v=2.10.0",
+    "./engine/pathtracer.js": "./engine/pathtracer.js?v=2.10.0",
+    "./engine/planes.js": "./engine/planes.js?v=2.10.0",
+    "./engine/presets.js": "./engine/presets.js?v=2.10.0",
+    "./engine/pt-worker.js": "./engine/pt-worker.js?v=2.10.0",
+    "./engine/renderer.js": "./engine/renderer.js?v=2.10.0",
+    "./engine/script.js": "./engine/script.js?v=2.10.0",
+    "./engine/solid-worker.js": "./engine/solid-worker.js?v=2.10.0",
+    "./engine/solid.js": "./engine/solid.js?v=2.10.0",
+    "./engine/spacegroups.js": "./engine/spacegroups.js?v=2.10.0",
+    "./engine/variations.js": "./engine/variations.js?v=2.10.0",
+    "./engine/video.js": "./engine/video.js?v=2.10.0",
+    "./ui/graphview.js": "./ui/graphview.js?v=2.10.0",
+    "./ui/grid.js": "./ui/grid.js?v=2.10.0",
+    "./ui/help.js": "./ui/help.js?v=2.10.0",
+    "./ui/triangles.js": "./ui/triangles.js?v=2.10.0",
+    "./ui/varpicker.js": "./ui/varpicker.js?v=2.10.0"
   }
 }
 </script>
@@ -56,7 +56,7 @@
 </head>
 <body>
 <header id="top">
-  <b class="brand">Syntaxis</b><span class="ver">v2.9.0</span>
+  <b class="brand">Syntaxis</b><span class="ver">v2.10.0</span>
   <span class="sub">IFS structure synth</span>
   <span id="stats" class="stats">—</span>
   <span class="grow"></span>
@@ -101,7 +101,7 @@
       <section class="sec" id="sec-render"><h2>Render</h2><div class="body"></div></section>
       <section class="sec" id="sec-solid"><h2>Solid</h2><div class="body"></div></section>
       <section class="sec" id="sec-export"><h2>Export</h2><div class="body"></div></section>
-      <footer class="foot">Syntaxis v2.9.0 · MIT © 2026 Brad Stefanov (snicker02) · inspired by <a href="https://structuresynth.sourceforge.net/" target="_blank" rel="noopener">Structure Synth</a> &amp; <a href="https://github.com/kronpano/BrowserSynth" target="_blank" rel="noopener">BrowserSynth</a><br>Created with help from Claude AI</footer>
+      <footer class="foot">Syntaxis v2.10.0 · MIT © 2026 Brad Stefanov (snicker02) · inspired by <a href="https://structuresynth.sourceforge.net/" target="_blank" rel="noopener">Structure Synth</a> &amp; <a href="https://github.com/kronpano/BrowserSynth" target="_blank" rel="noopener">BrowserSynth</a><br>Created with help from Claude AI</footer>
     </div>
   </div>
 </div>
@@ -145,7 +145,7 @@
 </div>
 <script src="https://snicker02.github.io/shared/bridge.js"></script>
 <script src="https://snicker02.github.io/shared/gradients.js"></script>
-<script type="module" src="main.js?v=2.9.0"></script>
-<script type="module" src="kit-glue.js?v=2.9.0"></script>
+<script type="module" src="main.js?v=2.10.0"></script>
+<script type="module" src="kit-glue.js?v=2.10.0"></script>
 </body>
 </html>

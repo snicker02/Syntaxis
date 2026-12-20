@@ -32,6 +32,8 @@ export const PRIMS = [
   { id: 'wsphere',  label: 'Sphere (rings)',      es: 'grid' },
   // a bismuth hopper crystal: square steps as a bowl or ziggurat (Steps, Height, Profile, Spiral twist in the Shape tab)
   { id: 'hopper',   label: 'Hopper (bismuth steps)', es: 'box' },
+  // the part of a cube where local y is the largest coordinate — Isometric sculptures build impossible joints from it
+  { id: 'isocorner', label: 'Cube corner piece (isometric joints)', es: 'box' },
 ];
 // the solid mesh's slot in per-shape tables (one past the primitives)
 export const SOLID_SLOT = PRIMS.length;
@@ -77,6 +79,30 @@ export function expandHoppers(groups, shape, matCode = 0) {
       const c = Math.cos(b.ang), s = Math.sin(b.ang), T = ([x, y, z]) => [c * x + s * z, y, -s * x + c * z];
       const cols = [T([2 * b.h[0], 0, 0]), T([0, 2 * b.h[1], 0]), T([0, 0, 2 * b.h[2]])].map(M), t = M(T(b.c));
       for (let k = 0; k < 3; k++) { out[o + k] = cols[0][k]; out[o + 4 + k] = cols[1][k]; out[o + 8 + k] = cols[2][k]; out[o + 12 + k] = g[i + 12 + k] + t[k]; }
+      out[o + 3] = g[i + 3]; out[o + 7] = g[i + 7]; out[o + 11] = g[i + 11]; out[o + 15] = g[i + 15] || matCode;
+      o += 16;
+    }
+  }
+  const res = groups.slice(), bi = PRIM_INDEX.box, box = new Float32Array(res[bi].length + out.length);
+  box.set(res[bi]); box.set(out, res[bi].length);
+  res[bi] = box; res[gi] = new Float32Array(0);
+  return res;
+}
+// the path tracer has no corner-piece shape: each becomes a staircase of boxes just covering it. In the isometric view
+// the steps' tops sit behind the piece's top face, so only hairline slivers of their sides show
+export function expandIsoCorners(groups, matCode = 0, steps = 8) {
+  const gi = PRIM_INDEX.isocorner, g = groups[gi];
+  if (!g || !g.length) return groups;
+  const out = new Float32Array(g.length * steps);
+  let o = 0;
+  for (let i = 0; i < g.length; i += 16) {
+    for (let k = 0; k < steps; k++) {
+      const top = 0.5 - k / steps, hx = (top + 0.5) / 2, hy = 0.5 / steps; // x, z ∈ [−½, top], y ∈ [top − 1/steps, top]
+      const loc = [(top - 0.5) / 2, top - hy, (top - 0.5) / 2], sc = [2 * hx, 2 * hy, 2 * hx];
+      for (let r = 0; r < 3; r++) {
+        out[o + r] = g[i + r] * sc[0]; out[o + 4 + r] = g[i + 4 + r] * sc[1]; out[o + 8 + r] = g[i + 8 + r] * sc[2];
+        out[o + 12 + r] = g[i + 12 + r] + g[i + r] * loc[0] + g[i + 4 + r] * loc[1] + g[i + 8 + r] * loc[2];
+      }
       out[o + 3] = g[i + 3]; out[o + 7] = g[i + 7]; out[o + 11] = g[i + 11]; out[o + 15] = g[i + 15] || matCode;
       o += 16;
     }
@@ -167,6 +193,10 @@ export function convexPlanes(id, edge) {
   if (id === 'hex') { // corners on ±x; flat sides facing ±z
     for (let k = 0; k < 6; k++) { const a = Math.PI / 6 + k * Math.PI / 3; P.push([Math.cos(a), 0, Math.sin(a), 0.5 * Math.cos(Math.PI / 6)]); }
     P.push([0, 1, 0, 0.5], [0, -1, 0, 0.5]);
+    return P;
+  }
+  if (id === 'isocorner') { // cube ∩ {y ≥ x} ∩ {y ≥ z}: its two cut faces contain the cube diagonal (edge-on in the isometric view)
+    P.push([1, 0, 0, 0.5], [-1, 0, 0, 0.5], [0, 1, 0, 0.5], [0, -1, 0, 0.5], [0, 0, 1, 0.5], [0, 0, -1, 0.5], [r2, -r2, 0, 0], [0, -r2, r2, 0]);
     return P;
   }
   if (id === 'wedge') { // a ramp: full height at −x, down to nothing at +x
@@ -324,7 +354,7 @@ export function buildMesh(id, detail = 16, edge = curEdge) {
     return m.done();
   }
   switch (id) {
-    case 'cbox': case 'hex': case 'wedge': return convexMesh(convexPlanes(id, e));
+    case 'cbox': case 'hex': case 'wedge': case 'isocorner': return convexMesh(convexPlanes(id, e));
     case 'rbox': {
       // every face as a grid that is dense near its edges, pushed out onto the rounded surface
       const h = 0.5 - e, cs = [];

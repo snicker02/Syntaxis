@@ -168,21 +168,37 @@ The **Hopper crystal** section makes fractal bismuth hopper crystals (ported fro
 
 ## Isometric sculptures
 
-The **Isometric** section builds sculptures from square bars that run only along the three cube axes — the way welded
+The **Isometric** section builds sculptures from bars that run only along the three cube axes — the way welded
 steel "impossible" sculptures are made — in place of the maps (they are kept; **Back to maps** returns to them).
-Each straight run is one box, lengthened by the bar width so the corners close up solid.
+Each straight run is one bar.
 
 - **◇ Isometric view** looks straight down the cube diagonal, orthographic. The three axes then sit 120° apart, a
   cube's Petrie polygon (the six edges that miss two opposite corners) reads as a flat regular hexagon, and bars that
   pass in front of or behind each other seem to interlock. Loading an isometric preset switches to it.
+- **Seed** picks the random choices. Rings, triangles, fractals and the Hilbert curve are regular, so they also have
+  **Randomness** (how much the seed changes them); **🎲 New seed** turns it on if it was at 0.
 - **Hexagon rings:** that six-edge cube loop as a frame; rings 1–3 are pushed out along the three axes by **Offset**
-  (less than **Ring size** interlocks them), 4–6 and 7–9 further out with alternating handedness.
+  (less than **Ring size** interlocks them), 4–6 and 7–9 further out with alternating handedness. **Nested inside**
+  adds smaller rings sharing each one's centre. Randomness jitters sizes, offsets and handedness.
+- **Impossible triangles:** x, y and z runs whose ends meet only in the isometric view (the Penrose tribar). The near
+  corner gets a small wedge of the far bar with its cut faces along the view line, so in the isometric view the joint
+  reads as real. Nested triangles sit inside each other, the same way round.
 - **Symmetric lattice walk:** a random path (Steps, Longest run, Seed), repeated by the 3-fold turn about the
   diagonal, and optionally the point mirror for 6-fold.
-- **Fractal lattice curve:** a hexagon, square or single bar whose every edge is replaced by a motif (F forward,
-  U/D up/down, L/R left/right), level after level; the motif's up direction turns 90° each level so it goes 3D.
-- **Bar width**, **Colour by** (base colour, the gradient across the three directions, or along the paths) and
-  **Material** (Metal by default — path trace it with a little Roughness for brushed steel).
+- **Scattered hooks:** many short symmetric walks from random starts within **Spread** — a welded-lattice look.
+- **Fractal lattice curve:** a hexagon, impossible triangle, square or single bar whose every edge is replaced by a
+  motif (F forward, U/D up/down, L/R left/right), level after level; the motif's up direction turns 90° each level so
+  it goes 3D. Randomness flips or turns the motif edge by edge.
+- **3D Hilbert curve:** one unbroken path through every cell of a 2ⁿ cube (**Order** n); Randomness turns, mirrors
+  and cuts it into pieces.
+- **Space frame:** a grid of bars inside a cube, octahedron or hexagonal prism outline; **Bars kept** removes the rest
+  at random, the same way in every symmetric copy.
+- **Bars:** **Profile** square tube (the Shape section's Box / Rounded / Bevelled box), flat bar (**Depth** sets the
+  second side) or round rod (with balls at solid corners); **Bar width**; **Corners** solid (bars run past each
+  other), notched (end at the corner point) or open (stop short); **Colour by** base colour, the gradient across the
+  three directions, along the paths, by piece or by depth along the view; **Material** (Metal by default — path trace
+  it with a little Roughness for brushed steel).
+- Fit frames the sculpture as the isometric view shows it.
 - Script: `set iso { pattern walk steps 20 sym 6 … }`. Presets: **Structure → Preset → Isometric sculptures**.
 
 ## Primitives
@@ -562,6 +578,11 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.10.0**: **Isometric** — **Seed** now always does something: rings, triangles, fractals and the Hilbert curve get a
+  **Randomness** setting (🎲 New seed turns it on). New patterns: **Impossible triangles** (with a real-looking
+  closing joint), **Scattered hooks**, **3D Hilbert curve** and **Space frame**; nested rings and triangles; two more
+  fractal motifs and the triangle as a fractal start. New bar options: square / flat / round **Profile**, **Corners**
+  solid / notched / open, and colour by piece or depth. Fit frames what the isometric view shows. Six more presets.
 - **2.9.0**: **Isometric sculptures** — a new section that builds square-bar lattice sculptures (like welded steel
   "impossible" pieces) in place of the maps: interlocked **hexagon rings**, **symmetric lattice walks** and **fractal
   lattice curves**, all on the three cube axes, plus an **Isometric view** (orthographic, down the cube diagonal).

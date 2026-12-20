@@ -23,7 +23,7 @@ function convexPlanes(id) {
 
 function insideTests() {
   const poly = {};
-  for (const id of ['tetra', 'octa', 'icosa', 'cbox', 'hex', 'wedge']) poly[id] = convexPlanes(id);
+  for (const id of ['tetra', 'octa', 'icosa', 'cbox', 'hex', 'wedge', 'isocorner']) poly[id] = convexPlanes(id);
   const e = getEdge();
   const convex = P => (x, y, z) => { for (let i = 0; i < P.length; i++) { const p = P[i]; if (p[0] * x + p[1] * y + p[2] * z > p[3]) return false; } return true; };
   const band = .5 - 2 * getWire();

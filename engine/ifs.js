@@ -104,12 +104,16 @@ export function generate(st) {
   }
   res.count = buckets.reduce((s, b) => s + b.n, 0);
   res.bounds = st.mode === 'chaos' ? robustBounds(res.groups) : computeBounds(res.groups);
+  if (res.isoFrame) res.bounds.frame = res.isoFrame; // Fit frames what the isometric view shows, not the 3D box
   res.ms = performance.now() - t0;
   return res;
 }
 
-// Isometric lattice sculpture (engine/iso.js): one box per straight run of square bar, lengthened by the bar width
-// at both ends so the corners close up solid; scaled so the whole piece spans about 2 units.
+// Isometric lattice sculpture (engine/iso.js): one bar per straight run, scaled so the piece spans about 2 units.
+// Profile: square tube (Box / Rounded / Bevelled box from the Shape section), flat bar (depth ≠ width, the wide face
+// turned the same way round the diagonal on every axis) or round rod (cylinders, balls at the joints when solid).
+// Corners: solid (bars lengthened by the width so corners close up), notched (bars end at the lattice point), open
+// (bars stop half a width short).
 function isoSculpture(st, buckets, res) {
   const p = Object.assign({}, ISO_DEFAULT, st.iso);
   const bars = isoBars(isoPaths(p));
@@ -120,23 +124,64 @@ function isoSculpture(st, buckets, res) {
   // bar width: a fraction of the smallest lattice step used (fractal curves get thinner as they get finer)
   let minRun = Infinity; for (const b of bars) minRun = Math.min(minRun, Math.abs(b.b[0] - b.a[0]) + Math.abs(b.b[1] - b.a[1]) + Math.abs(b.b[2] - b.a[2]));
   const unit = p.pattern === 'fractal' ? Math.max(1, minRun) : 1, w = Math.max(0.02, Math.min(0.95, +p.bar || 0.3)) * unit * u;
-  const prim = PRIM_INDEX[['box', 'rbox', 'cbox'].includes(st.prim) ? st.prim : 'box'], B = buckets[prim];
+  const round = p.profile === 'round', flat = p.profile === 'flat';
+  const wd = flat ? w * Math.max(0.1, Math.min(4, +p.depth || 1)) : w; // flat bar: the second side
+  const ends = p.corners === 'notch' ? 0 : p.corners === 'open' ? -w : w; // added to each bar's length
+  const prim = round ? PRIM_INDEX.cylinder : PRIM_INDEX[['box', 'rbox', 'cbox'].includes(st.prim) ? st.prim : 'box'], B = buckets[prim];
   const mat = Math.max(0, MATERIALS.findIndex(m => m[0] === p.material));
   const lut = p.colour === 'single' ? null : gradLut(st), base = hexToRgb(st.base || '#cfd3d8'), tmp = [0, 0, 0];
-  const M = new Float64Array(12);
-  const cap = Math.max(1000, st.maxObjects || 200000);
+  let dlo = Infinity, dhi = -Infinity;
+  if (p.colour === 'depth') for (const b of bars) { const d = (b.a[0] + b.a[1] + b.a[2] + b.b[0] + b.b[1] + b.b[2]) / 2; dlo = Math.min(dlo, d); dhi = Math.max(dhi, d); }
+  const colourOf = b => p.colour === 'axis' ? lutAt(lut, b.axis / 2, tmp).slice()
+    : p.colour === 'path' ? lutAt(lut, b.t, tmp).slice() : p.colour === 'piece' ? lutAt(lut, b.piece, tmp).slice()
+    : p.colour === 'depth' ? lutAt(lut, ((b.a[0] + b.a[1] + b.a[2] + b.b[0] + b.b[1] + b.b[2]) / 2 - dlo) / Math.max(1e-9, dhi - dlo), tmp).slice() : base;
+  const M = new Float64Array(12), cap = Math.max(1000, st.maxObjects || 200000);
+  const joints = round && p.corners === 'solid' ? new Map() : null;
+  const fake = !round && !flat && p.corners === 'solid'; // impossible closures need square bars and solid corners
+  const IC = buckets[PRIM_INDEX.isocorner];
   let n = 0;
   for (const b of bars) {
     if (n >= cap) { res.truncated = true; break; }
-    const col = p.colour === 'axis' ? lutAt(lut, b.axis / 2, tmp) : p.colour === 'path' ? lutAt(lut, b.t, tmp) : base;
+    const col = colourOf(b), ax = b.axis, j1 = (ax + 1) % 3, j2 = (ax + 2) % 3;
+    // each end: ends/2 beyond the lattice point
+    const a0 = Math.min(b.a[ax], b.b[ax]) * u - ends / 2, a1 = Math.max(b.a[ax], b.b[ax]) * u + ends / 2;
+    const len = Math.max(w * 0.05, a1 - a0), mid = (a0 + a1) / 2;
     M.fill(0);
-    for (let i = 0; i < 3; i++) {
-      const a0 = Math.min(b.a[i], b.b[i]), a1 = Math.max(b.a[i], b.b[i]);
-      const size = (a1 - a0) * u + w;
-      M[i * 3 + i] = size; M[9 + i] = ((a0 + a1) / 2 - c[i]) * u;
+    if (round) { // cylinder: its axis is local Y
+      M[j1] = w; M[3 + ax] = len; M[6 + j2] = w;
+    } else {
+      M[ax * 3 + ax] = len; M[j1 * 3 + j1] = w; M[j2 * 3 + j2] = wd;
     }
+    for (let i = 0; i < 3; i++) M[9 + i] = i === ax ? mid - c[i] * u : ((b.a[i] + b.b[i]) / 2 - c[i]) * u;
     B.push(M, col[0], col[1], col[2], mat); n++;
+    if (b.joint && fake) { // impossible closure: a stub of the far bar on the near corner's +k face
+      // the cube one width along +k, cut to where its k coordinate is the smallest: the corner piece (where local y is
+      // the largest) turned by y → −k, x → −(k+1), z → −(k+2) — a proper rotation, so the mesh keeps its winding
+      const k = b.joint.drop, q = b.joint.q;
+      M.fill(0); M[(k + 1) % 3] = -w; M[3 + k] = -w; M[6 + (k + 2) % 3] = -w;
+      for (let i = 0; i < 3; i++) M[9 + i] = (q[i] - c[i]) * u + (i === k ? w : 0);
+      IC.push(M, col[0], col[1], col[2], mat); n++;
+    }
+    if (joints) for (const q of [b.a, b.b]) { const k = q.join(','); if (!joints.has(k)) joints.set(k, { q, col }); }
   }
+  if (joints) { // balls at the joints so round rods turn their corners smoothly
+    const S = buckets[PRIM_INDEX.sphere];
+    for (const { q, col } of joints.values()) {
+      if (n >= cap) { res.truncated = true; break; }
+      M.fill(0); M[0] = M[4] = M[8] = w;
+      for (let i = 0; i < 3; i++) M[9 + i] = (q[i] - c[i]) * u;
+      S.push(M, col[0], col[1], col[2], mat); n++;
+    }
+  }
+  // the isometric view's framing: the middle and half-size of the bars' outline on screen (looking down (1,1,1))
+  const e1 = [Math.SQRT1_2, 0, -Math.SQRT1_2], e2 = [-1 / Math.sqrt(6), 2 / Math.sqrt(6), -1 / Math.sqrt(6)], e3 = [1, 1, 1].map(v => v / Math.sqrt(3));
+  const pl = [Infinity, Infinity, Infinity], ph = [-Infinity, -Infinity, -Infinity];
+  for (const b of bars) for (const q of [b.a, b.b]) {
+    const P = q.map((v, i) => (v - c[i]) * u);
+    [e1, e2, e3].forEach((e, k) => { const d = P[0] * e[0] + P[1] * e[1] + P[2] * e[2]; pl[k] = Math.min(pl[k], d); ph[k] = Math.max(ph[k], d); });
+  }
+  const m = pl.map((v, k) => (v + ph[k]) / 2);
+  res.isoFrame = { center: [0, 1, 2].map(i => e1[i] * m[0] + e2[i] * m[1] + e3[i] * m[2]), radius: Math.max(ph[0] - pl[0], ph[1] - pl[1]) / 2 + w };
   res.levels = 1;
   res.info = `${bars.length} bars`;
 }
