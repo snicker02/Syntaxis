@@ -458,6 +458,12 @@ PRESETS.push(
   ISOP('Lattice knot', { pattern: 'walk', seed: 27, steps: 18, maxRun: 2, sym: 3, bar: 0.35 }),
   ISOP('Stepped hexagon', { pattern: 'fractal', base: 'hex', motif: 'FUFDF', levels: 2, sym: 1, bar: 0.4 }),
   ISOP('Corkscrew loop', { pattern: 'fractal', base: 'hex', motif: 'FUFLFDFRF', levels: 2, sym: 1, bar: 0.35 }),
+  ISOP('Impossible triangle', { pattern: 'tribar', size: 8, count: 1, bar: 0.6 }),
+  ISOP('Nested impossible triangles', { pattern: 'tribar', size: 10, count: 1, nest: 3, bar: 0.42 }),
+  ISOP('Triangles & hexagons', { pattern: 'rings', size: 7, count: 3, offset: 2, nest: 1, bar: 0.5 }),
+  ISOP('Welded hooks', { pattern: 'hooks', seed: 5, hooks: 6, hookLen: 3, maxRun: 3, spread: 4, sym: 6, bar: 0.5, profile: 'flat', depth: 1.6 }),
+  ISOP('Hilbert cube', { pattern: 'hilbert', order: 3, bar: 0.45 }),
+  ISOP('Space frame', { pattern: 'truss', seed: 9, grid: 5, keep: 0.3, shape: 'octa', sym: 6, bar: 0.25, profile: 'round' }),
 );
 
 export function presetState(p) {

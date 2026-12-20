@@ -558,7 +558,7 @@ function polyPlanes(edge) {
         if (d < 0) { nx = -nx; ny = -ny; nz = -nz; d = -d; }
         if (!P.some(q => Math.abs(q[0] - nx) + Math.abs(q[1] - ny) + Math.abs(q[2] - nz) < 1e-4)) P.push([nx, ny, nz, d]);
       }
-    } else P = convexPlanes(p.id, edge);
+    } else if (p.id !== 'isocorner') P = convexPlanes(p.id, edge); // corner pieces reach the tracer as boxes (expandIsoCorners)
     ranges[i * 2] = planes.length; planes.push(...P); ranges[i * 2 + 1] = planes.length;
   });
   if (planes.length > 72) throw new Error('convex planes: ' + planes.length + ' > 72');

@@ -371,9 +371,9 @@ export class Renderer {
   }
 
   fit() {
-    const b = this.bounds;
-    this.cam.target = b.center.slice();
-    this.cam.dist = b.radius / Math.sin(this.cam.fov * Math.PI / 360) * 1.08;
+    const b = this.bounds, f = b.frame && this.cam.ortho ? b.frame : b; // frame: an isometric sculpture's outline on screen
+    this.cam.target = f.center.slice();
+    this.cam.dist = f.radius / Math.sin(this.cam.fov * Math.PI / 360) * 1.08;
   }
 
   setMapOverlay(maps, selected, place) {

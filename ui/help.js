@@ -42,7 +42,7 @@ export const HELP = [
   },
   {
     title: 'Isometric sculptures',
-    html: `<p><b>Isometric</b> builds square-bar sculptures on the cube lattice in place of the maps: <b>Hexagon rings</b> (cube loops that read as hexagons, offset so they interlock), a <b>Symmetric lattice walk</b> (a random path repeated around the cube diagonal, 3- or 6-fold) or a <b>Fractal lattice curve</b> (every edge replaced by a small motif, level after level). <b>◇ Isometric view</b> looks straight down the diagonal in orthographic, where the axes sit 120° apart and the bars seem to interlock. Metal plus the path tracer gives the welded-steel look. Script: <code>set iso { … }</code>.</p>`,
+    html: `<p><b>Isometric</b> builds bar sculptures on the cube lattice in place of the maps: <b>Hexagon rings</b> (cube loops that read as hexagons, offset so they interlock), <b>Impossible triangles</b> (x-y-z runs whose ends meet only in the view), a <b>Symmetric lattice walk</b> (a random path repeated around the cube diagonal, 3- or 6-fold), <b>Scattered hooks</b>, a <b>Fractal lattice curve</b> (every edge replaced by a small motif, level after level), the <b>3D Hilbert curve</b> or a <b>Space frame</b> (a grid with bars removed at random). <b>Seed</b> picks the random choices; for the regular patterns <b>Randomness</b> sets how much it changes them (<b>🎲 New seed</b> turns it on). Under <b>Bars</b>: square, flat or round profile, solid / notched / open corners, and colour by direction, path, piece or depth. <b>◇ Isometric view</b> looks straight down the diagonal in orthographic, where the axes sit 120° apart and the bars seem to interlock. Metal plus the path tracer gives the welded-steel look. Script: <code>set iso { … }</code>.</p>`,
   },
   {
     title: 'Hopper crystals',
