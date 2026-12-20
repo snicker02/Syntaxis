@@ -27,7 +27,7 @@ import { HOP_DEFAULT, HOP_PROFILES, HOP_COLOURS, hopStateParts } from './engine/
 import { ISO_DEFAULT, ISO_PATTERNS, ISO_MOTIFS, ISO_BASES, ISO_COLOURS, ISO_SHAPES, ISO_PROFILES, ISO_CORNERS, ISO_USES } from './engine/iso.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.10.0';
+const VERSION = '2.11.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -1682,7 +1682,8 @@ function buildGizmo(b) {
   check(r0, G, 'on', 'Add detail (greebles)', 'regen', () => buildShape());
   if (!G.on) { b.append(el('div', 'note', 'Panels, pipes, wiring, dishes and more on boxes, plates, cylinders, cones, spheres and the polyhedra — real geometry, so it shadows, path traces and exports. Tori and frames stay plain. Lower Detail size for structures made of many small shapes.')); return; }
   select(b, G, 'style', 'Style', GIZ_STYLES, 'regen', () => buildShape(), { title: 'Mixed picks a style for each face (or each block)' });
-  if (G.style === 'mixed') { const rm = el('div', 'btns'); b.append(rm); check(rm, G, 'perBlock', 'One style per block', 'regen'); }
+  if (G.style === 'mixed' || G.style === 'isomix') { const rm = el('div', 'btns'); b.append(rm); check(rm, G, 'perBlock', 'One style per block', 'regen'); }
+  if (st.iso && st.iso.on) { const rf = el('div', 'btns'); b.append(rf); check(rf, G, 'barFit', 'Size from the bar width', 'regen'); } // isometric sculpture: Detail size 0.25 fits the bars
   slider(b, G, 'density', 'Density', 0, 1, 0.01, 'regen');
   slider(b, G, 'size', 'Detail size', 0.03, 2, 0.01, 'regen', { title: 'Size of the parts relative to the whole structure — the same everywhere, so big blocks get more of them' });
   slider(b, G, 'height', 'Relief', 0.1, 2, 0.01, 'regen', { title: 'How far the parts stand off the faces' });
@@ -2366,6 +2367,21 @@ function buildIso() {
   select(b, I, 'corners', 'Corners', ISO_CORNERS, 'regen', null, { title: 'Solid: bars run past each other so corners close up. Notched: bars end at the corner point, leaving a notch. Open: bars stop short, so every run stands apart' });
   select(b, I, 'colour', 'Colour by', ISO_COLOURS, 'regen', null, { title: 'Base colour, or the Colour section’s (Iris) gradient across the directions, along the paths, by piece, or by depth along the view' });
   select(b, I, 'material', 'Material', MATERIALS, 'regen');
+  // greebles: the Shape section's detail pass, set up for the bars (on-axis styles, sized from the bar width)
+  b.append(el('div', 'sub2', 'Greebles'));
+  const G = st.giz, gr = el('div', 'btns'); b.append(gr);
+  check(gr, G, 'on', 'Greebles on the bars', 'regen', () => {
+    if (G.on && !G.barFit) Object.assign(G, { style: G.style === 'mixed' ? 'isomix' : G.style, barFit: true, size: 0.25 });
+    buildIso(); buildShape();
+  });
+  if (G.on) {
+    select(b, G, 'style', 'Greeble style', GIZ_STYLES, 'regen', () => buildShape(), { title: 'Isometric mix and the Isometric styles keep to boxes on the three axes, so they read in the isometric view; the other styles work too' });
+    slider(b, G, 'density', 'Greeble density', 0, 1, 0.01, 'regen');
+    slider(b, G, 'size', 'Greeble size', 0.03, 2, 0.01, 'regen', { title: G.barFit ? '0.25 fits the bars' : 'Relative to the whole structure (Size from the bar width is off in Shape → Detail)' });
+    slider(b, G, 'height', 'Greeble relief', 0.1, 2, 0.01, 'regen', { title: 'How far the parts stand off the bars (Isometric styles: how many steps high)' });
+    slider(b, G, 'seed', 'Greeble seed', 1, 9999, 1, 'regen', { int: true });
+    b.append(el('div', 'note', 'More greeble settings (tops / sides / undersides, material, glow, budget) are in Shape → Detail.'));
+  }
   b.append(el('div', 'note', 'Brushed steel look: Material Metal, path tracer, a little Roughness, and a lighter background or brighter lights (metal shows what it reflects).'));
 }
 

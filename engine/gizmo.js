@@ -11,7 +11,14 @@
 //   ribs     — trench ribs with heavy frames, stringers and braces (the Star Destroyer trench)
 //   scatter  — kitbash: mixed primitives scattered and turned (Mixed Geometry Scatter)
 //   branches — branching circuit traces with glowing tips (Fractal Branch Network)
-//   mixed    — each face (or each block) picks one
+//   isoblocks, isostairs, isocubes — isometric greebles: cubes, stepped ziggurats, stairs, cube and hexagon frames,
+//              all snapped to a cubic grid and only ever along the face's three axes, so in the isometric view they
+//              read like the sculptures they sit on
+//   meander  — Greek key bands between two borders
+//   grille   — two layers of crossed bars in a frame
+//   bricks   — brick courses, half-bond, with some bricks proud or missing
+//   rivets   — riveted plates: seams and rows of rivets along the plate edges
+//   mixed    — each face (or each block) picks one; isomix picks among the box-only, on-axis styles
 // Sizes are absolute (relative to the whole structure), so detail keeps one scale across big and small blocks — the
 // sense of scale greebles exist for. A part budget stops the count running away; the biggest blocks are detailed first.
 // MIT © 2026 Brad Stefanov (snicker02)
@@ -20,10 +27,13 @@ import { hexToRgb, mulberry32 } from './math.js';
 import { PRIMS, PLATE_T, buildMesh, PRIM_INDEX, getEdge, CAPSULE_R } from './meshes.js';
 
 export const GIZ_STYLES = [['mixed', 'Mixed'], ['panels', 'Panels (grid plates)'], ['pipes', 'Pipes'], ['conduits', 'Conduits (wiring)'], ['chip', 'Chip (silicon die)'],
-  ['hex', 'Hex pads'], ['radial', 'Radial (dishes & rings)'], ['rooftop', 'Rooftop (masts, dishes, tanks)'], ['ribs', 'Ribs & trusses'], ['scatter', 'Kitbash scatter'], ['branches', 'Branch circuits']];
+  ['hex', 'Hex pads'], ['radial', 'Radial (dishes & rings)'], ['rooftop', 'Rooftop (masts, dishes, tanks)'], ['ribs', 'Ribs & trusses'], ['scatter', 'Kitbash scatter'], ['branches', 'Branch circuits'],
+  ['isomix', 'Isometric mix (on-axis boxes only)'], ['isoblocks', 'Isometric blocks (cubes & ziggurats)'], ['isostairs', 'Isometric stairs'], ['isocubes', 'Isometric cube & hexagon frames'],
+  ['meander', 'Greek key (meander)'], ['grille', 'Grille (crossed bars)'], ['bricks', 'Bricks'], ['rivets', 'Riveted plates']];
 export const GIZ_DEFAULT = {
   on: false, style: 'mixed', density: 0.6, size: 0.25, height: 0.5, top: true, sides: true, bottom: false,
   shade: 0.25, mat: 'inherit', glow: 0.12, glowColor: '#3ad8ff', budget: 150000, seed: 1, perBlock: false,
+  barFit: false, // isometric sculptures: size the detail from the bar width instead of the whole structure
 };
 const MAT = { inherit: -1, matte: 1, glossy: 2, metal: 3, mirror: 4, glass: 5, glow: 6 };
 const BOX = 0, SPHERE = 1, CYL = 2, CONE = 3, TORUS = 4, TETRA = 5, OCTA = 6, ICOSA = 7, PLATE = 9; // PRIMS order (meshes.js)
@@ -70,7 +80,9 @@ export function addDetail(groups, buckets, g, bounds, rects = null) {
   const src = DETAILED.map(p => (groups && groups[p] ? groups[p].slice() : new Float32Array(0)));
   const n = src.reduce((t, a) => t + a.length / 16, 0);
   if ((!n && !(rects && rects.length)) || !(bounds && bounds.radius > 0)) return { parts: 0, full: false };
-  const U0 = Math.max(1e-6, (+g.size || 0.25) * 0.1 * bounds.radius); // detail unit
+  // detail unit: relative to the whole structure, or (an isometric sculpture's bars, unitAbs) to the bar width
+  const U0 = Math.max(1e-6, g.unitAbs > 0 ? g.unitAbs * (+g.size || 0.25) / 0.25 : (+g.size || 0.25) * 0.1 * bounds.radius);
+  const inset = Math.max(0, +g.endInset || 0); // isometric bars: keep detail off the ends, where the corners are
   const dens = Math.min(1, Math.max(0, +g.density));
   const budget = Math.max(0, +g.budget | 0);
   const glowRGB = hexToRgb(g.glowColor || '#3ad8ff');
@@ -388,9 +400,157 @@ export function addDetail(groups, buckets, g, bounds, rects = null) {
       grow(x, y, a + (rnd() - 0.5) * 0.4, Math.min(hu, hv) * (0.35 + 0.25 * rnd()), w, 0, c);
     }
   };
-  const STY = { panels, pipes, conduits, chip, hex, radial, rooftop, ribs, scatter, branches };
-  const MIX = [['panels', 0.2], ['pipes', 0.14], ['conduits', 0.09], ['chip', 0.07], ['hex', 0.08], ['radial', 0.08], ['rooftop', 0.1], ['ribs', 0.1], ['scatter', 0.07], ['branches', 0.07]];
-  const pick = r => { let t = r(); for (const [s2, w] of MIX) { if ((t -= w) < 0) return s2; } return 'panels'; };
+  // ---- isometric greebles: a cubic grid of step gs on the face, every part a box on the face's own axes, heights in
+  // whole steps — so cubes stay cubes, and in the isometric view they read as hexagons like the bars they sit on
+  const grid = (cells = 1) => {
+    const gs = Math.max(U * 0.5, Math.min(hu, hv) * 2 / 40), nu = Math.floor(2 * hu / gs), nv = Math.floor(2 * hv / gs);
+    if (nu < cells || nv < cells) return null;
+    const occ = new Uint8Array(nu * nv), x0 = -nu * gs / 2, y0 = -nv * gs / 2;
+    const free = (i, j, w, d) => { if (i < 0 || j < 0 || i + w > nu || j + d > nv) return false; for (let a = i; a < i + w; a++) for (let b = j; b < j + d; b++) if (occ[a * nv + b]) return false; return true; };
+    const take = (i, j, w, d) => { for (let a = Math.max(0, i - 1); a < Math.min(nu, i + w + 1); a++) for (let b = Math.max(0, j - 1); b < Math.min(nv, j + d + 1); b++) occ[a * nv + b] = 1; };
+    // a box over cells [i, i+w) × [j, j+d), from step z0 for h steps (fractional allowed)
+    const cell = (i, j, w, d, z0, h, rgb, m) => box(x0 + (i + w / 2) * gs, y0 + (j + d / 2) * gs, w * gs, d * gs, z0 * gs, h * gs, rgb, m);
+    return { gs, nu, nv, x0, y0, free, take, cell };
+  };
+  const levels = () => Math.max(1, Math.round((+g.height || 0.5) * 4)); // Relief: how many steps high
+  const isoblocks = () => {
+    const G = grid(); if (!G) return;
+    const N = Math.max(1, Math.min(60, Math.round((0.15 + dens) * G.nu * G.nv / 14)));
+    for (let k = 0; k < N * 3 && !full; k++) {
+      const w = 1 + Math.floor(rnd() * Math.min(G.nu, 5)), d = 1 + Math.floor(rnd() * Math.min(G.nv, 5));
+      const i = Math.floor(rnd() * (G.nu - w + 1)), j = Math.floor(rnd() * (G.nv - d + 1));
+      if (!G.free(i, j, w, d)) continue;
+      G.take(i, j, w, d);
+      const c = shadeCol(), L = 1 + Math.floor(rnd() * levels()), kind = rnd();
+      if (kind < 0.35 || w < 3 || d < 3) { // a block (a cube when it's one cell), sometimes with a cube on a corner
+        G.cell(i, j, w, d, 0, L, c);
+        if (rnd() < 0.4) G.cell(i + (rnd() < 0.5 ? 0 : w - 1), j + (rnd() < 0.5 ? 0 : d - 1), 1, 1, L, 1, c);
+      } else if (kind < 0.75) { // ziggurat: one cell in from every side per step
+        let a = 0;
+        for (; a < L && w - 2 * a > 0 && d - 2 * a > 0; a++) G.cell(i + a, j + a, w - 2 * a, d - 2 * a, a, 1, a % 2 ? shadeCol() : c);
+        if (glowPart()) G.cell(i + Math.floor((w - 1) / 2), j + Math.floor((d - 1) / 2), 1, 1, a, 0.3, glowRGB, 6);
+      } else { // a ring wall with a cube in the middle
+        G.cell(i, j, w, 1, 0, L, c); G.cell(i, j + d - 1, w, 1, 0, L, c);
+        G.cell(i, j + 1, 1, d - 2, 0, L, c); G.cell(i + w - 1, j + 1, 1, d - 2, 0, L, c);
+        G.cell(i + Math.floor((w - 1) / 2), j + Math.floor((d - 1) / 2), 1 + ((w + 1) % 2), 1 + ((d + 1) % 2), 0, L + 1, glowPart() ? glowRGB : shadeCol(), glowPart() ? 6 : mat);
+      }
+    }
+  };
+  const isostairs = () => {
+    const G = grid(); if (!G) return;
+    const N = Math.max(1, Math.min(30, Math.round((0.15 + dens) * G.nu * G.nv / 30)));
+    for (let k = 0; k < N * 3 && !full; k++) {
+      const alongU = rnd() < (G.nu >= G.nv ? 0.75 : 0.25), wide = 1 + Math.floor(rnd() * 3);
+      const up = 2 + Math.floor(rnd() * Math.max(2, levels() + 2)), land = rnd() < 0.5 ? 1 + Math.floor(rnd() * 3) : 0, down = rnd() < 0.5 ? up : 0;
+      const run = up + land + down, [w, d] = alongU ? [run, wide] : [wide, run];
+      const i = Math.floor(rnd() * (G.nu - w + 1)), j = Math.floor(rnd() * (G.nv - d + 1));
+      if (w > G.nu || d > G.nv || !G.free(i, j, w, d)) continue;
+      G.take(i, j, w, d);
+      const c = shadeCol(), rev = rnd() < 0.5;
+      for (let s = 0; s < run && !full; s++) {
+        const h = s < up ? s + 1 : s < up + land ? up : run - s, t = rev ? run - 1 - s : s;
+        if (alongU) G.cell(i + t, j, 1, wide, 0, h, c); else G.cell(i, j + t, wide, 1, 0, h, c);
+      }
+      if (glowPart()) { const t = rev ? run - up : up - 1; if (alongU) G.cell(i + t, j, 1, wide, up, 0.25, glowRGB, 6); else G.cell(i, j + t, wide, 1, up, 0.25, glowRGB, 6); }
+    }
+  };
+  // a bar between two grid points (cells; z in steps) of thickness t (steps), solid at the ends
+  const gridBar = (G, a, b, t, rgb) => {
+    const lo = [0, 1, 2].map(k => Math.min(a[k], b[k]) - t / 2), hi = [0, 1, 2].map(k => Math.max(a[k], b[k]) + t / 2);
+    return box(G.x0 + (lo[0] + hi[0]) / 2 * G.gs, G.y0 + (lo[1] + hi[1]) / 2 * G.gs, (hi[0] - lo[0]) * G.gs, (hi[1] - lo[1]) * G.gs, lo[2] * G.gs, (hi[2] - lo[2]) * G.gs, rgb);
+  };
+  const isocubes = () => {
+    const G = grid(); if (!G) return;
+    const N = Math.max(1, Math.min(40, Math.round((0.15 + dens) * G.nu * G.nv / 20)));
+    for (let k = 0; k < N * 3 && !full; k++) {
+      const s = 2 + Math.floor(rnd() * Math.min(4, levels() + 1)), i = Math.floor(rnd() * (G.nu - s + 1)), j = Math.floor(rnd() * (G.nv - s + 1));
+      if (s > Math.min(G.nu, G.nv) || !G.free(i, j, s, s)) continue;
+      G.take(i, j, s, s);
+      const c = shadeCol(), t = 0.5, kind = rnd(), q = t / 2; // corner points sit half a bar in, so bars stay on the face
+      const P = (x, y, z) => [i + q + x * (s - t), j + q + y * (s - t), q + z * (s - t)];
+      if (kind < 0.35) { // hexagon frame: the cube's six-edge loop (a flat hexagon in the isometric view)
+        const loop = [[1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 1, 1], [0, 0, 1], [1, 0, 1]];
+        for (let e = 0; e < 6; e++) gridBar(G, P(...loop[e]), P(...loop[(e + 1) % 6]), t, c);
+      } else if (kind < 0.65) { // cube frame: the twelve edges
+        for (const [a, b] of [[[0, 0, 0], [1, 0, 0]], [[0, 1, 0], [1, 1, 0]], [[0, 0, 1], [1, 0, 1]], [[0, 1, 1], [1, 1, 1]],
+          [[0, 0, 0], [0, 1, 0]], [[1, 0, 0], [1, 1, 0]], [[0, 0, 1], [0, 1, 1]], [[1, 0, 1], [1, 1, 1]],
+          [[0, 0, 0], [0, 0, 1]], [[1, 0, 0], [1, 0, 1]], [[0, 1, 0], [0, 1, 1]], [[1, 1, 0], [1, 1, 1]]]) gridBar(G, P(...a), P(...b), t, c);
+        if (glowPart()) G.cell(i + s / 2 - 0.5, j + s / 2 - 0.5, 1, 1, s / 2 - 0.5, 1, glowRGB, 6);
+      } else { // cube cluster: a 2×2×2 block of cubes with one or two taken out (the corner one reads as a notch)
+        const h = Math.floor(s / 2), drop = [Math.floor(rnd() * 8), rnd() < 0.4 ? Math.floor(rnd() * 8) : -1];
+        for (let b = 0; b < 8; b++) {
+          if (drop.includes(b)) continue;
+          G.cell(i + (b & 1) * h, j + ((b >> 1) & 1) * h, h, h, ((b >> 2) & 1) * h, h, (b & 1) ^ ((b >> 1) & 1) ^ ((b >> 2) & 1) ? c : shadeCol());
+        }
+      }
+    }
+  };
+  const meander = () => {
+    const alongU = hu >= hv, L = alongU ? hu : hv, W = alongU ? hv : hu;
+    const gs = Math.min(U * 0.5, 2 * W / 8); if (2 * L < gs * 8) return;
+    const bands = Math.max(1, Math.min(3, Math.floor(2 * W / (gs * 8)))), per = Math.floor(2 * L / gs / 6) || 1;
+    const t = gs * 0.55, h = gs * Math.max(0.3, Math.min(2, +g.height || 0.5)) * 0.9, c = shadeCol();
+    const seg = (ax0, ay0, ax1, ay1, o, flip) => { // band coordinates (along, across) in grid steps → face
+      const a0 = -per * 3 + Math.min(ax0, ax1), a1 = -per * 3 + Math.max(ax0, ax1), q0 = Math.min(ay0, ay1) - 3, q1 = Math.max(ay0, ay1) - 3;
+      const sg = flip ? -1 : 1, along = (a0 + a1) / 2 * gs, across = o + sg * (q0 + q1) / 2 * gs;
+      const la = (a1 - a0) * gs + t, lc = (q1 - q0) * gs + t;
+      return alongU ? box(along, across, la, lc, 0, h, c) : box(across, along, lc, la, 0, h, c);
+    };
+    for (let bnd = 0; bnd < bands && !full; bnd++) {
+      const o = (bnd - (bands - 1) / 2) * gs * 8, flip = bnd % 2 === 1;
+      seg(0, 0, per * 6, 0, o, flip); seg(0, 6, per * 6, 6, o, flip); // the two borders
+      for (let p = 0; p < per && !full; p++) { // one key per period: up, over, down, back in
+        if (rnd() > 0.3 + dens * 0.7) continue;
+        const X = p * 6 + 1;
+        seg(X, 0, X, 4, o, flip); seg(X, 4, X + 4, 4, o, flip); seg(X + 4, 4, X + 4, 2, o, flip); seg(X + 4, 2, X + 2, 2, o, flip);
+        if (glowPart()) { const fx = (-per * 3 + X + 3) * gs; if (alongU) box(fx, o, t, t, h, h * 0.3, glowRGB, 6); else box(o, fx, t, t, h, h * 0.3, glowRGB, 6); }
+      }
+    }
+  };
+  const grille = () => {
+    const sp = U * (0.35 + 0.3 * rnd()), t = sp * 0.3, h = Math.max(t, H * 0.35), c = shadeCol(), cf = shadeCol();
+    const fx = hu - t, fy = hv - t; if (fx < sp || fy < sp) return;
+    const nx = Math.floor(2 * fx / sp), ny = Math.floor(2 * fy / sp);
+    for (let a = 1; a < nx && !full; a++) if (rnd() < 0.55 + dens * 0.45) box(-fx + a * 2 * fx / nx, 0, t, 2 * fy, 0, h, c);
+    for (let b = 1; b < ny && !full; b++) if (rnd() < 0.55 + dens * 0.45) box(0, -fy + b * 2 * fy / ny, 2 * fx, t, h, h, c);
+    box(0, fy, 2 * hu, 2 * t, 0, 2 * h, cf); box(0, -fy, 2 * hu, 2 * t, 0, 2 * h, cf); // the frame
+    box(fx, 0, 2 * t, 2 * fy - 2 * t, 0, 2 * h, cf); box(-fx, 0, 2 * t, 2 * fy - 2 * t, 0, 2 * h, cf);
+    if (glowPart()) box(0, 0, 2 * fx - 2 * t, 2 * fy - 2 * t, 0, h * 0.3, glowRGB, 6); // a light behind the bars
+  };
+  const bricks = () => {
+    const alongU = hu >= hv, L = alongU ? hu : hv, W = alongU ? hv : hu;
+    const hb = Math.min(U * 0.4, W), lb = hb * 2.2, gap = hb * 0.14, rows = Math.floor(2 * W / hb), h0 = Math.max(hb * 0.15, H * 0.15);
+    if (rows < 1) return;
+    for (let r = 0; r < rows && !full; r++) {
+      const y = -W + (2 * W - rows * hb) / 2 + (r + 0.5) * hb, off = r % 2 ? lb / 2 : 0;
+      for (let a = -L - off; a < L && !full; a += lb) {
+        const s0 = Math.max(-L, a + gap / 2), s1 = Math.min(L, a + lb - gap / 2);
+        if (s1 - s0 < gap || rnd() > 0.82 + dens * 0.18) continue;
+        const proud = rnd() < 0.08 + dens * 0.1 ? 2.2 : 1, c = shadeCol();
+        if (alongU) box((s0 + s1) / 2, y, s1 - s0, hb - gap, 0, h0 * proud, c); else box(y, (s0 + s1) / 2, hb - gap, s1 - s0, 0, h0 * proud, c);
+      }
+    }
+  };
+  const rivets = () => {
+    const seam = U * 0.06, ph = Math.max(U * 0.04, H * 0.12), rr = U * 0.045, step = U * 0.4;
+    const rivet = (x, y, z, c) => post(x, y, rr, rr * 0.7, z, c); // a low cylinder: a fraction of a dome's triangles
+    split(-hu, -hv, hu, hv, 0, U * 1.4, 4, (x0, y0, x1, y1) => {
+      if (full) return;
+      const w = x1 - x0 - seam, d = y1 - y0 - seam, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+      if (w <= 0 || d <= 0) return;
+      const c = shadeCol(), lift = rnd() < 0.3 ? ph * 0.6 : 0;
+      box(cx, cy, w, d, 0, ph + lift, c);
+      if (rnd() > 0.35 + dens * 0.65) return;
+      const e = Math.min(U * 0.12, Math.min(w, d) * 0.15), nx = Math.max(1, Math.floor((w - 2 * e) / step)), ny = Math.max(1, Math.floor((d - 2 * e) / step)), rc = shadeCol();
+      for (let a = 0; a <= nx && !full; a++) { const x = cx - w / 2 + e + a * (w - 2 * e) / nx; rivet(x, cy - d / 2 + e, ph + lift, rc); rivet(x, cy + d / 2 - e, ph + lift, rc); }
+      for (let b = 1; b < ny && !full; b++) { const y = cy - d / 2 + e + b * (d - 2 * e) / ny; rivet(cx - w / 2 + e, y, ph + lift, rc); rivet(cx + w / 2 - e, y, ph + lift, rc); }
+    });
+  };
+  const STY = { panels, pipes, conduits, chip, hex, radial, rooftop, ribs, scatter, branches, isoblocks, isostairs, isocubes, meander, grille, bricks, rivets };
+  const MIX = g.style === 'isomix'
+    ? [['isoblocks', 0.24], ['isostairs', 0.16], ['isocubes', 0.18], ['meander', 0.12], ['grille', 0.1], ['bricks', 0.1], ['conduits', 0.1]]
+    : [['panels', 0.2], ['pipes', 0.14], ['conduits', 0.09], ['chip', 0.07], ['hex', 0.08], ['radial', 0.08], ['rooftop', 0.1], ['ribs', 0.1], ['scatter', 0.07], ['branches', 0.07]];
+  const pick = r => { let t = r(); for (const [s2, w] of MIX) { if ((t -= w) < 0) return s2; } return MIX[0][0]; };
 
   // one patch of a curved or slanted shape, given in unit-shape space (centre c, half-extents du and dv, outward normal),
   // mapped through the instance's matrix and detailed like a box face
@@ -512,6 +672,11 @@ export function addDetail(groups, buckets, g, bounds, rects = null) {
         v = [N[1] * u[2] - N[2] * u[1], N[2] * u[0] - N[0] * u[2], N[0] * u[1] - N[1] * u[0]];
         const vl = Math.hypot(...v); if (!(vl > 1e-9)) continue; v = v.map(x => x / vl);
         nn = N; hu = lens[a] / 2; hv = lens[b] / 2;
+        if (inset) { // a bar of an isometric sculpture: no detail on its end caps, nor where corners cover its ends
+          if (lens[k] > 1.5 * Math.max(lens[a], lens[b])) continue;
+          if (lens[a] >= lens[b]) hu -= inset; else hv -= inset;
+          if (hu <= 0 || hv <= 0) continue;
+        }
         C = [center[0] + N[0] * lens[k] / 2, center[1] + N[1] * lens[k] / 2, center[2] + N[2] * lens[k] / 2];
         U = Math.min(U0, Math.min(hu, hv) * 0.8); H = (+g.height || 0.5) * U;
         if (Math.min(hu, hv) * 2 < U0 * 0.6) continue; // too small a face for this detail size

@@ -464,6 +464,11 @@ PRESETS.push(
   ISOP('Welded hooks', { pattern: 'hooks', seed: 5, hooks: 6, hookLen: 3, maxRun: 3, spread: 4, sym: 6, bar: 0.5, profile: 'flat', depth: 1.6 }),
   ISOP('Hilbert cube', { pattern: 'hilbert', order: 3, bar: 0.45 }),
   ISOP('Space frame', { pattern: 'truss', seed: 9, grid: 5, keep: 0.3, shape: 'octa', sym: 6, bar: 0.25, profile: 'round' }),
+  // isometric greebles (Shape → Detail, sized from the bar width)
+  ISOP('Greebled impossible triangle', { pattern: 'tribar', size: 8, count: 1, bar: 0.5 }, { giz: Object.assign({}, GIZ_DEFAULT, { on: true, style: 'isomix', barFit: true, size: 0.25, density: 0.7, height: 0.6, glow: 0.08, seed: 4 }) }),
+  ISOP('Ziggurat rings', { pattern: 'rings', size: 6, count: 3, offset: 2, bar: 0.55 }, { giz: Object.assign({}, GIZ_DEFAULT, { on: true, style: 'isoblocks', barFit: true, size: 0.25, density: 0.8, height: 0.7, glow: 0.05, seed: 7 }) }),
+  ISOP('Stair hexagons', { pattern: 'rings', size: 7, count: 3, offset: 2, nest: 1, bar: 0.5 }, { giz: Object.assign({}, GIZ_DEFAULT, { on: true, style: 'isostairs', barFit: true, size: 0.25, density: 0.6, height: 0.6, glow: 0, seed: 2 }) }),
+  ISOP('Meander triangles', { pattern: 'tribar', size: 10, count: 1, nest: 2, bar: 0.5 }, { giz: Object.assign({}, GIZ_DEFAULT, { on: true, style: 'meander', barFit: true, size: 0.25, density: 1, height: 0.5, glow: 0, seed: 1 }) }),
 );
 
 export function presetState(p) {

@@ -84,7 +84,15 @@ go into the solid mesh and every export. The face layouts follow Brad's Greeb ma
 - **Ribs & trusses**: trench ribs with heavy frames every fifth, stringers over them and cross braces
 - **Kitbash scatter**: mixed boxes, cylinders, domes, cones and polyhedra scattered and turned (Mixed Geometry Scatter)
 - **Branch circuits**: branching traces from the edges with glowing tips (Fractal Branch Network)
-- **Mixed**: each face picks one — or, with **One style per block**, each block does
+- **Greek key (meander)**: key bands between two borders, along the face's long side
+- **Grille**: two layers of crossed bars in a heavy frame, sometimes with a light behind
+- **Bricks**: half-bond courses with mortar gaps, a few bricks proud or missing
+- **Riveted plates**: plates with seams between them and rows of rivets along their edges
+- **Isometric blocks / stairs / cube & hexagon frames**: everything is a box on the face's own three axes, on a cubic grid,
+  with heights in whole steps — cubes, ziggurats, ring walls, stair flights (up, landing, down), cube frames, the cube's
+  six-edge hexagon loop and 2×2×2 cube clusters with corners missing. In the isometric view they read like the sculptures.
+- **Mixed**: each face picks one — or, with **One style per block**, each block does. **Isometric mix** picks only among
+  the on-axis box styles (the three isometric ones, Greek key, grille, bricks and wiring)
 
 Which shapes: **boxes** by their six faces; **plates** on both sides; **cylinders** in strips around the side (pipes run along
 it; Ribs line up into rings) plus both end caps; **cones** in slanted strips plus the base; **spheres** in latitude bands of
@@ -96,6 +104,11 @@ how far they stand out; **Tops / Sides / Undersides** pick faces; parts take the
 or a **Part material** of their own; **Glow accents** turns some lights, pins and bus lanes into Glow in the **Accent colour**.
 **Max parts** is a budget: the biggest blocks are detailed first. In scripts: `set greebles { style pipes density .6 … }`.
 Try the **Greeble City** preset.
+
+**Isometric sculptures** have a **Greebles** part in the Isometric section: **Greebles on the bars** switches the detail
+pass on with Isometric mix, sized from the bar width (**Size from the bar width**; Detail size 0.25 fits the bars). Detail
+stays off the bars' end caps and the corners where bars cross. Presets: Greebled impossible triangle, Ziggurat rings, Stair
+hexagons, Meander triangles. Script: `set greebles { style isomix … barfit 1 }`.
 
 **Floor and walls** (Scene tab) can carry greebles too: select a plane and tick **Greebles on the …**. Each plane has its own
 style, density, size, relief, shading, material (default: the plane's finish), glow accents, budget and seed. A plane is tiled so
@@ -578,6 +591,10 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.11.0**: **Isometric greebles** — Greebles on the bars from the Isometric section, sized from the bar width and kept
+  off the corners. New greeble styles: **Isometric blocks** (cubes, ziggurats, ring walls), **Isometric stairs**,
+  **Isometric cube & hexagon frames**, **Greek key**, **Grille**, **Bricks**, **Riveted plates**, and **Isometric mix**
+  (on-axis boxes only). All styles work on any structure and on the floor and walls. Four new isometric presets.
 - **2.10.0**: **Isometric** — **Seed** now always does something: rings, triangles, fractals and the Hilbert curve get a
   **Randomness** setting (🎲 New seed turns it on). New patterns: **Impossible triangles** (with a real-looking
   closing joint), **Scattered hooks**, **3D Hilbert curve** and **Space frame**; nested rings and triangles; two more

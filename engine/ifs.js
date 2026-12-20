@@ -98,7 +98,12 @@ export function generate(st) {
   res.groups = buckets.map(b => b.out());
   if (st.mode !== 'chaos') placeGroups(res.groups, placeAff(st.place)); // the chaos game places its points as it goes
   if (st.giz && st.giz.on && !(st.mode === 'chaos' && st.chaosRender === 'flame')) { // detail parts on the boxes' faces
-    const d = addDetail(res.groups, buckets, st.giz, st.mode === 'chaos' ? robustBounds(res.groups) : computeBounds(res.groups));
+    let G = st.giz;
+    if (res.isoW) { // an isometric sculpture: detail stays off the corners, and (Fit to bars) is sized from the bar width
+      const s = Math.abs(+(st.place || {}).s || 1);
+      G = Object.assign({}, G, { endInset: res.isoInset * s, unitAbs: G.barFit ? res.isoW * s : 0 });
+    }
+    const d = addDetail(res.groups, buckets, G, st.mode === 'chaos' ? robustBounds(res.groups) : computeBounds(res.groups));
     res.detail = d.parts; res.detailFull = d.full;
     res.groups = buckets.map(b => b.out());
   }
@@ -182,6 +187,7 @@ function isoSculpture(st, buckets, res) {
   }
   const m = pl.map((v, k) => (v + ph[k]) / 2);
   res.isoFrame = { center: [0, 1, 2].map(i => e1[i] * m[0] + e2[i] * m[1] + e3[i] * m[2]), radius: Math.max(ph[0] - pl[0], ph[1] - pl[1]) / 2 + w };
+  res.isoW = round ? 0 : w; res.isoInset = p.corners === 'solid' ? w : p.corners === 'notch' ? w / 2 : 0; // for greebles
   res.levels = 1;
   res.info = `${bars.length} bars`;
 }
