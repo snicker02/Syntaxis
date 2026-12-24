@@ -707,14 +707,14 @@ export class PathTracer {
     const sm = o.shapeMat || {};
     gl.uniform1fv(u.uShapeMat, Array.from({ length: NS }, (_, i) => { const f = sm[i]; return f && f !== 'default' ? (FINISH_ID[f] ?? -1) : -1; }));
     { // wireframe bars: rebuilt when the bar thickness changes
-      const r = wireOf(o.wire);
+      const r = wireOf(o.wire); gl.activeTexture(gl.TEXTURE4);   // its own unit: making it on unit 0 pushed out the picture so far (stripes in the first frame)
       if (this.wireR !== r) {
         if (this.wireTex) gl.deleteTexture(this.wireTex.t);
         const data = [], R = [];
         for (const id of WIRE_IDS) { const S = wireSegments(id, r); R.push(data.length / 8, data.length / 8 + S.length); for (const [a, b] of S) data.push(...a, 0, ...b, 0); }
         this.wireTex = this.dataTex(new Float32Array(data), data.length / 4); this.wireRanges = R; this.wireR = r;
       }
-      gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.wireTex.t); gl.uniform1i(u.uWire, 4); gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.wireTex.t); gl.uniform1i(u.uWire, 4); gl.activeTexture(gl.TEXTURE0);
       gl.uniform2fv(u.uWireDim, this.wireTex.dim); gl.uniform2fv(u.uWR, this.wireRanges); gl.uniform1f(u.uWireR, r);
     }
     { const e = edgeOf(o.edge); if (this.polyEdge !== e) { this.poly = polyPlanes(e); this.polyEdge = e; } }

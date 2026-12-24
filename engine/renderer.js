@@ -370,10 +370,12 @@ export class Renderer {
     return t;
   }
 
-  fit() {
+  // how much a tall, narrow view (width / height below 1) cuts from what fits in the height
+  narrow(a) { const t = this.cam.fov * Math.PI / 360; return a < 1 ? Math.sin(Math.atan(Math.tan(t) * a)) / Math.sin(t) : 1; }
+  fit(a = this.canvas.width / this.canvas.height) {
     const b = this.bounds, f = b.frame && this.cam.ortho ? b.frame : b; // frame: an isometric sculpture's outline on screen
     this.cam.target = f.center.slice();
-    this.cam.dist = f.radius / Math.sin(this.cam.fov * Math.PI / 360) * 1.08;
+    this.cam.dist = f.radius / Math.sin(this.cam.fov * Math.PI / 360) * 1.08 / this.narrow(a);
   }
 
   setMapOverlay(maps, selected, place) {

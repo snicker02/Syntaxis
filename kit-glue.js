@@ -1,4 +1,4 @@
-/* Syntaxis on snicker-kit, the shared snicker02 desktop controls (loaded from the site root). Every panel section
+/* Syntaxis on snicker-kit, the shared snicker02 desktop controls (its own copy in kit/, with the Simple / My setup / Full setups). Every panel section
    (Structure, Rules, Maps, Map, Space group, Script, Shape, Colour, Scene, Render, Solid, Export) becomes a kit section: a floating
    palette on desktop, a tab on phones. The sections rebuild their contents; the kit adopts the new controls.
    MIT License, Copyright (c) 2026 Brad Stefanov (snicker02) */
@@ -28,7 +28,7 @@ function skSave(canvas, o, base) {
 }
 
 function start() {
-  if (!window.SnickerKit) return;   // no kit: the original layout stays
+  if (!window.SnickerKit) return;
   const X = window.syntaxisKit;
   const park = document.createElement('div'); park.hidden = true; document.body.append(park);
   park.append($('toggleL'), $('toggleR'), $('undo'), $('redo'), $('resetall'), $('shelfbtn'), $('buildbtn'));
@@ -40,8 +40,33 @@ function start() {
   const ICONS = { structure: 'layers', rules: 'curve', maps: 'shape', map: 'detail', sg: 'sparkle', hopper: 'shape', iso: 'shape', script: 'detail', shape: 'shape', colour: 'color', scene: 'light', render: 'render', solid: 'detail', export: 'save' };
   const ids = ['structure', 'rules', 'maps', 'map', 'sg', 'hopper', 'iso', 'script', 'shape', 'colour', 'scene', 'render', 'solid', 'export'];
   const sections = ids.map((k) => ({ id: 'sx-' + k, title: $('sec-' + k).querySelector('h2').textContent, icon: ICONS[k], el: $('sec-' + k) }));
+  // what Simple and My setup show: controls and button rows carry their own names (main.js: lv, named, nameButtons)
+  const G = X.pic, B = G.btn, on = 'On the picture', TOP = 'Top bar', script = $('scripttext'); if (script) { script.dataset.item = 'script.text'; script.dataset.itemLabel = 'The script'; }
+  const levels = {
+    simple: ['top.undo', 'top.export', 'bar.looks', 'bar.more', 'bar.evolve', 'bar.surprise', 'bar.play', 'bar.view'],
+    labels: { export: 'Save' },
+    save: async () => {
+      const z = X.size(), q = Math.min(2880, X.maxDim()) / Math.max(z.w, z.h), w = Math.round(z.w * q), h = Math.round(z.h * q); kit.toast('Saving…');
+      await new Promise((r) => setTimeout(r, 60));
+      try { await skSave(await X.exportCanvas(w, h), { ext: 'png', mime: 'image/png' }, 'syntaxis'); kit.toast('Saved ' + w + ' × ' + h); } catch (e) { kit.toast('Saving did not work: ' + e.message); }
+    },
+    items: [
+      { id: 'bar.looks', label: 'Looks', group: on, tip: 'Every preset as a picture', els: [B.looks] },
+      { id: 'bar.more', label: 'More like this', group: on, tip: 'Eight variations to pick from', els: [B.more] },
+      { id: 'bar.evolve', label: 'Evolve', group: on, tip: 'Change it a little', els: [B.evolve] },
+      { id: 'bar.surprise', label: 'Surprise me', group: on, tip: 'A brand-new structure', els: [B.surprise] },
+      { id: 'bar.play', label: 'Play and pause', group: on, tip: 'Turns the structure slowly', els: [B.play] },
+      { id: 'bar.view', label: 'Reset view', group: on, tip: 'Shows once you have moved', els: [B.view] },
+      { id: 'hint', label: 'How to move the view', group: on, tip: 'In the corner', els: [$('hint')] },
+      { id: 'top.stats', label: 'Objects and progress', group: TOP, tip: 'How big the structure is, how far a render has come', els: [$('stats')] },
+      { id: 'top.variations', label: 'Variations', group: TOP, tip: 'The mutation grid', els: [$('varbtn')] },
+      { id: 'top.guide', label: 'Guide', group: TOP, tip: 'The full guide', els: [$('helpbtn')] }
+    ],
+    note: false,   // every preset sets dozens of values: "hidden in use" would always be on
+    onChange: () => X.shown()
+  };
   const kit = window.SnickerKit.create({
-    app: 'Syntaxis', version: document.querySelector('.ver') ? document.querySelector('.ver').textContent.replace(/^v/, '') : '',
+    app: 'Syntaxis', levels, version: document.querySelector('.ver') ? document.querySelector('.ver').textContent.replace(/^v/, '') : '',
     viewer: $('viewwrap'),
     sections,
     presets: false,
@@ -60,7 +85,7 @@ function start() {
       }
     },
     keys: [['Drag', 'Orbit'], ['Shift-drag / two fingers', 'Pan'], ['Scroll / pinch', 'Zoom'], ['B', 'Build (new seed)'], ['1–9', 'Saved views'], ['Enter', 'Apply held changes'], ['?', 'Guide'], ['Ctrl+Z / Ctrl+Y', 'Undo / redo']],
-    about: 'IFS structure synth: rules and maps grow a structure (Structure Synth / EisenScript style), rendered as solids, a path trace or a flame. Random is Build (a new seed); Variations breeds mutations. Export uses the current renderer: path-traced and flame renders take a while. Created with help from Claude AI.'
+    about: 'IFS structure synth: rules and maps grow a structure (Structure Synth / EisenScript style), rendered as solids, a path trace or a flame. Random is Build (a new seed); Variations opens a grid of changed copies. Export uses the current renderer: path-traced and flame renders take a while. Created with help from Claude AI.'
   });
   window.__kit = kit;
   $('helpbtn').textContent = 'Guide';
@@ -74,6 +99,6 @@ function start() {
   placeStats(); phone.addEventListener('change', placeStats);
   new MutationObserver(() => { stats.title = stats.textContent; }).observe(stats, { childList: true, subtree: true, characterData: true });
   $('top').style.display = 'none'; $('main').style.display = 'none';
-  kit.syncHistory();
+  kit.syncHistory(); X.shown();
 }
 (function wait(n) { if (window.syntaxisKit) start(); else if (n < 400) setTimeout(() => wait(n + 1), 25); })(0); // no kit if the app couldn't start (e.g. no WebGL): its own error stays visible

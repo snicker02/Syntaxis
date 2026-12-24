@@ -17,6 +17,8 @@ import { Flame } from './engine/flame.js';
 import { importEisen } from './engine/eisen-import.js';
 import { serialize as scriptOf, parse as parseScript, SYNTAX_HELP } from './engine/script.js';
 import { mutate } from './engine/mutate.js';
+import { surprise } from './engine/surprise.js';
+import { OnPicture } from './ui/onpicture.js';
 import { BLOCKS, applyBlock } from './engine/blocks.js';
 import { drawRuleGraph } from './ui/graphview.js';
 import { PathTracer } from './engine/pathtracer.js';
@@ -27,7 +29,7 @@ import { HOP_DEFAULT, HOP_PROFILES, HOP_COLOURS, hopStateParts } from './engine/
 import { ISO_DEFAULT, ISO_PATTERNS, ISO_MOTIFS, ISO_BASES, ISO_COLOURS, ISO_SHAPES, ISO_PROFILES, ISO_CORNERS, ISO_USES } from './engine/iso.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.11.0';
+const VERSION = '2.12.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -74,6 +76,7 @@ let confirmMode = lsGet('confirm', true);
 let dirty = true, camDirty = true;
 const undoStack = [], redoStack = [];
 let lastSnap = null;
+let home = null;        // the camera the current structure was framed with (Reset view, undo)
 let sgDraft = Object.assign({}, SG_DEFAULT), sgInfo = null, sgInfoEl = null, sgFitNext = false;   // Space group section
 
 function sanitize(s) {
@@ -118,14 +121,21 @@ try { renderer = new Renderer(canvas); }
 catch (e) { $('err').hidden = false; $('err').textContent = e.message + ' If it worked before, the browser has probably switched WebGL off after a graphics crash: quit it completely (Chrome: ⋮ → Exit) and start it again, or check chrome://gpu.'; throw e; }
 renderer.setPlanes(R.planes);
 
+const fitScale = a => 1 / renderer.narrow(a);
+const framed = () => Object.assign(camCopy(renderer.cam), { k: fitScale(canvas.width / canvas.height) });
+const homeKey = h => JSON.stringify([h.yaw, h.pitch, h.ortho, h.target, +(h.dist / h.k).toPrecision(6)]);
 function resize() {
   const r = canvas.getBoundingClientRect();
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
-  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; dirty = camDirty = true; }
+  if (canvas.width !== w || canvas.height !== h) {
+    const k1 = fitScale(w / h), k = home ? k1 / home.k : 1; canvas.width = w; canvas.height = h; dirty = camDirty = true;
+    if (home && k !== 1) { renderer.cam.dist *= k; home = Object.assign({}, home, { dist: home.dist * k, k: k1 }); }   // a tall, narrow view stands further back so nothing is cut off at the sides
+  }
 }
 new ResizeObserver(() => { dirty = camDirty = true; requestAnimationFrame(() => typeof updateFrame === 'function' && updateFrame()); }).observe($('viewwrap'));
 
+const inSimple = () => !!window.__kit && window.__kit.level === 'simple';
 function renderOpts() {
   const o = Object.assign({}, R);
   o.focusMarker = result ? focusPoint() : null;
@@ -138,6 +148,7 @@ function renderOpts() {
   o.anyGlass = o.shapeKind.includes(1) || appliedHasGlass;
   o.anyGlow = o.shapeKind.includes(2) || appliedHasGlow || PLANE_NAMES.some(([k]) => { const p = R.planes[k], G = p.giz; return p.on && G && G.on && (G.glow > 0 || G.mat === 'glow'); });
   if (!o.anyGlass) o.anyGlass = PLANE_NAMES.some(([k]) => { const p = R.planes[k], G = p.giz; return p.on && G && G.on && G.mat === 'glass'; });
+  if (inSimple()) o.showMaps = o.showLights = o.focusMarker = false;   // editing marks turned on in Full
   if (R.camLight) o.az = R.az + renderer.cam.yaw * 180 / Math.PI;
   o.viewSolid = !!(R.viewSolid && solidMesh && !solidStale);
   o.lightSel = R.lights.length ? Math.min(selLight, R.lights.length - 1) : -1;
@@ -370,8 +381,8 @@ function ptRun() {
   }
   if (stepped || dirty) {
     pt.present(T, R.ptExposure, canvas.width, canvas.height);
-    if (R.showMaps) renderer.drawLines(renderer.camera(canvas.width / canvas.height));
-    const fp = focusPoint(); if (fp) renderer.drawMarker(renderer.camera(canvas.width / canvas.height), fp, result.bounds.radius * 0.035);
+    if (R.showMaps && !inSimple()) renderer.drawLines(renderer.camera(canvas.width / canvas.height));
+    const fp = inSimple() ? null : focusPoint(); if (fp) renderer.drawMarker(renderer.camera(canvas.width / canvas.height), fp, result.bounds.radius * 0.035);
     dirty = false;
     if (!stepped || performance.now() - ptStatT > 250 || T.spp >= R.ptSpp) { ptStatT = performance.now(); updateStats(); }
   }
@@ -403,7 +414,7 @@ function cancelPtJob() { if (!ptJob) return; if (ptJob.onFail) ptJob.onFail(new 
 let lastT = performance.now();
 function tick(t) {
   const dt = Math.min(0.1, (t - lastT) / 1000); lastT = t;
-  if (thumbBusy || recBusy) { requestAnimationFrame(tick); return; } // the variations gallery / the video recorder is borrowing the canvas
+  if (recBusy) { requestAnimationFrame(tick); return; } // the video recorder is borrowing the canvas
   if (animPrev) animPreviewStep(t);
   updatePlaneDetail();
   if (R.spin) { renderer.cam.yaw += dt * 0.35; dirty = camDirty = true; }
@@ -432,7 +443,7 @@ function regen(fit = false) {
   clearTimeout(regenTimer);
   snapshot();
   genFrom(clone(st));
-  if (fit || sgFitNext) renderer.fit();
+  if (fit || sgFitNext) { renderer.fit(); home = framed(); }
   sgFitNext = false;
   renderer.setMapOverlay(curMaps(), sel, placeAff(applied && applied.place));
   if (solidMesh) { solidStale = true; updateSolidStatus(); }
@@ -443,13 +454,16 @@ function regen(fit = false) {
   updateStats();
   dirty = camDirty = true;
 }
+function findMaterials(s) {
+  const usesMat = mt => (s.mode === 'graph' ? s.rules : [{ material: 'inherit', maps: s.maps }]).some(r => r.material === mt || r.maps.some(m => m.on && m.material === mt));
+  appliedHasGlass = usesMat('glass'); appliedHasGlow = usesMat('glow');
+  if (s.giz && s.giz.on) { appliedHasGlass = appliedHasGlass || s.giz.mat === 'glass'; appliedHasGlow = appliedHasGlow || s.giz.mat === 'glow' || s.giz.glow > 0; }
+}
+function shapesFrom(s) { renderer.setDetail(s.detail); setEdge(s.edge); setWire(s.wire); setHopShape(hopFromState(s)); }
 // Generate the structure (and everything that hangs off it) from a state, without touching the editor
 function genFrom(s) {
   applied = s;
-  const usesMat = mt => (applied.mode === 'graph' ? applied.rules : [{ material: 'inherit', maps: applied.maps }]).some(r => r.material === mt || r.maps.some(m => m.on && m.material === mt));
-  appliedHasGlass = usesMat('glass'); appliedHasGlow = usesMat('glow');
-  if (s.giz && s.giz.on) { appliedHasGlass = appliedHasGlass || s.giz.mat === 'glass'; appliedHasGlow = appliedHasGlow || s.giz.mat === 'glow' || s.giz.glow > 0; }
-  renderer.setDetail(s.detail); setEdge(s.edge); setWire(s.wire); setHopShape(hopFromState(s));
+  findMaterials(s); shapesFrom(s);
   // Campfire variations / a flame: generate once the engine is in (a few MB, loaded the first time it's needed)
   if (usesCampfire(s) && !cfReady()) {
     flash('Loading Campfire’s flame engine…');
@@ -463,8 +477,10 @@ function genFrom(s) {
   if (flameIter && flameIter.empty) flameIter = null;
 }
 function scheduleRegen() { clearTimeout(regenTimer); regenTimer = setTimeout(() => regen(false), 70); }
+// Confirm changes may only wait where its switch shows
+const confirmOn = () => confirmMode && (!window.__kit || window.__kit.itemShown('confirm'));
 function requestRegen() {
-  if (confirmMode) { pending = true; updateApply(); }
+  if (confirmOn()) { pending = true; updateApply(); }
   else scheduleRegen();
 }
 function updateApply() { $('apply').hidden = !pending; $('apply2').hidden = !pending; }
@@ -491,7 +507,7 @@ function updateStats() {
 function snapshot() {
   const s = JSON.stringify(st);
   if (s === lastSnap) return;
-  if (lastSnap) { undoStack.push(lastSnap); if (undoStack.length > 80) undoStack.shift(); redoStack.length = 0; }
+  if (lastSnap) { undoStack.push({ s: lastSnap, home }); if (undoStack.length > 80) undoStack.shift(); redoStack.length = 0; }
   lastSnap = s;
   if (window.__kit) window.__kit.syncHistory();
 }
@@ -503,11 +519,33 @@ function restore(json) {
   lastSnap = json;
   const keep = lastSnap; regen(false); lastSnap = keep;
 }
-function undo() { if (!undoStack.length) return; redoStack.push(lastSnap); const s = undoStack.pop(); lastSnap = null; restore(s); if (window.__kit) window.__kit.syncHistory(); }
-function redo() { if (!redoStack.length) return; undoStack.push(lastSnap); const s = redoStack.pop(); lastSnap = null; restore(s); if (window.__kit) window.__kit.syncHistory(); }
+// each step keeps the camera its structure was framed with: going back to a differently framed one goes back to its view too
+function step(from, to) {
+  if (!from.length) return;
+  to.push({ s: lastSnap, home }); const e = from.pop(); lastSnap = null; restore(e.s);
+  if (e.home && home && homeKey(e.home) !== homeKey(home)) { const k = fitScale(canvas.width / canvas.height); home = Object.assign({}, e.home, { dist: e.home.dist * k / e.home.k, k }); setCam(home); }
+  if (window.__kit) window.__kit.syncHistory();
+}
+function undo() { step(undoStack, redoStack); }
+function redo() { step(redoStack, undoStack); }
 
 // ------------------------------------------------------------------ UI helpers
-function el(tag, cls, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
+function el(tag, cls, html) {
+  const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html;
+  if (e.className === 'btns') { const pre = lvSec + '.' + lvPart; queueMicrotask(() => nameButtons(e, pre)); }
+  return e;
+}
+// Steady names for My setup (kit/snicker-kit.js): the panels are rebuilt all the time, a control keeps its name.
+let lvSec = '', lvPart = '';
+const words = t => t.replace(/[^\p{L}\p{N}+°/% ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+const lv = (n, key) => { n.dataset.lv = lvSec + '.' + lvPart + key; };
+const named = (n, id, label) => { n.dataset.item = lvSec + '.' + lvPart + id; n.dataset.itemLabel = label; return n; };
+function nameButtons(row, pre) {   // a row of buttons is one entry; switches in it keep their own unless they share the row
+  const t = [...row.querySelectorAll('button')].filter(b => !b.closest('[data-sk="keep"], .sk-cell')).map(b => words(b.textContent)).filter(Boolean);
+  if (!t.length || row.dataset.item || row.closest('.modal')) return;
+  t.push(...[...row.querySelectorAll('.chk, .sk-tog .sk-lab')].map(c => words(c.textContent)));
+  const l = t.join(', '); row.dataset.item = pre + 'b.' + t[0].toLowerCase().replace(/[^a-z0-9]+/g, '-'); row.dataset.itemLabel = l.length > 60 ? l.slice(0, 58).replace(/,?[^,]*$/, '') + '…' : l;
+}
 const syncers = [];
 function onChange(kind) {
   if (kind === 'live') { lsSet('render', R); ptReset = true; requestRender(); }
@@ -519,7 +557,7 @@ const getter = obj => () => (typeof obj === 'function' ? obj() : obj);
 function slider(parent, obj, key, label, min, max, step, kind, opt = {}) {
   const row = el('div', 'row');
   const lab = el('span', 'lab', label); if (opt.title) row.title = opt.title;
-  const rng = el('input'); rng.type = 'range'; rng.min = min; rng.max = max; rng.step = step; rng.dataset.label = label;
+  const rng = el('input'); rng.type = 'range'; rng.min = min; rng.max = max; rng.step = step; rng.dataset.label = label; lv(rng, key);
   if (label.length > 12) row.dataset.wide = '';   // the snicker-kit gives long labels a full-width field
   const num = el('input'); num.type = 'number'; num.step = step;
   const dec = Math.max(0, (String(step).split('.')[1] || '').length);
@@ -540,7 +578,7 @@ function slider(parent, obj, key, label, min, max, step, kind, opt = {}) {
 function select(parent, obj, key, label, options, kind, after, opt = {}) {
   const row = el('div', 'row wide'); row.append(el('span', 'lab', label));
   if (opt.title) row.title = opt.title;
-  const s = el('select'); s.dataset.label = label;
+  const s = el('select'); s.dataset.label = label; lv(s, key);
   const groups = {}; // a third entry puts the option in an <optgroup>
   options.forEach(o => {
     if (!o[2]) { s.append(new Option(o[1], o[0])); return; }
@@ -560,7 +598,7 @@ function select(parent, obj, key, label, options, kind, after, opt = {}) {
   return { row, s };
 }
 function check(parent, obj, key, label, kind, after) {
-  const lab = el('label', 'chk'); const c = el('input'); c.type = 'checkbox'; c.dataset.label = label;
+  const lab = el('label', 'chk'); const c = el('input'); c.type = 'checkbox'; c.dataset.label = label; lv(c, key);
   if (label.length > 12) lab.dataset.wide = '';
   const get = getter(obj);
   c.checked = !!get()[key];
@@ -571,7 +609,7 @@ function check(parent, obj, key, label, kind, after) {
 }
 function color(parent, obj, key, label, kind, after) {
   const row = el('div', 'row wide'); row.append(el('span', 'lab', label));
-  const c = el('input'); c.type = 'color'; c.dataset.label = label;
+  const c = el('input'); c.type = 'color'; c.dataset.label = label; lv(c, key);
   const get = getter(obj);
   c.value = get()[key];
   c.addEventListener('input', () => { get()[key] = c.value; if (after) after(c.value); onChange(kind); });
@@ -581,7 +619,7 @@ function color(parent, obj, key, label, kind, after) {
 }
 function text(parent, obj, key, label, kind, after) {
   const row = el('div', 'row wide'); row.append(el('span', 'lab', label));
-  const i = el('input'); i.type = 'text';
+  const i = el('input'); i.type = 'text'; i.dataset.label = label; lv(i, key);
   const get = getter(obj);
   i.value = get()[key];
   i.addEventListener('change', () => { get()[key] = i.value; if (after) after(i.value); onChange(kind); });
@@ -609,7 +647,7 @@ async function openFlame(xml, label, index = 0) {
   flameNames = imp.info.count > 1 ? imp.info.names : null;
   loadState(s, true);
   // face it as Campfire shows it (x right, y up)
-  renderer.cam.yaw = 0; renderer.cam.pitch = 0; renderer.fit(); dirty = camDirty = true;
+  renderer.cam.yaw = 0; renderer.cam.pitch = 0; renderer.fit(); home = framed(); dirty = camDirty = true;
   const notes = [];
   if (imp.info.layers > 1) notes.push(imp.info.layers + ' layers (the first is editable)');
   if (imp.info.warnings.length) notes.push('not supported: ' + imp.info.warnings.slice(0, 3).join(', '));
@@ -619,6 +657,7 @@ async function openFlame(xml, label, index = 0) {
 // the Map palette's flame variations: every variation of the map's transform with its amount and parameters,
 // editable; m.fvars keeps the list once anything is changed (before that it comes from the file)
 function buildFlameVars(b) {
+  lvPart = 'fv.';
   const cur = () => curMaps()[sel];
   const m = cur(), vars = flameVars(st, m), fromFile = !Array.isArray(m.fvars);
   const own = () => { const mm = cur(); if (!Array.isArray(mm.fvars)) mm.fvars = flameVars(st, mm).map(v => clone(v)); return mm.fvars; };
@@ -658,6 +697,7 @@ function buildFlameVars(b) {
 }
 function leaveFlame() { delete st.flame; st.maps.forEach(m => { delete m.fi; delete m.fv; delete m.fvars; }); flameNames = null; buildAll(); regen(false); }
 function buildFlameBox(b) {
+  lvPart = 'flame.';
   b.append(el('div', 'sub2', 'JWildfire / Campfire flame'));
   const bt = el('div', 'btns'); b.append(bt);
   button(bt, '🔥 Open flame…', () => $('loadflame').click(), 'Open a .flame: chaos mode with Campfire’s own iterator (every variation); its transforms become maps you can move in 3D');
@@ -674,7 +714,7 @@ function buildFlameBox(b) {
   }
 }
 function button(parent, label, fn, title) { const b = el('button', null, label); if (title) b.title = title; b.addEventListener('click', fn); parent.append(b); return b; }
-function body(id) { const b = $(id).querySelector('.body'); b.innerHTML = ''; return b; }
+function body(id) { const b = $(id).querySelector('.body'); b.innerHTML = ''; lvSec = id.slice(4); lvPart = ''; return b; }
 const primOpts = (inherit) => [...(inherit ? [['inherit', 'Inherit']] : []), ...PRIMS.map(p => [p.id, p.label])];
 const randColor = () => '#' + Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0');
 
@@ -700,7 +740,7 @@ function resetDefaults() {
 function buildStructure() {
   const b = body('sec-structure');
   const pr = el('div', 'row wide'); pr.append(el('span', 'lab', 'Preset'));
-  const ps = el('select'); ps.append(new Option('— choose —', ''));
+  const ps = el('select'); ps.dataset.label = 'Preset'; lv(ps, 'preset'); ps.append(new Option('— choose —', ''));
   const groups = [['Start', p => p.group === 'start'], ['Tree', p => !p.group && !p.mode && p.pick !== 'one'], ['Tentacles & vines (random walk)', p => !p.mode && p.pick === 'one'], ['Graph (multi-rule)', p => p.mode === 'graph'], ['Chaos game', p => p.mode === 'chaos'], ['Space groups', p => p.group === 'sg'], ['Hopper crystals (bismuth)', p => p.group === 'hop'], ['Isometric sculptures', p => p.group === 'iso']];
   for (const [label, test] of groups) {
     const og = document.createElement('optgroup'); og.label = label;
@@ -722,6 +762,8 @@ function buildStructure() {
     });
     buildAll(); regen(false);
   }, 'Nudge every map a little');
+  button(bt, 'Looks as pictures…', () => pic.openLooks(), 'Every preset as a picture');
+  button(bt, 'Mutation grid…', openVariations, 'Changed copies of this structure to pick from');
   button(bt, 'Fit view', () => { renderer.fit(); dirty = camDirty = true; });
 
   text(b, st, 'name', 'Name', 'none', () => lsSet('state', st));
@@ -747,11 +789,11 @@ function buildStructure() {
     slider(b, st, 'copies', 'Copies', 1, 200, 1, 'regen', { int: true, title: 'EisenScript “N * { T } R1”: start N copies, copy i gets the transform below applied i times', after: () => { if ((st.copies > 1) !== (copyRows > 0)) buildStructure(); } });
     copyRows = 0;
     if (st.copies > 1) {
-      const cmp = () => st.copyMap;
+      const cmp = () => st.copyMap; lvPart = 'copy.';
       slider(b, cmp, 'ry', 'Copy rot Y°', -180, 180, 0.5, 'regen'); slider(b, cmp, 'rx', 'Copy rot X°', -180, 180, 0.5, 'regen'); slider(b, cmp, 'rz', 'Copy rot Z°', -180, 180, 0.5, 'regen');
       slider(b, cmp, 'tx', 'Copy move X', -2, 2, 0.005, 'regen'); slider(b, cmp, 'ty', 'Copy move Y', -2, 2, 0.005, 'regen'); slider(b, cmp, 'tz', 'Copy move Z', -2, 2, 0.005, 'regen');
       slider(b, cmp, 's', 'Copy scale', 0.5, 1.5, 0.001, 'regen');
-      copyRows = 7;
+      copyRows = 7; lvPart = '';
       b.append(el('div', 'note', 'With a one-random-map rule every copy grows its own random chain — identical starts still diverge.'));
     }
     if (importNotes.length) {
@@ -770,7 +812,7 @@ function buildStructure() {
     select(b, st, 'chaosRender', 'Render as', [['prims', 'Primitives (solid)'], ['flame', 'Flame density (glow)']], 'none', () => { buildRender(); buildMaps(); buildTabs(); regen(false); });
     b.append(el('div', 'note', 'Random iteration: maps are picked by weight and may be bent by a flame-style variation. Flame density renders the attractor progressively, like a 3D flame fractal.'));
   }
-  buildFlameBox(b);
+  buildFlameBox(b); lvPart = '';
   if (usesInversion(st)) b.append(el('div', 'note', 'Sphere inversions present: maps compose in world (Möbius) order and an inversion is never applied twice in a row.'));
   buildPlacement(b);
 }
@@ -778,7 +820,7 @@ function buildStructure() {
 // Placement: move / turn / scale the finished structure as a whole (after it is grown, so depth, min size and
 // the shape of the structure don't change). Renderers, planes, lights, the solid mesh and every export follow it.
 function buildPlacement(b) {
-  b.append(el('div', 'sub2', 'Placement (whole structure)'));
+  b.append(el('div', 'sub2', 'Placement (whole structure)')); lvPart = 'place.';
   const pl = () => st.place;
   slider(b, pl, 'ry', 'Turn Y°', -180, 180, 0.5, 'regen'); slider(b, pl, 'rx', 'Turn X°', -180, 180, 0.5, 'regen'); slider(b, pl, 'rz', 'Turn Z°', -180, 180, 0.5, 'regen');
   slider(b, pl, 's', 'Scale', 0.1, 5, 0.005, 'regen', { title: 'Matters for exports (GLB, OBJ, STL size) — the camera, floor and walls follow the structure' });
@@ -826,12 +868,12 @@ function buildRules() {
   const b = body('sec-rules');
   if (st.mode !== 'graph') return;
   if (selRule >= st.rules.length) selRule = 0;
-  graphHost = el('div', 'rgraph-host'); b.append(graphHost);
+  graphHost = named(el('div', 'rgraph-host'), 'graph', 'Rule graph'); b.append(graphHost);
   const gb = el('div', 'btns'); b.append(gb);
   button(gb, '⤢ Expand graph', openGraph, 'Large rule graph');
   gb.append(el('span', 'note', 'click to edit · drag rule→rule adds a map'));
   refreshGraph();
-  const chips = el('div', 'maplist'); b.append(chips);
+  const chips = named(el('div', 'maplist'), 'list', 'The rules'); b.append(chips);
   st.rules.forEach((r, i) => {
     const c = el('span', 'chip' + (i === selRule ? ' sel' : ''));
     const sw = el('span', 'sw'); sw.style.background = r.colorOn ? r.color : '#888'; c.append(sw, document.createTextNode((i === 0 ? '▶ ' : '') + (r.name || 'R' + (i + 1))));
@@ -899,6 +941,7 @@ function refreshChips() {
 const triGrid = Object.assign({}, GRID_DEFAULTS, lsGet('triGrid', {}));
 let triGridBox = null;
 function buildTriGrid() {
+  lvSec = 'maps'; lvPart = 'tg.';
   const box = triGridBox; box.innerHTML = '';
   const G = triGrid, upd = () => { lsSet('triGrid', G); triEd.draw(); };
   const top = el('div', 'btns'); box.append(top);
@@ -931,6 +974,7 @@ function refreshTriFields() {
   for (const [inp, get] of triRows) if (document.activeElement !== inp) inp.value = (+get(A)).toFixed(4);
 }
 function buildTriFields() {
+  lvSec = 'maps'; lvPart = 'tri.';
   triFields.innerHTML = ''; triRows = [];
   const m = curMaps()[sel];
   if (!m || m.kind === 'invert') { triFields.append(el('div', 'note', m ? 'Inversions show as dashed circles; edit them with the sliders.' : '')); return; }
@@ -996,8 +1040,8 @@ function buildMaps() {
   const maps = curMaps();
   if (sel >= maps.length) sel = Math.max(0, maps.length - 1);
   if (st.mode === 'graph') b.append(el('div', 'note', `Maps of rule <b>${st.rules[selRule].name}</b>`));
-  chipsBox = el('div', 'maplist'); b.append(chipsBox); refreshChips();
-  const bk = el('select', 'blockpick'); bk.title = 'Insert a ready-made pattern of maps';
+  chipsBox = named(el('div', 'maplist'), 'list', 'The maps'); b.append(chipsBox); refreshChips();
+  const bk = el('select', 'blockpick'); bk.title = 'Insert a ready-made pattern of maps'; bk.dataset.label = 'Building block'; lv(bk, 'block');
   bk.append(new Option('＋ Add a building block…', ''));
   for (const grp of [...new Set(BLOCKS.map(x => x.group))]) {
     if (st.mode === 'chaos' && grp.startsWith('Fill')) continue;
@@ -1084,7 +1128,7 @@ function buildMaps() {
   const flameMap = st.mode === 'chaos' && st.flame && !inv;
   if (flameMap) {
     b.append(el('div', 'sub2', 'Flame variations'));
-    buildFlameVars(b);
+    buildFlameVars(b); lvPart = '';
   }
   if (!inv && !flameMap) {
     b.append(el('div', 'sub2', 'Variation (bend)'));
@@ -1196,7 +1240,7 @@ function buildShape() {
   slider(b, st, 'wire', 'Bar thickness', 0.005, 0.2, 0.0025, 'regen', { title: 'Radius of the round bars of the wireframe shapes (Cube, Tetrahedron, … edges); the Frame’s square bars are twice this wide' });
   slider(b, st, 'plateAbs', 'Plate thickness', 0, 0.1, 0.001, 'regen', { title: 'Plates (panes) get this thickness in world units however their cell is stretched; 0 = scale with the cell' });
   if (st.mode === 'graph') b.append(el('div', 'note', 'Rules can override the primitive and multiply scale/stretch (Rules tab).'));
-  buildGizmo(b);
+  buildGizmo(b); lvPart = '';
   b.append(el('div', 'sub2', 'Materials'));
   select(b, R, 'ptFinish', 'Default', [...FINISHES, ['glass', 'Glass'], ['glow', 'Glow (emissive)']], 'live', () => buildShape(), { title: 'Finish for everything without its own material' });
   slider(b, R, 'ptRough', 'Roughness', 0, 1, 0.01, 'live', { title: 'Glossy / metal / mirror / glass blur — lower is shinier, with tighter highlights' });
@@ -1222,7 +1266,7 @@ function buildColour() {
   const b = body('sec-colour');
   select(b, st, 'colorMode', 'Colour mode', [['hsv', 'Hue/sat/bright shifts per map'], ['map', 'Blend toward map colours'], ['depth', st.mode === 'chaos' ? 'Gradient by radius' : 'Gradient by depth'], ['index', 'Gradient by map (flame-style)']], 'regen', () => buildColour());
   const gradMode = st.colorMode === 'depth' || st.colorMode === 'index';
-  if (gradMode) buildGradient(b);
+  if (gradMode) buildGradient(b); lvPart = '';
   if (!gradMode || !st.grad) {
     color(b, st, 'base', gradMode ? 'Start colour' : 'Base colour', 'regen', () => gradMode && drawGradStrip());
     if (gradMode) { color(b, st, 'end', 'End colour', 'regen', () => drawGradStrip()); if (st.colorMode === 'depth' && st.mode !== 'chaos') check(b, st, 'hueLong', 'Long way round the hue wheel', 'regen'); }
@@ -1261,8 +1305,9 @@ function drawGradStrip() {
   g.putImageData(id, 0, 0);
 }
 function buildGradient(b) {
+  lvPart = 'grad.';
   b.append(el('div', 'sub2', 'Gradient'));
-  gradStrip = el('canvas', 'gradstrip'); b.append(gradStrip); drawGradStrip();
+  gradStrip = named(el('canvas', 'gradstrip'), 'strip', 'The gradient'); b.append(gradStrip); drawGradStrip();
   b.append(el('div', 'note', st.grad ? `Iris: <b>${String(st.grad.name || 'gradient').replace(/</g, '&lt;')}</b>` : 'Two colours (start → end). Pick an Iris gradient for more.'));
   const row = el('div', 'btns'); b.append(row);
   const SG = window.SnickerGradients;
@@ -1355,7 +1400,7 @@ function buildRender() {
     slider(b, R, 'aoStr', 'Strength', 0, 1, 0.01, 'live');
     slider(b, R, 'aoRad', 'Radius', 0.005, 0.3, 0.001, 'live');
   }
-  buildCamera(b);
+  buildCamera(b); lvPart = '';
   if (PT) { // volumetric fog: light scatters in it, so the sun and the placed lights make beams — god rays
     b.append(el('div', 'sub2', 'Fog (volumetric)'));
     slider(b, R, 'ptFog', 'Fog density', 0, 3, 0.01, 'live', { title: 'How thick the air is (across the structure’s size). 0 = clear', after: () => { if ((R.ptFog > 0) !== !!b.querySelector('.fogmore')) buildRender(); } });
@@ -1385,7 +1430,7 @@ let selPlane = 'floor';
 function buildScene() {
   const b = body('sec-scene');
   b.append(el('div', 'note', 'Planes sit just outside the structure — floor, ceiling and four walls for a full room; walls hide when you orbit behind them. Mirror and metal finishes reflect in both renderers (roughness and shadows show in the path tracer).'));
-  const chips = el('div', 'planechips'); b.append(chips);
+  const chips = named(el('div', 'planechips'), 'planes', 'Floor, walls, ceiling'); b.append(chips);
   for (const [k, label] of PLANE_NAMES) {
     const c = el('span', 'chip' + (k === selPlane ? ' sel' : '') + (R.planes[k].on ? '' : ' off'));
     const sw = el('span', 'sw'); sw.style.background = R.planes[k].color; c.append(sw, document.createTextNode(label));
@@ -1440,6 +1485,7 @@ async function setSceneImage(blob, name, persist = true) {
 }
 idb('readonly', st => st.get('sceneImage')).then(v => { if (v && v.blob) setSceneImage(v.blob, v.name, false); }).catch(() => {});
 function buildSceneImage(b) {
+  lvPart = 'img.';
   b.append(el('div', 'sub2', 'Scene image'));
   const row = el('div', 'btns'); b.append(row);
   button(row, sceneImg ? 'Replace image…' : 'Load image…', () => $('loadimg').click(), 'Or drop an image on the view, or send one here from the Shelf');
@@ -1463,8 +1509,9 @@ function buildSceneImage(b) {
 // shadows. Place one by clicking (or dragging) in the view: on the structure it sits just off the surface.
 let selLight = 0, placingLight = false, placeDown = null;
 function buildLights(b) {
+  lvPart = 'light.';
   b.append(el('div', 'sub2', 'Lights'));
-  const chips = el('div', 'planechips'); b.append(chips);
+  const chips = named(el('div', 'planechips'), 'list', 'The lights'); b.append(chips);
   R.lights.forEach((l, i) => {
     const c = el('span', 'chip' + (i === selLight ? ' sel' : '') + (l.on ? '' : ' off'));
     const sw = el('span', 'sw'); sw.style.background = l.color; c.append(sw, document.createTextNode('Light ' + (i + 1)));
@@ -1676,6 +1723,7 @@ function savePNG(opts = {}) {
 }
 // ------------------------------------------------------------------ detail pass ("gizmology")
 function buildGizmo(b) {
+  lvPart = 'gb.';
   b.append(el('div', 'sub2', 'Detail (greebles)'));
   const G = st.giz;
   const r0 = el('div', 'btns'); b.append(r0);
@@ -1700,6 +1748,7 @@ function buildGizmo(b) {
 }
 
 function buildPlaneGizmo(b) {
+  lvPart = 'pgb.';
   const G = () => R.planes[selPlane].giz, g = G(), name = (PLANE_NAMES.find(x => x[0] === selPlane) || [0, 'plane'])[1].toLowerCase();
   const r0 = el('div', 'btns'); b.append(r0);
   check(r0, g, 'on', `Greebles on the ${name}`, 'live', () => buildScene());
@@ -1720,6 +1769,7 @@ function buildPlaneGizmo(b) {
 
 // ------------------------------------------------------------------ camera: field of view, orthographic, saved views
 function buildCamera(b) {
+  lvPart = 'cam.';
   b.append(el('div', 'sub2', 'Camera'));
   const moved2 = () => { dirty = camDirty = true; ptReset = true; };
   slider(b, renderer.cam, 'fov', 'Field of view°', 5, 110, 0.5, 'none', { after: moved2, title: 'Narrow = telephoto (flatter), wide = more perspective. In orthographic mode only the framing changes.' });
@@ -1862,6 +1912,7 @@ async function recordVideo(formats) {
   }
 }
 function buildVideo(b) {
+  lvPart = 'vid.';
   b.append(el('div', 'sub2', 'Animation & video'));
   select(b, R, 'vidKind', 'Animation', [['turntable', 'Turntable'], ['morph', 'Morph A → B'], ['growth', 'Growth']], 'save', () => buildExport());
   if (R.vidKind === 'morph') {
@@ -1952,7 +2003,7 @@ function buildExport() {
   if (ptJob) { const cb2 = el('div', 'btns'); b.append(cb2); button(cb2, 'Cancel render', cancelPtJob); }
   if (st.mode === 'chaos' && st.chaosRender === 'flame') slider(b, R, 'flameExportSpp', 'Flame quality', 8, 400, 1, 'save', { int: true, title: 'Samples per pixel for the exported flame image' });
   const b1 = el('div', 'btns'); b.append(b1); button(b1, 'Save PNG', savePNG);
-  buildVideo(b);
+  buildVideo(b); lvPart = '';
   b.append(el('div', 'sub2', '3D model (instances)'));
   const b2 = el('div', 'btns'); b.append(b2);
   button(b2, 'GLB (glTF)', () => {
@@ -2084,7 +2135,7 @@ $('loadfile').addEventListener('change', e => {
 });
 
 let flashT = 0;
-function flash(msg) { const h = $('hint'); h.textContent = msg; clearTimeout(flashT); flashT = setTimeout(setHint, 1800); }
+function flash(msg) { if (window.__kit && !window.__kit.itemShown('hint')) { window.__kit.toast(msg); return; } const h = $('hint'); h.textContent = msg; clearTimeout(flashT); flashT = setTimeout(setHint, 1800); }
 function setHint() { $('hint').textContent = coarse ? 'drag orbit · pinch zoom · two fingers pan · double-tap fit' : 'drag orbit · right-drag / shift pan · wheel zoom · double-click fit'; }
 
 // ------------------------------------------------------------------ building blocks
@@ -2193,7 +2244,7 @@ function buildSG() {
   if (!keys.length) b.append(el('div', 'note', 'Cubic: a = b = c and every angle is 90°. Unlock to distort.'));
   else if (!sgCur().unlock) b.append(el('div', 'note', `The sliders are the ones a ${g.sys} cell allows; the rest are fixed by its symmetry.`));
   else b.append(el('div', 'note', 'Unlocked: the cell ignores its crystal system, so the operations are no longer pure rotations and mirrors. Each map is shrunk a little more where needed so it still contracts.'));
-  sgInfoEl = el('div', 'note'); b.append(sgInfoEl); refreshSGInfo();
+  sgInfoEl = named(el('div', 'note'), 'info', 'About the group'); b.append(sgInfoEl); refreshSGInfo();
 }
 
 // ------------------------------------------------------------------ hopper crystals
@@ -2447,65 +2498,75 @@ function applyScript(explicit) {
   if (explicit) syncScript();
 }
 
-// ------------------------------------------------------------------ variations gallery
-let thumbBusy = false, varBase = null, varStates = [];
-const varRnd = mulberry32((Date.now() & 0xffffff) ^ 0x9e3779b9);
-function openVariations() { $('vardlg').hidden = false; breed(clone(st)); }
-function breed(base) {
-  varBase = base;
-  const k = +$('varstrength').value;
-  varStates = [];
-  for (let i = 0; i < 9; i++) varStates.push(i === 4 ? clone(base) : mutate(base, k, varRnd));
-  const grid = $('vargrid'); grid.innerHTML = '';
-  const cells = varStates.map((s, i) => {
-    const c = el('div', 'cell' + (i === 4 ? ' cur' : ''));
-    const cv = document.createElement('canvas');
-    const r = 2 * Math.min(2, window.devicePixelRatio || 1);
-    cv.width = 160 * r; cv.height = 120 * r;
-    const tag = el('span', 'tag', i === 4 ? 'current' : '…');
-    c.append(cv, tag);
-    if (i !== 4) c.addEventListener('click', () => { if (thumbBusy) return; adoptVariation(i); });
-    grid.append(c);
-    return { cv, tag };
-  });
-  renderThumbs(cells);
+// ------------------------------------------------------------------ looks: pictures, variations, Evolve, Surprise me (ui/onpicture.js)
+// A look is { st }: the whole structure. Light, background and camera stay as they are.
+const rnd = mulberry32((Date.now() & 0xffffff) ^ 0x9e3779b9);
+const LOOK_GROUPS = [['Structures', p => !p.group && !p.mode && p.pick !== 'one'], ['Trees, cities and machines', p => p.mode === 'graph'], ['Tentacles and vines', p => !p.mode && p.pick === 'one'], ['Isometric sculptures', p => p.group === 'iso'],
+  ['Bismuth crystals', p => p.group === 'hop'], ['Space groups', p => p.group === 'sg'], ['Dust and flames', p => p.mode === 'chaos'], ['Simple beginnings', p => p.group === 'start']];
+const lookName = n => n.replace(/ \((graph|chaos|flame|inversion|free growth|bend|spherefold|twist|swirl)\)$/, '');
+const viewAspect = () => (canvas.clientWidth || 1) / (canvas.clientHeight || 1);
+const START_CAM = { yaw: 0.7, pitch: 0.45, fov: 40, ortho: false }, ISO_CAM = { yaw: Math.PI / 4, pitch: Math.asin(1 / Math.sqrt(3)), fov: 40, ortho: true };
+// where the camera is compared with home, in structure sizes, so a new structure is seen the same way
+function camRel() {
+  const c = renderer.cam; if (!home || !camMoved()) return null;
+  return { zoom: c.dist / home.dist, off: c.target.map((v, i) => (v - home.target[i]) / home.dist) };
 }
-function renderThumbs(cells) {
-  thumbBusy = true;
-  const ow = canvas.width, oh = canvas.height, cam = JSON.parse(JSON.stringify(renderer.cam));
-  $('varinfo').textContent = 'rendering…';
-  let i = 0;
-  const done = () => {
-    canvas.width = ow; canvas.height = oh;
-    Object.assign(renderer.cam, cam);
-    renderer.setDetail(st.detail); renderer.setInstances(result.groups, result.bounds);
-    thumbBusy = false; dirty = camDirty = true; ptReset = true;
-    $('varinfo').textContent = '';
-  };
-  const step = () => {
-    if (i >= varStates.length || $('vardlg').hidden) return done();
-    try {
-      const s = clone(varStates[i]);
-      s.maxObjects = Math.min(s.maxObjects, 60000); s.chaosN = Math.min(s.chaosN, 80000);
-      const res = generate(s);
-      renderer.setDetail(Math.min(s.detail, 10)); renderer.setInstances(res.groups, res.bounds);
-      renderer.cam.yaw = cam.yaw; renderer.cam.pitch = cam.pitch; renderer.fit();
-      canvas.width = cells[i].cv.width; canvas.height = cells[i].cv.height;
-      const o = renderOpts(); o.hideOverlay = true; o.viewSolid = false; o.ss = 1; o.focusMarker = null; o.showMaps = false;
-      renderer.render(o);
-      const g = cells[i].cv.getContext('2d'); g.drawImage(canvas, 0, 0);
-      if (i !== 4) cells[i].tag.textContent = res.count.toLocaleString() + ' objects';
-    } catch (e) { cells[i].tag.textContent = 'error'; console.warn(e); }
-    i++; setTimeout(step, 0);
-  };
-  step();
+function placeCam(rel) { if (rel) { const c = renderer.cam, d = c.dist; c.dist *= rel.zoom; c.target = c.target.map((v, i) => v + rel.off[i] * d); } }
+function camMoved() {
+  const c = renderer.cam, h = home; if (!h) return false;
+  return Math.abs(c.pitch - h.pitch) > 1e-3 || (!R.spin && Math.abs(c.yaw - h.yaw) > 1e-3) || Math.abs(c.dist / h.dist - 1) > 1e-3 || !!c.ortho !== !!h.ortho || c.target.some((v, i) => Math.abs(v - h.target[i]) > 1e-3 * h.dist);
 }
-function adoptVariation(i) {
-  const s = varStates[i];
-  st = sanitize(s); sel = 0; selRule = 0; scriptDirty = false;
+// Takes a look as the structure being edited: one undo step
+function adoptLook(s, fresh) {
+  const rel = fresh ? null : camRel(), c = renderer.cam, turned = { yaw: c.yaw, pitch: c.pitch, ortho: c.ortho }, h0 = home;
+  st = sanitize(clone(s)); sel = 0; selRule = 0; scriptDirty = false; scriptHold = false; importNotes = [];
   buildAll(); regen(false);
-  breed(clone(st));
+  if (fresh) Object.assign(c, st.iso && st.iso.on ? ISO_CAM : START_CAM);
+  else if (h0) Object.assign(c, { yaw: h0.yaw, pitch: h0.pitch, ortho: h0.ortho });
+  renderer.fit(); home = framed();
+  if (!fresh) { Object.assign(c, turned); placeCam(rel); }
+  dirty = camDirty = true;
 }
+// A small picture of a look, drawn off to the side: the view, its structure and its camera are put back in the same task
+async function drawLook(look, w, h) {
+  const s = sanitize(clone(look.st)), small = w < 120;
+  if (usesCampfire(s) && !cfReady()) await loadCampfire();
+  s.maxObjects = Math.min(s.maxObjects, small ? 40000 : w > 400 ? 300000 : 120000); s.chaosN = Math.min(s.chaosN, small ? 30000 : 100000); s.detail = Math.min(s.detail, small ? 8 : 12);
+  const out = document.createElement('canvas'); out.width = w; out.height = h;
+  const c = renderer.cam, cam = camCopy(c), was = [applied, appliedHasGlass, appliedHasGlow], ow = canvas.width, oh = canvas.height, det = renderer.planeDet, rel = look.fresh ? null : camRel();
+  try {
+    applied = s; findMaterials(s); shapesFrom(s); renderer.planeDet = {};
+    const res = generate(s); renderer.setInstances(res.groups, res.bounds);
+    if (look.fresh) Object.assign(c, s.iso && s.iso.on ? ISO_CAM : START_CAM);
+    renderer.fit(w / h); placeCam(rel);
+    const it = s.mode === 'chaos' && s.chaosRender === 'flame' ? makeChaosIterator(s, { center: res.bounds.center, radius: res.bounds.radius }) : null;
+    if (it && !it.empty) {
+      const f = new Flame(), pix = new Uint8ClampedArray(w * h * 4); f.reset(w, h); f.run(it, renderer.camera(w / h), flameOpts(), 1500, w * h * (w > 400 ? 60 : 16));
+      f.tone(pix, flameOpts(), hexToRgb(R.bgTop), hexToRgb(R.bgBot)); out.getContext('2d').putImageData(new ImageData(pix, w, h), 0, 0);
+    } else {
+      canvas.width = w; canvas.height = h;
+      const o = renderOpts(); Object.assign(o, { hideOverlay: true, viewSolid: false, ss: w > 400 ? 2 : small ? 1 : 1.5, focusMarker: null, showMaps: false, showLights: false });
+      renderer.render(o); out.getContext('2d').drawImage(canvas, 0, 0);
+    }
+  } finally {
+    [applied, appliedHasGlass, appliedHasGlow] = was; Object.assign(c, cam); renderer.planeDet = det;
+    if (canvas.width !== ow || canvas.height !== oh) { canvas.width = ow; canvas.height = oh; }
+    shapesFrom(applied); renderer.setInstances(result.groups, result.bounds); dirty = true;
+    if (!pic.open()) renderNow();   // nothing covers the view: no empty frame
+  }
+  return out;
+}
+let spun = false;   // the Pause button only comes up when the structure turns by itself (Auto-rotate)
+const pic = new OnPicture({
+  version: VERSION, stage: $('viewwrap'), aspect: viewAspect, toast: m => (window.__kit ? window.__kit.toast(m) : flash(m)), ready: () => !!result && !glLost && !recBusy && !ptJob && !animPrev,
+  looks: () => LOOK_GROUPS.map(([g, test]) => [g, PRESETS.filter(test).map(p => ({ key: p.name, name: lookName(p.name) }))]),
+  pick: k => adoptLook(presetState(PRESETS.find(p => p.name === k)), true),
+  state: () => ({ st: clone(st) }), adopt: l => adoptLook(l.st, l.fresh), draw: drawLook,
+  breed: (l, k) => ({ st: mutate(l.st, Math.max(.35, k * 1.7), rnd) }), surprise: () => ({ st: surprise(rnd), fresh: true }),
+  moved: camMoved, resetView: () => { if (home) setCam(home); },
+  playing: () => R.spin, canPlay: () => R.spin || spun || (!!window.__kit && window.__kit.level === 'my'), toggle: () => { spun = true; R.spin = !R.spin; onChange('live'); syncers.forEach(f => f()); }
+});
+const openVariations = () => pic.openGrid(false);
 $('varbtn').addEventListener('click', openVariations);
 $('buildbtn').addEventListener('click', buildNew);
 $('resetall').addEventListener('click', resetDefaults);
@@ -2521,8 +2582,6 @@ if (window.SnickerShelf) {
     onFlame: (xml, item) => openFlame(xml, item && item.name),
   });
 }
-$('varbreed').addEventListener('click', () => { if (!thumbBusy) breed(varBase || clone(st)); });
-$('varclose').addEventListener('click', () => { $('vardlg').hidden = true; });
 
 function buildAll() {
   syncers.length = 0;
@@ -2636,7 +2695,6 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && recBusy) { recCancel = true; return; }
   if (e.key === 'Escape' && animPrev) { stopPreview(); return; }
   if (e.key === 'Escape' && ptJob) { cancelPtJob(); return; }
-  if (e.key === 'Escape' && !$('vardlg').hidden) { $('vardlg').hidden = true; return; }
   if (e.key === 'Escape' && !$('graphdlg').hidden) { $('graphdlg').hidden = true; return; }
   if (e.key === 'Escape' && pickingFocus) { startPickFocus(); return; }
   if (e.key === 'Escape' && placingLight) { startPlaceLight(); return; }
@@ -2676,6 +2734,7 @@ setHint();
 buildAll();
 buildScriptSec();
 applyTabbed();
+if (st.iso && st.iso.on) Object.assign(renderer.cam, ISO_CAM);   // a sculpture opens in the isometric view, as when it was picked
 resize();
 regen(true);
 requestAnimationFrame(tick);
@@ -2685,7 +2744,8 @@ window.syntaxisKit = {
   maxDim: () => gpuLimit(),
   exportCanvas: (w, h) => new Promise((res, rej) => { try { savePNG({ w, h, onCanvas: res, onFail: rej }); } catch (e) { rej(e); } }),
   history: () => ({ undo: undoStack.length > 0, redo: redoStack.length > 0 }),
-  undo, redo,
+  undo, redo, pic,
+  shown: () => { if (pending && !confirmOn()) regen(false); updateFrame(); dirty = true; },
 };
 window.__triPts = i => { const T = triEd.tri(curMaps()[i]); return { O: triEd.w2s(...T.O), X: triEd.w2s(...T.X), Y: triEd.w2s(...T.Y) }; };
 window.__syntaxis = {
