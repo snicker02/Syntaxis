@@ -34,6 +34,12 @@ More one-to-three-map starters are in the preset list's **Start** group:
 materials, path-tracer settings and the camera return to factory values. The structure change can be undone.
 Theme, panel visibility, confirm mode and the open tab are kept.
 
+**Every visit starts fresh**, as Defaults gives (a share link still opens its structure). **↺ Resume** (top bar, also at
+Simple, and in Structure) brings back the last session as it was when the page opened: structure, render, scene,
+materials, animation keys and the scene image. Undo goes back to the fresh start. A visit only becomes the "last
+session" once something in it is changed, so opening the page and closing it again keeps the session before. Theme,
+layout level (Simple / My setup / Full), panels, confirm mode and other UI choices are kept between visits.
+
 ## Modes
 - **Graph IFS (multiple rules)**: a graph-directed IFS, the IFS form of a full EisenScript program.
   Each rule has its own maps, and each map **calls a target rule**. Rules have a draw mode (leaves / always / never),
@@ -366,7 +372,8 @@ Load a picture with **Load image…**, drop it on the view, or send it from the 
   best; **Environment strength** and **turn** adjust it.
 - **Plane texture**: set a floor or wall's **Pattern** to *Image*; **Cell size** sets the tile size.
 
-The image is kept in this browser (IndexedDB) until you remove it; it isn't saved in presets.
+The image is kept in this browser (IndexedDB) until you remove it; it isn't saved in presets. A fresh start leaves it
+unused; ↺ Resume puts it back.
 
 ## Animation & video (Export tab)
 - **Turntable**: the camera circles the structure (**Turns**, negative for the other way).
@@ -606,6 +613,10 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.13.0**: **Fresh start** — every visit starts from the defaults (structure, render, scene, materials, animation keys,
+  scene image, tab). **↺ Resume** in the top bar (and in Structure) brings the last session back, as Campfire's
+  Reopen last flame does; undo returns to the fresh start. Opening and closing the page without changing anything
+  keeps the session before as the one to resume.
 - **2.12.0** — **Simple, My setup and Full**: three buttons at the top choose how much of the app you see, from a few big buttons to every setting.
   - **Looks** shows every preset as a picture, **More like this** and **Evolve** change what you have, and **Surprise me** builds a brand-new structure.
   - Variations is now a mutation grid (3 × 3 or 4 × 4, any strength), and it also works on isometric sculptures and free-growing hopper crystals.

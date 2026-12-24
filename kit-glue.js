@@ -43,7 +43,7 @@ function start() {
   // what Simple and My setup show: controls and button rows carry their own names (main.js: lv, named, nameButtons)
   const G = X.pic, B = G.btn, on = 'On the picture', TOP = 'Top bar', script = $('scripttext'); if (script) { script.dataset.item = 'script.text'; script.dataset.itemLabel = 'The script'; }
   const levels = {
-    simple: ['top.undo', 'top.export', 'bar.looks', 'bar.more', 'bar.evolve', 'bar.surprise', 'bar.play', 'bar.view'],
+    simple: ['top.undo', 'top.resume', 'top.export', 'bar.looks', 'bar.more', 'bar.evolve', 'bar.surprise', 'bar.play', 'bar.view'],
     labels: { export: 'Save' },
     save: async () => {
       const z = X.size(), q = Math.min(2880, X.maxDim()) / Math.max(z.w, z.h), w = Math.round(z.w * q), h = Math.round(z.h * q); kit.toast('Saving…');
@@ -59,6 +59,7 @@ function start() {
       { id: 'bar.view', label: 'Reset view', group: on, tip: 'Shows once you have moved', els: [B.view] },
       { id: 'hint', label: 'How to move the view', group: on, tip: 'In the corner', els: [$('hint')] },
       { id: 'top.stats', label: 'Objects and progress', group: TOP, tip: 'How big the structure is, how far a render has come', els: [$('stats')] },
+      { id: 'top.resume', label: 'Resume last session', group: TOP, tip: 'Every visit starts fresh; this brings back where you left off', els: [$('resumebtn')] },
       { id: 'top.variations', label: 'Variations', group: TOP, tip: 'The mutation grid', els: [$('varbtn')] },
       { id: 'top.guide', label: 'Guide', group: TOP, tip: 'The full guide', els: [$('helpbtn')] }
     ],
@@ -89,7 +90,7 @@ function start() {
   });
   window.__kit = kit;
   $('helpbtn').textContent = 'Guide';
-  ['apply', 'varbtn', 'helpbtn'].forEach((id) => kit.addTop($(id)));
+  ['apply', 'resumebtn', 'varbtn', 'helpbtn'].forEach((id) => kit.addTop($(id))); // resumebtn stays hidden without a last session
   $('apply').classList.add('primary');
   // the status line (objects, render progress) moves from the old header into the kit's top bar
   // (on phones, where the top bar scrolls sideways, it sits over the top of the view instead)

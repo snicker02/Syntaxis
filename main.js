@@ -29,11 +29,36 @@ import { HOP_DEFAULT, HOP_PROFILES, HOP_COLOURS, hopStateParts } from './engine/
 import { ISO_DEFAULT, ISO_PATTERNS, ISO_MOTIFS, ISO_BASES, ISO_COLOURS, ISO_SHAPES, ISO_PROFILES, ISO_CORNERS, ISO_USES } from './engine/iso.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.12.0';
+const VERSION = '2.13.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
-const lsSet = (k, v) => { try { localStorage.setItem(K(k), JSON.stringify(v)); } catch (e) {} };
+const lsSet = (k, v) => { try { localStorage.setItem(K(k), JSON.stringify(v)); } catch (e) {} markSession(k); };
+
+// ------------------------------------------------------------------ fresh start, resume last session
+// Every visit starts fresh: the default structure, render, scene, materials, animation keys, scene image and tab — as
+// ⟲ Defaults gives. UI choices stay (theme, panels, layout level, confirm mode). The last session, as it was when the page
+// opened, is kept under 'last'; ↺ Resume (top bar, or Structure) brings it back. A visit only replaces 'last' once the
+// user has done something that got saved, so opening the page and closing it again doesn't lose the session before.
+const SESSION_KEYS = ['state', 'render', 'animAB'];
+let userActed = false, sessionTouched = false;
+function markSession(k) {
+  if (sessionTouched || !userActed || !SESSION_KEYS.includes(k)) return;
+  sessionTouched = true;
+  try { localStorage.setItem(K('touched'), 'true'); } catch (e) {}
+}
+for (const ev of ['pointerdown', 'keydown', 'wheel', 'touchstart']) addEventListener(ev, () => { userActed = true; }, { capture: true, passive: true });
+let lastSession = null;
+(() => {
+  if (lsGet('touched', true)) { // the previous visit changed something (or predates fresh starts): it becomes 'last'
+    const snap = { at: Date.now() };
+    for (const k of SESSION_KEYS) { const v = lsGet(k, null); if (v != null) snap[k] = v; }
+    if (snap.state && (snap.state.maps || snap.state.rules)) { try { localStorage.setItem(K('last'), JSON.stringify(snap)); } catch (e) {} }
+  }
+  lastSession = lsGet('last', null);
+  if (lastSession && !(lastSession.state && (lastSession.state.maps || lastSession.state.rules))) lastSession = null;
+  try { localStorage.setItem(K('touched'), 'false'); for (const k of SESSION_KEYS.concat(['tab'])) localStorage.removeItem(K(k)); } catch (e) {}
+})();
 const coarse = matchMedia('(pointer: coarse)').matches;
 const clone = o => JSON.parse(JSON.stringify(o));
 
@@ -98,9 +123,7 @@ function rulesFromMaps(s) {
 function initialState() {
   const h = location.hash.match(/^#s=(.+)$/);
   if (h) { try { return sanitize(JSON.parse(decodeURIComponent(escape(atob(h[1]))))); } catch (e) { console.warn('bad share link'); } }
-  const saved = lsGet('state', null);
-  if (saved && (saved.maps || saved.rules)) return sanitize(saved);
-  return presetState(PRESETS[0]);
+  return presetState(PRESETS[0]); // a fresh start (see above); ↺ Resume brings the last session back
 }
 st = initialState();
 const curMaps = () => (st.mode === 'graph' ? (st.rules[selRule] || st.rules[0]).maps : st.maps);
@@ -736,6 +759,25 @@ function resetDefaults() {
   flash('Everything reset to defaults');
 }
 
+// Bring back the last session (as it was when this page opened): structure (an undo step), render, scene, materials,
+// animation keys and scene image.
+async function resumeLast() {
+  const L = lastSession;
+  if (!L) { flash('There is no earlier session to resume'); return; }
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  if (pickingFocus) startPickFocus();
+  if (placingLight) { placingLight = false; canvas.style.cursor = ''; }
+  R = loadRender(L.render || {}); lsSet('render', R); renderer.setPlanes(R.planes); selPlane = 'floor';
+  animA = animB = null;
+  try { const ab = L.animAB; if (ab) { animA = ab.A ? { st: sanitize(ab.A.st), cam: ab.A.cam } : null; animB = ab.B ? { st: sanitize(ab.B.st), cam: ab.B.cam } : null; lsSet('animAB', ab); } } catch (e) { animA = animB = null; }
+  if (lastSceneImage && !sceneImg) {
+    try { const bmp = await createImageBitmap(lastSceneImage.blob); sceneImg = bmp; sceneImgName = lastSceneImage.name || 'image'; renderer.setImage(bmp); } catch (e) { /* unreadable: leave none */ }
+  }
+  loadState(L.state);
+  ptReset = true; dirty = camDirty = true; updateStats();
+  flash('Resumed the last session' + (L.at ? ' (' + new Date(L.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) + ')' : '') + ' — undo goes back to the fresh start');
+}
+
 // ------------------------------------------------------------------ Structure
 function buildStructure() {
   const b = body('sec-structure');
@@ -751,6 +793,7 @@ function buildStructure() {
   pr.append(ps); b.append(pr);
   const bt = el('div', 'btns'); b.append(bt);
   button(bt, 'Simple start', () => loadState(presetState(PRESETS[0])), 'One box, one map: the simplest structure to build from');
+  if (lastSession) button(bt, '↺ Resume last session', resumeLast, 'Bring back where you left off last time: structure, render, scene, materials, animation keys and scene image (every visit starts fresh)');
   button(bt, 'Randomize', randomize, 'New random structure in the current mode');
   button(bt, 'Mutate', () => {
     const rnd = mulberry32((Math.random() * 1e9) | 0); const j = a => (rnd() * 2 - 1) * a;
@@ -1483,7 +1526,9 @@ async function setSceneImage(blob, name, persist = true) {
   }
   lsSet('render', R); ptReset = true; dirty = true; buildScene();
 }
-idb('readonly', st => st.get('sceneImage')).then(v => { if (v && v.blob) setSceneImage(v.blob, v.name, false); }).catch(() => {});
+// a fresh start leaves the stored image unused; ↺ Resume puts it back (the last session's render settings say where it shows)
+let lastSceneImage = null;
+idb('readonly', st => st.get('sceneImage')).then(v => { if (v && v.blob) lastSceneImage = v; }).catch(() => {});
 function buildSceneImage(b) {
   lvPart = 'img.';
   b.append(el('div', 'sub2', 'Scene image'));
@@ -2570,6 +2615,9 @@ const openVariations = () => pic.openGrid(false);
 $('varbtn').addEventListener('click', openVariations);
 $('buildbtn').addEventListener('click', buildNew);
 $('resetall').addEventListener('click', resetDefaults);
+$('resumebtn').hidden = !lastSession;
+if (lastSession && !location.hash) setTimeout(() => flash('Fresh start — ↺ Resume brings back your last session'), 1500);
+$('resumebtn').addEventListener('click', resumeLast);
 // shared image shelf (snicker02.github.io/shared/bridge.js): "Save current" takes the current view as a PNG
 // (the path-traced or flame image when that's what's showing). Syntaxis doesn't take images in.
 if (window.SnickerShelf) {
