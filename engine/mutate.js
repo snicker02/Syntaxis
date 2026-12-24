@@ -3,6 +3,8 @@ import { M } from './presets.js';
 import { PRIMS } from './meshes.js';
 import { VARIATIONS, VAR_BY_ID } from './ifs.js';
 import { affFromParams } from './math.js';
+import { ISO_USES, ISO_MOTIFS, ISO_DEFAULT } from './iso.js';
+import { HOP_DEFAULT } from './hopper.js';
 
 const clone = o => JSON.parse(JSON.stringify(o));
 
@@ -14,7 +16,51 @@ export function mutate(st0, strength, rnd) {
   const st = clone(st0), k = strength;
   const g = () => { let u = 0, v = 0; while (!u) u = rnd(); while (!v) v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
   const chance = p => rnd() < p;
+  // built in place of the maps: an isometric sculpture or a free-growing hopper crystal changes by its own settings
+  if ((st.iso && st.iso.on) || (st.hop && st.hop.on)) {
+    const iso = !!(st.iso && st.iso.on), o = iso ? (st.iso = Object.assign({}, ISO_DEFAULT, st.iso)) : (st.hop = Object.assign({}, HOP_DEFAULT, st.hop)), uses = iso ? ISO_USES[o.pattern] || [] : null;
+    const R = iso ? { size: [2, 16, 1], count: [1, 9, 1], offset: [0, 12, 1], nest: [0, 4, 1], steps: [4, 60, 1], maxRun: [1, 6, 1], hooks: [2, 40, 1], hookLen: [2, 8, 1], spread: [1, 16, 1], levels: [1, 3, 1], order: [1, 3, 1], grid: [2, 7, 1], keep: [.08, .8, .01] }
+      : { rings: [2, 12, 1], depth: [.1, 1, .01], twist: [0, 15, .1], childScale: [.25, .62, .01], corner: [0, 1, .01], side: [0, 1, .01], terrace: [0, 1, .01], stack: [0, 1, .01], filmBase: [0, 400, 1], filmLevel: [0, 120, 1] };
+    let n = 0;
+    for (const key in R) {
+      if (uses && !uses.includes(key)) continue;
+      if (!chance(0.3 + 0.25 * Math.min(1.5, k))) continue;
+      const [lo, hi, step] = R[key], was = +o[key];
+      let v = was + g() * (hi - lo) * 0.07 * k;
+      if (step === 1 && Math.round(v) === was) v = was + (chance(.5) ? 1 : -1);
+      o[key] = +(Math.min(hi, Math.max(lo, Math.round(v / step) * step))).toFixed(3); if (o[key] !== was) n++;
+    }
+    if (iso) {
+      o.bar = +Math.min(.8, Math.max(.12, o.bar + g() * .06 * k)).toFixed(2);
+      if (uses.includes('random')) { if (o.random > 0) o.random = +Math.min(1, Math.max(.05, o.random + g() * .12 * k)).toFixed(2); else if (chance(.35 * k)) o.random = +(.15 + .3 * rnd()).toFixed(2); }
+      if (uses.includes('motif') && chance(.25 * k)) o.motif = ISO_MOTIFS[Math.floor(rnd() * ISO_MOTIFS.length)][0];
+      if (uses.includes('flip') && chance(.2 * k)) o.flip = !o.flip;
+    }
+    if (!n || chance(.4 * k)) { o.seed = 1 + Math.floor(rnd() * 9999); if (iso && uses.includes('random') && !(o.random > 0)) o.random = .25; }
+    if (chance(.4 * k)) { st.base = shiftHex(st.base, g() * 30 * k); st.end = shiftHex(st.end, g() * 30 * k); }
+    st.name = (st0.name || 'Untitled').replace(/ \(variation\)$/, '') + ' (variation)';
+    return st;
+  }
   const lists = st.mode === 'graph' ? st.rules.map(r => r.maps) : [st.maps];
+  // machines and cities (many rules handing over to each other): small upright nudges to a few parts, new dice and new
+  // colors all round. Moving everything a little would only pull such a structure to pieces.
+  if (st.mode === 'graph' && st.rules.length > 3) {
+    const all = lists.flat().filter(m => !isHop(m) && m.kind !== 'invert' && !m.mat), n = Math.min(all.length, 2 + Math.round(all.length * .08 * k));
+    for (let i = 0; i < n; i++) {
+      const m = all[Math.floor(rnd() * all.length)], low = .3 * Math.min(1, k);
+      if (chance(.6)) { const s = Math.exp(g() * .22 * k); if (chance(.5)) { m.sy = Math.min(1.02, m.sy * s); m.lock = false; } else if (Math.max(m.sx, m.sz) * s <= 1.02) { m.sx *= s; m.sz *= s; m.lock = false; } }
+      if (chance(.5)) { m.tx += g() * .05 * low; m.tz += g() * .05 * low; }
+      if (chance(.5)) m.ty += g() * .08 * low;
+      if (chance(.3)) m.ry += chance(.5) ? 90 * (1 + Math.floor(rnd() * 3)) : g() * 12 * low;
+      if (m.p < 1 && chance(.7)) m.p = Math.min(1, Math.max(.05, m.p + g() * .15 * k));
+      ['tx', 'ty', 'tz', 'ry', 'sx', 'sy', 'sz', 'p'].forEach(key => { m[key] = +(+m[key]).toFixed(4); });
+    }
+    const turn = chance(.75) ? g() * 70 * k : 0;
+    if (turn) { st.base = shiftHex(st.base, turn); for (const r of st.rules) { if (r.colorOn) r.color = shiftHex(r.color, turn); for (const m of r.maps) m.color = shiftHex(m.color, turn); } }
+    st.seed = 1 + Math.floor(rnd() * 9999); if (st.giz) st.giz.seed = 1 + Math.floor(rnd() * 9999);
+    st.name = (st0.name || 'Untitled').replace(/ \(variation\)$/, '') + ' (variation)';
+    return st;
+  }
   let touched = 0;
   for (const maps of lists) {
     for (const m of maps) {

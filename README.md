@@ -9,6 +9,15 @@ an **Iterated Function System**: a set of affine maps that are applied over and 
 A Structure Synth rule such as `rule R1 { { x 1 rz 10 s .5 } R1 }` is one affine map applied to itself.
 Syntaxis makes those maps the thing you edit directly.
 
+## Simple, My setup and Full
+Three buttons at the top choose how much of Syntaxis you see. They never change the structure.
+- **Simple** (the first visit starts here) always has the same few buttons: **Looks** (every preset as a picture),
+  **More like this** (eight variations to pick from), **Evolve** (a small change), **Surprise me** (a brand-new structure),
+  **Reset view** once you have moved, **Save**, **Undo** and **Redo**, plus the theme, shelf, fullscreen and help buttons.
+  Changes never wait for Apply here.
+- **My setup** starts as a copy of Simple. Press **Add or remove** and tick the settings you want.
+- **Full** has everything described below.
+
 ## Getting started
 New sessions open on **Simple Start**: one box and one map (`{ y 1.05 ry 18 s .88 }`) drawn at every level,
 so each copy steps up, turns 18° and shrinks. That gives a twisting tower of 13 boxes. Add a second map to make it branch,
@@ -226,11 +235,11 @@ armillary. **Bar thickness** (Shape tab) sets the bar radius, and also the Frame
 Use **Shape scale** and **Shape stretch Y** to turn cylinders into branches or boxes into plates.
 
 ## Layout
-Syntaxis uses the shared snicker02 desktop controls (snicker-kit). A section rail on the left opens Structure, Rules, Maps,
+In **Full** (see [Simple, My setup and Full](#simple-my-setup-and-full)), a section rail on the left opens Structure, Rules, Maps,
 Script, Shape, Colour, Scene, Render, Solid and Export as floating palettes over the view; star any field to keep it on the
 strip at the bottom. The top bar holds Theme, Export (any width × height, PNG/JPG/WebP, through the current renderer),
 Undo/Redo, Random (Build), Reset, Apply, Variations, Guide, search, Shelf and Fullscreen. On phones the kit docks the view
-with one tab per section. If the kit can't load, the older two-panel layout (◧ / ◨) is used.
+with one tab per section. The controls are snicker-kit, in Syntaxis's own copy (`kit/`).
 
 ## Script
 The **Script** tab (right panel) shows the whole structure as text. Editing it updates the controls, and changing the
@@ -452,11 +461,12 @@ The defaults of the original eleven reproduce their earlier fixed shapes. In the
 `var waves .4 ampx .5 freqx 6`. Only changed values are written, and they can go anywhere inside the map's braces. All variations
 are deterministic, so Tree and Graph modes stay exact. Presets: **Bent Sponge**, **Folded Sponge**, **Twisted Tree**, **Swirl Dragon**. Long single
 chains (hundreds of levels) bend and shear quickly, so keep amounts small there. EisenScript export leaves the maps unbent
-and says so. The Variations gallery can nudge, add or swap a map's variation and nudge its parameters.
+and says so. The mutation grid can nudge, add or swap a map's variation and nudge its parameters.
 
 ## Variations gallery
-**✦ Variations** (header) shows the current design in the middle of a 3×3 grid, surrounded by 8 mutations
-(subtle / medium / wild). Click one to adopt it, and a new generation grows around it. Ctrl+Z goes back.
+**✦ Variations** (header) opens the mutation grid: the current design with 8 changed copies around it (or 15, in 4 × 4), as strong
+as the **Strength** slider says. Click one to adopt it, and a new set grows around it. **Back** steps back, **Done** closes.
+Isometric sculptures and free-growing hopper crystals change by their own settings.
 
 ## Rule graph and building blocks
 In Graph mode the **Rules** tab draws the rules as a graph: arrows are maps (×n when several call the same rule) and
@@ -576,6 +586,11 @@ tools/check-spacegroups.py  checks every group against spglib
 engine/eisen-import.js  EisenScript → graph IFS importer
 engine/script.js   Syntaxis script (serialize / parse)
 engine/mutate.js   variations
+engine/surprise.js  brand-new structures for Surprise me
+ui/onpicture.js    the buttons on the picture: looks, variations, Evolve, Surprise me
+ui/simple.js       button bar, gallery and mutation grid
+kit/               snicker-kit, Syntaxis's own copy with the three setups
+thumbs/            pictures of the presets (tools/thumbs.py makes them)
 engine/blocks.js   building blocks
 ui/graphview.js    rule graph (SVG)
 engine/planes.js   scene planes
@@ -591,6 +606,11 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.12.0** — **Simple, My setup and Full**: three buttons at the top choose how much of the app you see, from a few big buttons to every setting.
+  - **Looks** shows every preset as a picture, **More like this** and **Evolve** change what you have, and **Surprise me** builds a brand-new structure.
+  - Variations is now a mutation grid (3 × 3 or 4 × 4, any strength), and it also works on isometric sculptures and free-growing hopper crystals.
+  - Undo goes back to the view a structure was seen from, and an isometric sculpture opens in its isometric view after a reload.
+  - Fix: tall phone views no longer cut structures off at the sides, and the path tracer no longer starts with colored stripes.
 - **2.11.0**: **Isometric greebles** — Greebles on the bars from the Isometric section, sized from the bar width and kept
   off the corners. New greeble styles: **Isometric blocks** (cubes, ziggurats, ring walls), **Isometric stairs**,
   **Isometric cube & hexagon frames**, **Greek key**, **Grille**, **Bricks**, **Riveted plates**, and **Isometric mix**

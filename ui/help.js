@@ -15,10 +15,12 @@ export const HELP = [
 <li>Raise <b>Depth</b> for more levels. With <b>Confirm changes before applying</b> on, big changes wait for <b>Apply</b> (or ${k('Enter')}).</li>
 <li>Switch <b>Render → Renderer</b> to <i>Path traced</i> for the final look, then <b>Export → Save PNG</b>.</li>
 </ol>
-<h4>The two panels</h4>
-<p>The structure side holds <b>Structure</b>, <b>Rules</b>, <b>Maps</b>, <b>Space group</b>, <b>Hopper crystal</b> and the <b>Script</b>. The look side holds <b>Shape</b>, <b>Colour</b>, <b>Scene</b>, <b>Render</b>, <b>Solid</b> and <b>Export</b>. ◧ and ◨ hide either panel. On a phone the sections become tabs under the view.</p>
+<h4>Simple, My setup and Full</h4>
+<p>The three buttons at the top choose how much you see. <b>Simple</b> has a few big buttons, <b>My setup</b> shows the settings you tick, <b>Full</b> shows everything in this guide. They never change the structure.</p>
+<h4>The sections</h4>
+<p>The structure side holds <b>Structure</b>, <b>Rules</b>, <b>Maps</b>, <b>Space group</b>, <b>Hopper crystal</b> and the <b>Script</b>. The look side holds <b>Shape</b>, <b>Colour</b>, <b>Scene</b>, <b>Render</b>, <b>Solid</b> and <b>Export</b>. Each opens from the rail on the left. On a phone the sections become tabs under the view.</p>
 <p><b>🎲 Build</b> picks a new random seed and rebuilds, like Structure Synth’s Build: rules with several versions, <i>Pick one</i> and chances below 1 come out differently each press.</p>
-<p><b>✦ Variations</b> shows eight mutations of the current design; click one to adopt it and breed again. ${k('Ctrl')}+${k('Z')} / ${k('Ctrl')}+${k('Y')} undo and redo.</p>`,
+<p><b>✦ Variations</b> opens the mutation grid: changed copies of the current design. Click one to adopt it and breed again. ${k('Ctrl')}+${k('Z')} / ${k('Ctrl')}+${k('Y')} undo and redo.</p>`,
   },
   {
     title: 'Modes',
