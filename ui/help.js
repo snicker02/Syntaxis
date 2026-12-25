@@ -10,7 +10,7 @@ export const HELP = [
 <p>Syntaxis builds 3D structures from an <b>IFS</b> (a set of transforms applied over and over), the way Structure Synth and BrowserSynth grow them from EisenScript rules. Each <b>map</b> moves, turns and shrinks a copy; repeating the maps on every copy gives branching trees, spirals, cities and fractals.</p>
 <h4>A first structure</h4>
 <ol>
-<li>Pick a preset in <b>Structure</b> (the <i>Start</i> group is a good beginning), or press <b>⟲ Defaults</b>.</li>
+<li>Pick a preset in <b>Structure</b> (the <i>Start</i> group is a good beginning), or press <b>⟲ Defaults</b>. Every visit starts fresh; <b>↺ Resume</b> in the top bar brings back where you left off last time.</li>
 <li>Open <b>Maps</b> and drag the sliders, or grab the triangle editor: drag a corner to scale and turn, the middle to move.</li>
 <li>Raise <b>Depth</b> for more levels. With <b>Confirm changes before applying</b> on, big changes wait for <b>Apply</b> (or ${k('Enter')}).</li>
 <li>Switch <b>Render → Renderer</b> to <i>Path traced</i> for the final look, then <b>Export → Save PNG</b>.</li>
