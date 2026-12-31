@@ -10,7 +10,7 @@ import { TriEditor, triState, PLANES } from './ui/triangles.js';
 import { exportGLB } from './engine/gltf.js';
 import { varPickerBox, closeVarPicker, refreshVarPicker } from './ui/varpicker.js';
 import { HELP } from './ui/help.js';
-import { GIZ_DEFAULT, GIZ_STYLES, planeDetail } from './engine/gizmo.js';
+import { GIZ_DEFAULT, GIZ_STYLES, GIZ_GROUPS, planeDetail } from './engine/gizmo.js';
 import { MAX_LIGHTS, LIGHT_DEFAULT } from './engine/lights.js';
 import { GRID_TYPES, GRID_DEFAULTS, GRID_USES } from './ui/grid.js';
 import { Flame } from './engine/flame.js';
@@ -29,7 +29,7 @@ import { HOP_DEFAULT, HOP_PROFILES, HOP_COLOURS, hopStateParts } from './engine/
 import { ISO_DEFAULT, ISO_PATTERNS, ISO_MOTIFS, ISO_BASES, ISO_COLOURS, ISO_SHAPES, ISO_PROFILES, ISO_CORNERS, ISO_USES } from './engine/iso.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.16.0';
+const VERSION = '2.17.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -1850,8 +1850,9 @@ function buildGizmo(b) {
   const r0 = el('div', 'btns'); b.append(r0);
   check(r0, G, 'on', 'Add detail (greebles)', 'regen', () => buildShape());
   if (!G.on) { b.append(el('div', 'note', 'Panels, pipes, wiring, dishes and more on boxes, plates, cylinders, cones, spheres and the polyhedra — real geometry, so it shadows, path traces and exports. Tori and frames stay plain. Lower Detail size for structures made of many small shapes.')); return; }
-  select(b, G, 'style', 'Style', GIZ_STYLES, 'regen', () => buildShape(), { title: 'Mixed picks a style for each face (or each block)' });
-  if (G.style === 'mixed' || G.style === 'isomix') { const rm = el('div', 'btns'); b.append(rm); check(rm, G, 'perBlock', 'One style per block', 'regen'); }
+  select(b, G, 'style', 'Style', GIZ_STYLES, 'regen', () => buildShape(), { title: 'Mixed picks a style for each face (or each block); My mix picks among the styles you tick' });
+  styleChecklist(b, () => st.giz, 'regen', () => buildShape());
+  if (G.style === 'mixed' || G.style === 'isomix' || G.style === 'custom') { const rm = el('div', 'btns'); b.append(rm); check(rm, G, 'perBlock', 'One style per block', 'regen'); }
   if (st.iso && st.iso.on) { const rf = el('div', 'btns'); b.append(rf); check(rf, G, 'barFit', 'Size from the bar width', 'regen'); } // isometric sculpture: Detail size 0.25 fits the bars
   slider(b, G, 'density', 'Density', 0, 1, 0.01, 'regen');
   slider(b, G, 'size', 'Detail size', 0.03, 2, 0.01, 'regen', { title: 'Size of the parts relative to the whole structure — the same everywhere, so big blocks get more of them' });
@@ -1870,13 +1871,45 @@ function buildGizmo(b) {
   note.textContent = result && result.detail != null ? `${result.detail.toLocaleString()} parts${result.detailFull ? ' — the budget is full; larger blocks only' : ''}` : '';
 }
 
+// My mix: a checklist of the single greeble styles, in groups; each face (or tile, or block) picks one of the ticked
+// ones. getG: the greeble settings (a function, so it follows state changes); rebuild: redraws the panel.
+const GIZ_LABEL = Object.fromEntries(GIZ_STYLES);
+function styleChecklist(b, getG, kind, rebuild) {
+  const gg = getter(getG);
+  if (gg().style !== 'custom') return;
+  if (!Array.isArray(gg().styles)) gg().styles = GIZ_DEFAULT.styles.slice(); // older saves: start from the default ticks
+  if (gg().plating == null) gg().plating = true;
+  const prev = lvPart; lvPart = prev + 'mix.';
+  const all = GIZ_GROUPS.flatMap(x => x[1]);
+  const top = el('div', 'btns'); b.append(top);
+  button(top, 'Tick all', () => { gg().styles = all.slice(); onChange(kind); rebuild(); });
+  button(top, 'Clear', () => { gg().styles = []; onChange(kind); rebuild(); });
+  button(top, '🎲 Random pick', () => { const L = all.filter(() => Math.random() < 0.35); gg().styles = L.length ? L : [all[Math.floor(Math.random() * all.length)]]; onChange(kind); rebuild(); }, 'Tick a random handful of styles');
+  for (const [name, ids] of GIZ_GROUPS) {
+    b.append(el('div', 'sub2', name));
+    const row = el('div', 'btns'); b.append(row);
+    for (const id of ids) {
+      // a stand-in object whose "key" is whether the style is ticked (a new array each time, so defaults stay untouched)
+      const P = Object.defineProperty({}, id, {
+        get: () => (gg().styles || []).includes(id),
+        set: v => { const g = gg(), L = (g.styles || []).filter(x => x !== id); if (v) L.push(id); g.styles = L; },
+      });
+      check(row, P, id, GIZ_LABEL[id] || id, kind, () => { if ((gg().styles || []).length <= 1) rebuild(); });
+    }
+  }
+  const pr = el('div', 'btns'); b.append(pr);
+  check(pr, getG, 'plating', 'Plating under machinery', kind);
+  if (!(gg().styles || []).length) b.append(el('div', 'note', 'Nothing ticked: faces get Panels.'));
+  lvPart = prev;
+}
 function buildPlaneGizmo(b) {
   lvPart = 'pgb.';
   const G = () => R.planes[selPlane].giz, g = G(), name = (PLANE_NAMES.find(x => x[0] === selPlane) || [0, 'plane'])[1].toLowerCase();
   const r0 = el('div', 'btns'); b.append(r0);
   check(r0, g, 'on', `Greebles on the ${name}`, 'live', () => buildScene());
   if (!g.on) return;
-  select(b, G, 'style', 'Style', GIZ_STYLES, 'live', null, { title: 'Mixed picks a style for each tile' });
+  select(b, G, 'style', 'Style', GIZ_STYLES, 'live', () => buildScene(), { title: 'Mixed picks a style for each tile; My mix picks among the styles you tick' });
+  styleChecklist(b, G, 'live', () => buildScene());
   slider(b, G, 'density', 'Density', 0, 1, 0.01, 'live');
   slider(b, G, 'size', 'Detail size', 0.03, 2, 0.01, 'live', { title: 'Relative to the structure, like the structure’s own detail' });
   slider(b, G, 'height', 'Relief', 0.1, 2, 0.01, 'live');
@@ -2551,7 +2584,8 @@ function buildIso() {
     buildIso(); buildShape();
   });
   if (G.on) {
-    select(b, G, 'style', 'Greeble style', GIZ_STYLES, 'regen', () => buildShape(), { title: 'Isometric mix and the Isometric styles keep to boxes on the three axes, so they read in the isometric view; the other styles work too' });
+    select(b, G, 'style', 'Greeble style', GIZ_STYLES, 'regen', () => { buildIso(); buildShape(); }, { title: 'Isometric mix and the Isometric styles keep to boxes on the three axes, so they read in the isometric view; the other styles work too. My mix picks among the styles you tick' });
+    styleChecklist(b, () => st.giz, 'regen', () => { buildIso(); buildShape(); });
     slider(b, G, 'density', 'Greeble density', 0, 1, 0.01, 'regen');
     slider(b, G, 'size', 'Greeble size', 0.03, 2, 0.01, 'regen', { title: G.barFit ? '0.25 fits the bars' : 'Relative to the whole structure (Size from the bar width is off in Shape → Detail)' });
     slider(b, G, 'height', 'Greeble relief', 0.1, 2, 0.01, 'regen', { title: 'How far the parts stand off the bars (Isometric styles: how many steps high)' });

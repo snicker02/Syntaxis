@@ -30,12 +30,19 @@
 import { hexToRgb, mulberry32 } from './math.js';
 import { PRIMS, PLATE_T, buildMesh, PRIM_INDEX, getEdge, CAPSULE_R } from './meshes.js';
 
-export const GIZ_STYLES = [['mixed', 'Mixed'], ['panels', 'Panels (grid plates)'], ['pipes', 'Pipes'], ['conduits', 'Conduits (wiring)'], ['chip', 'Chip (silicon die)'],
+export const GIZ_STYLES = [['mixed', 'Mixed'], ['custom', 'My mix (checklist)'], ['panels', 'Panels (grid plates)'], ['pipes', 'Pipes'], ['conduits', 'Conduits (wiring)'], ['chip', 'Chip (silicon die)'],
   ['hex', 'Hex pads'], ['radial', 'Radial (dishes & rings)'], ['rooftop', 'Rooftop (masts, dishes, tanks)'], ['ribs', 'Ribs & trusses'], ['scatter', 'Kitbash scatter'], ['branches', 'Branch circuits'],
   ['isomix', 'Isometric mix (on-axis boxes only)'], ['isoblocks', 'Isometric blocks (cubes & ziggurats)'], ['isostairs', 'Isometric stairs'], ['isocubes', 'Isometric cube & hexagon frames'],
   ['meander', 'Greek key (meander)'], ['grille', 'Grille (crossed bars)'], ['bricks', 'Bricks'], ['rivets', 'Riveted plates'],
   ['machine', 'Machine mix (portholes, arms, cables…)'], ['portholes', 'Portholes & round hatches'], ['arms', 'Robot arms & masts'], ['cables', 'Hanging cables'],
   ['railings', 'Balconies, railings & ladders'], ['fans', 'Fans & turbines'], ['tanks', 'Tanks & drums'], ['signs', 'Signboards & hazard stripes']];
+// My mix: the single styles to tick, in groups (the mixes themselves aren't in it)
+export const GIZ_GROUPS = [
+  ['Plating & tech', ['panels', 'pipes', 'conduits', 'chip', 'hex', 'radial', 'rooftop', 'ribs', 'scatter', 'branches']],
+  ['Machinery', ['portholes', 'arms', 'cables', 'railings', 'fans', 'tanks', 'signs']],
+  ['Patterns', ['meander', 'grille', 'bricks', 'rivets']],
+  ['Isometric', ['isoblocks', 'isostairs', 'isocubes']],
+];
 const MACHINE = new Set(['machine', 'portholes', 'arms', 'cables', 'railings', 'fans', 'tanks', 'signs']);
 // accent paints (machinery): rust red, cream, blue-grey, ochre
 const ACCENTS = [[0.62, 0.15, 0.11], [0.86, 0.81, 0.69], [0.22, 0.33, 0.42], [0.8, 0.58, 0.16]];
@@ -44,6 +51,8 @@ export const GIZ_DEFAULT = {
   shade: 0.25, mat: 'inherit', glow: 0.12, glowColor: '#3ad8ff', budget: 150000, seed: 1, perBlock: false,
   barFit: false, // isometric sculptures: size the detail from the bar width instead of the whole structure
   accent: 0.2,   // machinery: the share of parts painted in an accent colour
+  styles: ['panels', 'pipes', 'portholes', 'tanks', 'railings'], // My mix: the ticked styles, each face picks one
+  plating: true, // My mix: machinery sits on a layer of plating (as in Machine mix)
 };
 const MAT = { inherit: -1, matte: 1, glossy: 2, metal: 3, mirror: 4, glass: 5, glow: 6 };
 const BOX = 0, SPHERE = 1, CYL = 2, CONE = 3, TORUS = 4, TETRA = 5, OCTA = 6, ICOSA = 7, PLATE = 9; // PRIMS order (meshes.js)
@@ -781,6 +790,8 @@ export function addDetail(groups, buckets, g, bounds, rects = null) {
     portholes, arms, cables, railings, fans, tanks, signs };
   const MIX = g.style === 'isomix'
     ? [['isoblocks', 0.24], ['isostairs', 0.16], ['isocubes', 0.18], ['meander', 0.12], ['grille', 0.1], ['bricks', 0.1], ['conduits', 0.1]]
+    : g.style === 'custom'
+    ? (() => { const L = (Array.isArray(g.styles) ? g.styles : []).filter(s2 => STY[s2]); return L.length ? L.map(s2 => [s2, 1 / L.length]) : [['panels', 1]]; })()
     : g.style === 'machine'
     ? [['panels', 0.18], ['portholes', 0.15], ['tanks', 0.12], ['arms', 0.1], ['cables', 0.09], ['railings', 0.1], ['fans', 0.1], ['signs', 0.04], ['pipes', 0.08], ['rivets', 0.04]]
     : [['panels', 0.2], ['pipes', 0.14], ['conduits', 0.09], ['chip', 0.07], ['hex', 0.08], ['radial', 0.08], ['rooftop', 0.1], ['ribs', 0.1], ['scatter', 0.07], ['branches', 0.07]];
@@ -792,7 +803,7 @@ export function addDetail(groups, buckets, g, bounds, rects = null) {
     accOn = MACHINE.has(style) ? 1 : g.style === 'machine' ? 0.3 : 0; // plating gets fewer accent paints
     if (MACHINE.has(style)) {
       const sU = U, sH = H, sD = dens;
-      if (g.style === 'machine') { accOn = 0.3; dens = sD * 0.5; panels(); dens = sD; accOn = 1; }
+      if (g.style === 'machine' || (g.style === 'custom' && g.plating)) { accOn = 0.3; dens = sD * 0.5; panels(); dens = sD; accOn = 1; }
       U = Math.max(U, Math.min(Math.min(hu, hv) * 0.7, U * 4)); H = (+g.height || 0.5) * U;
       STY[style]();
       U = sU; H = sH;

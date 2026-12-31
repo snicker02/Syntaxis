@@ -119,6 +119,11 @@ go into the solid mesh and every export. The face layouts follow Brad's Greeb ma
     stripes, warning lamps
   - **Machine mix** picks among these, each on a layer of plating. **Accent paint** sets how many parts are rust red,
     cream, blue-grey or ochre (machinery styles only). Try the **Machine block** preset (Start group).
+- **My mix (checklist)**: tick any of the single styles — grouped as Plating & tech, Machinery, Patterns and Isometric —
+  and each face (or tile, or block with **One style per block**) picks one of the ticked ones. **Tick all**, **Clear**
+  and **🎲 Random pick** set the ticks quickly; **Plating under machinery** puts a plating layer under machinery parts,
+  as Machine mix does. Works for the structure, the floor and walls, and isometric sculptures. Script:
+  `set greebles { style custom styles panels,portholes,tanks plating 1 … }`.
 - **Mixed**: each face picks one — or, with **One style per block**, each block does. **Isometric mix** picks only among
   the on-axis box styles (the three isometric ones, Greek key, grille, bricks and wiring)
 
@@ -652,6 +657,8 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.17.0**: **My mix (checklist)** greeble style — tick any styles and each face picks among them; Tick all / Clear /
+  Random pick, Plating under machinery; on the structure, floor and walls, and isometric sculptures; in the script.
 - **2.16.0**: **Weathering** (Scene → Weathering) — per-part paint, chipped edges with a rust halo, rust streaks down
   from each part's top, dirt; colours for bare metal and rust. Combines with the texture (each part takes its own
   spot of it). Path traced with **In the path tracer (test)**, same separate program as the texture.
