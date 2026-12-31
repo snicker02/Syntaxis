@@ -14,7 +14,7 @@
 // Colour:    hue H  sat K  b K  color #hex (set)  blend #hex K  mapcolor #hex
 // Any mode: var swirl 0.45  (flame-style variation and amount; twist, bend, taper suit structures)
 
-import { GIZ_DEFAULT, GIZ_STYLES } from './gizmo.js';
+import { GIZ_DEFAULT, GIZ_STYLES, GIZ_GROUPS } from './gizmo.js';
 import { STATE_DEFAULT, MAP_DEFAULT, RULE_DEFAULT } from './presets.js';
 import { PRIMS } from './meshes.js';
 import { VARIATIONS, VAR_BY_ID } from './ifs.js';
@@ -107,7 +107,7 @@ export function serialize(st) {
   }
   if (st.giz && st.giz.on) {
     const G = Object.assign({}, GIZ_DEFAULT, st.giz);
-    L.push(`set greebles { style ${G.style} density ${fmt(G.density)} size ${fmt(G.size)} relief ${fmt(G.height)} top ${G.top ? 1 : 0} sides ${G.sides ? 1 : 0} bottom ${G.bottom ? 1 : 0} shade ${fmt(G.shade)} accent ${fmt(G.accent == null ? 0.2 : G.accent)} mat ${G.mat} glow ${fmt(G.glow)} glowcolor ${G.glowColor} budget ${G.budget | 0} seed ${G.seed | 0}${G.perBlock ? ' perblock 1' : ''}${G.barFit ? ' barfit 1' : ''} }`);
+    L.push(`set greebles { style ${G.style} density ${fmt(G.density)} size ${fmt(G.size)} relief ${fmt(G.height)} top ${G.top ? 1 : 0} sides ${G.sides ? 1 : 0} bottom ${G.bottom ? 1 : 0} shade ${fmt(G.shade)} accent ${fmt(G.accent == null ? 0.2 : G.accent)} mat ${G.mat} glow ${fmt(G.glow)} glowcolor ${G.glowColor} budget ${G.budget | 0} seed ${G.seed | 0}${G.perBlock ? ' perblock 1' : ''}${G.style === 'custom' ? ' styles ' + ((G.styles || []).join(',') || 'panels') + ' plating ' + (G.plating === false ? 0 : 1) : ''}${G.barFit ? ' barfit 1' : ''} }`);
   }
   { const P = st.place || {};
     if ((+P.tx || 0) || (+P.ty || 0) || (+P.tz || 0) || (+P.rx || 0) || (+P.ry || 0) || (+P.rz || 0) || (P.s != null && +P.s !== 1))
@@ -299,10 +299,15 @@ export function parse(src, prev) {
             if (v == null) fail('greebles: missing value for ' + k, l);
             if (k === 'style') { if (!GIZ_STYLES.some(x => x[0] === v)) fail('greebles style: ' + GIZ_STYLES.map(x => x[0]).join(', '), l); G.style = v; }
             else if (k === 'mat') G.mat = v;
+            else if (k === 'styles') { // My mix: comma-separated style names
+              const L = String(v).split(',').map(x => x.trim()).filter(Boolean), ok = GIZ_GROUPS.flatMap(g2 => g2[1]);
+              const bad = L.find(x => !ok.includes(x)); if (bad) fail('greebles styles: unknown style ' + bad + ' (use ' + ok.join(', ') + ')', l);
+              G.styles = L;
+            }
             else if (k === 'glowcolor') { if (!/^#[0-9a-f]{6}$/i.test(v)) fail('greebles glowcolor: #rrggbb', l); G.glowColor = v.toLowerCase(); }
-            else if (['density', 'size', 'relief', 'shade', 'accent', 'glow', 'budget', 'seed', 'top', 'sides', 'bottom', 'perblock', 'barfit'].includes(k)) {
+            else if (['density', 'size', 'relief', 'shade', 'accent', 'glow', 'budget', 'seed', 'top', 'sides', 'bottom', 'perblock', 'barfit', 'plating'].includes(k)) {
               const x = +v; if (!isFinite(x)) fail(`greebles ${k}: expected a number`, l);
-              if (k === 'relief') G.height = x; else if (k === 'perblock') G.perBlock = !!x; else if (k === 'barfit') G.barFit = !!x; else if (k === 'top' || k === 'sides' || k === 'bottom') G[k] = !!x; else G[k] = x;
+              if (k === 'relief') G.height = x; else if (k === 'perblock') G.perBlock = !!x; else if (k === 'barfit') G.barFit = !!x; else if (k === 'plating') G.plating = !!x; else if (k === 'top' || k === 'sides' || k === 'bottom') G[k] = !!x; else G[k] = x;
             } else fail('greebles: unknown setting ' + k, l);
           }
           if (next() !== '}') fail('greebles: expected "}"', l);
