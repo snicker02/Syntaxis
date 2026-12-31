@@ -400,6 +400,20 @@ Wrap an image on the structure and its greebles: **Load texture…**, or **Use s
   skipped and a note says so; if it stalls or goes black, untick it.
 - Kept in this browser like the scene image; a fresh start leaves it unused and ↺ Resume puts it back.
 
+### Weathering (Scene → Weathering)
+Procedural wear for kitbashed machines — no image needed, and it combines with a texture:
+- **Paint variation:** each part a little lighter or darker, warmer or cooler, and its own spot of the texture, so
+  plates read as separate pieces.
+- **Edge wear** and **Wear width:** chipped paint (**Bare metal** colour) along each part's edges and corners, with a
+  rust halo.
+- **Rust streaks** and **Streak length:** streaks running down the sides from each part's top, following world down.
+- **Dirt:** soft dark blotches. **Rust** sets the rust colour.
+- Glass and glow parts stay clean. In the path tracer it needs **In the path tracer (test)**, like the texture; there
+  the wear, streaks and dirt are worked out where the eye sees them directly and later bounces use just the paint and
+  texture, to keep it fast.
+- For a look like a weathered machine render: Machine block, Weathering on, a soft grime texture at **Grime** about
+  0.4, a grey background and a matte finish.
+
 ## Animation & video (Export tab)
 - **Turntable**: the camera circles the structure (**Turns**, negative for the other way).
 - **Morph A → B**: **Set A**, change anything numeric (maps, colours, variation amounts, depth, the camera), **Set B**. Numbers blend,
@@ -638,6 +652,9 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.16.0**: **Weathering** (Scene → Weathering) — per-part paint, chipped edges with a rust halo, rust streaks down
+  from each part's top, dirt; colours for bare metal and rust. Combines with the texture (each part takes its own
+  spot of it). Path traced with **In the path tracer (test)**, same separate program as the texture.
 - **2.15.0**: **Texture** — wrap an image on the structure and greebles (Scene → Texture): triplanar projection, Tint /
   Image colours / Grime, tile size and strength. Opt-in **In the path tracer (test)** builds a separate textured
   path-tracer program, so the usual one stays exactly as it was.

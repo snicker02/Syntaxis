@@ -29,7 +29,7 @@ import { HOP_DEFAULT, HOP_PROFILES, HOP_COLOURS, hopStateParts } from './engine/
 import { ISO_DEFAULT, ISO_PATTERNS, ISO_MOTIFS, ISO_BASES, ISO_COLOURS, ISO_SHAPES, ISO_PROFILES, ISO_CORNERS, ISO_USES } from './engine/iso.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.15.0';
+const VERSION = '2.16.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -65,6 +65,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
 // ------------------------------------------------------------------ state
 const RENDER_DEFAULT = {
   texOn: false, texMode: 'tint', texScale: 0.25, texMix: 0.8, texPT: false, // image texture on the structure (Scene → Texture)
+  wearOn: false, wearEdge: 0.6, wearW: 0.5, wearStreak: 0.5, wearStreakLen: 0.5, wearPaint: 0.5, wearDirt: 0.3, wearChip: '#c9c4bb', wearRust: '#7a3b1c', // weathering
   az: 35, el: 55, camLight: true, key: 1.15, amb: 0.42, fill: 0.22, spec: 0.22, shin: 40,
   sky: '#cfd9ff', ground: '#5d4c3d', ao: true, aoStr: 0.85, aoRad: 0.05, fog: 0, ptFog: 0, ptFogCol: '#ffffff', ptFogG: 0.6, ptFogExt: 2.5, ptFogTop: 1, bgTop: '#2b2f38', bgBot: '#0c0d11',
   ss: coarse ? 1 : 1.5, spin: false, showMaps: false, pngScale: 2, imgSize: 'view2', imgW: 1920, imgH: 1080, imgLock: true, showFrame: true, stlSize: 100,
@@ -1585,18 +1586,42 @@ function buildTexture(b) {
   button(row, texImg ? 'Replace texture…' : 'Load texture…', () => texInput.click(), 'An image to wrap on the structure and its greebles (rust, grime, concrete, metal plates…)');
   if (sceneImg) button(row, 'Use scene image', async () => { const v = await idb('readonly', st => st.get('sceneImage')).catch(() => null); if (v && v.blob) setTextureImage(v.blob, v.name); }, 'Wrap the scene image on the structure too');
   if (texImg) button(row, 'Remove', () => setTextureImage(null));
-  if (!texImg) { b.append(el('div', 'note', 'Wrap an image on the structure: it is projected from the three axes, so every shape takes it without seams to set up. Greebles get it too; floors and walls use Scene image → Pattern “Image”.')); return; }
-  b.append(el('div', 'note', `${String(texImgName).replace(/</g, '&lt;')} · ${texImg.width} × ${texImg.height}`));
-  const r2 = el('div', 'btns'); b.append(r2);
-  check(r2, R, 'texOn', 'Texture the structure', 'live', () => buildScene());
-  if (!R.texOn) return;
+  if (!texImg) b.append(el('div', 'note', 'Wrap an image on the structure: it is projected from the three axes, so every shape takes it without seams to set up. Greebles get it too; floors and walls use Scene image → Pattern “Image”.'));
+  else {
+    b.append(el('div', 'note', `${String(texImgName).replace(/</g, '&lt;')} · ${texImg.width} × ${texImg.height}`));
+    const r2 = el('div', 'btns'); b.append(r2);
+    check(r2, R, 'texOn', 'Texture the structure', 'live', () => buildScene());
+    if (R.texOn) textureControls(b);
+  }
+  buildWeathering(b);
+  if (!(R.texOn && texImg) && !R.wearOn) return;
+  const r3 = el('div', 'btns'); b.append(r3);
+  check(r3, R, 'texPT', 'In the path tracer (test)', 'live', () => buildScene());
+  if (R.texPT && pt && pt.texFail) b.append(el('div', 'note', 'Your GPU could not build the textured path tracer (' + String(pt.texFail).slice(0, 160).replace(/</g, '&lt;') + '); it renders without texture and weathering.'));
+  else if (R.texPT) b.append(el('div', 'note', 'If the path tracer stalls or the view goes black with this on, untick it: the plain path tracer is unchanged.'));
+  else b.append(el('div', 'note', 'Texture and weathering show in the preview; tick this to path trace them too (a second path-tracer program — try it once on your GPU).'));
+}
+// Weathering: each part its own paint, chipped edges and a rust halo, rust streaks down the sides from each part's top,
+// dirt blotches. Procedural (no image needed); sizes follow the structure.
+function buildWeathering(b) {
+  lvPart = 'wear.';
+  b.append(el('div', 'sub2', 'Weathering'));
+  const r = el('div', 'btns'); b.append(r);
+  check(r, R, 'wearOn', 'Weather the structure', 'live', () => buildScene());
+  if (!R.wearOn) { b.append(el('div', 'note', 'Each part its own paint, chipped edges, rust streaks and dirt — for kitbashed machines (try it on the Machine block preset).')); return; }
+  slider(b, R, 'wearPaint', 'Paint variation', 0, 1, 0.01, 'live', { title: 'Each part a little lighter or darker, warmer or cooler — and its own spot of the texture' });
+  slider(b, R, 'wearEdge', 'Edge wear', 0, 1, 0.01, 'live', { title: 'Chipped paint along edges and corners, with a rust halo' });
+  slider(b, R, 'wearW', 'Wear width', 0.05, 3, 0.01, 'live');
+  slider(b, R, 'wearStreak', 'Rust streaks', 0, 1, 0.01, 'live', { title: 'Streaks running down the sides from each part’s top' });
+  slider(b, R, 'wearStreakLen', 'Streak length', 0.05, 3, 0.01, 'live');
+  slider(b, R, 'wearDirt', 'Dirt', 0, 1, 0.01, 'live');
+  color(b, R, 'wearChip', 'Bare metal', 'live');
+  color(b, R, 'wearRust', 'Rust', 'live');
+}
+function textureControls(b) {
   select(b, R, 'texMode', 'Blend', [['tint', 'Tint (colours × image)'], ['image', 'Image colours'], ['grime', 'Grime (light & dark only)']], 'live', null, { title: 'Tint keeps the parts’ colours and darkens/tints them by the image; Image colours paints with the image; Grime uses only its light and dark' });
   slider(b, R, 'texScale', 'Tile size', 0.02, 2, 0.01, 'live', { title: 'How big one copy of the image is, × the structure’s size' });
   slider(b, R, 'texMix', 'Strength', 0, 1, 0.01, 'live');
-  const r3 = el('div', 'btns'); b.append(r3);
-  check(r3, R, 'texPT', 'In the path tracer (test)', 'live', () => buildScene(), 'Off: the path tracer renders without the texture. On: it builds a second path-tracer program with the texture lookup — try it once on your GPU');
-  if (R.texPT && pt && pt.texFail) b.append(el('div', 'note', 'Your GPU could not build the textured path tracer (' + String(pt.texFail).slice(0, 160).replace(/</g, '&lt;') + '); it renders without the texture.'));
-  else if (R.texPT) b.append(el('div', 'note', 'If the path tracer stalls or the view goes black with this on, untick it: the plain path tracer is unchanged.'));
 }
 
 // ------------------------------------------------------------------ placed lights (Scene tab)

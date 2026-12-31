@@ -6,12 +6,61 @@ import { m4Perspective, m4Ortho, m4LookAt, m4Mul, hexToRgb, affFromMap } from '.
 import { activePlanes, PATTERN_ID, PLANE_NAMES } from './planes.js';
 import { lightsWorld } from './lights.js';
 
+// The structure's look: image texture and weathering, shared by the preview and the opt-in path-tracer program.
+// lookAlb(albedo, world point, normal, point in the part's own unit space, the part's world size along its three axes
+// (0: not a part, e.g. the solid mesh), a per-part random vec3, the part's top in world y)
+export const LOOK_GLSL = `
+uniform sampler2D uTex; uniform float uTexOn, uTexScale, uTexMix, uTexMode, uTexAvg;
+uniform float uWearOn, uWearEdge, uWearW, uStreak, uStreakLen, uPaint, uDirt; uniform vec3 uChipCol, uRustCol;
+float lkH(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float lkN(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(lkH(i), lkH(i + vec3(1.0, 0.0, 0.0)), f.x), mix(lkH(i + vec3(0.0, 1.0, 0.0)), lkH(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+             mix(mix(lkH(i + vec3(0.0, 0.0, 1.0)), lkH(i + vec3(1.0, 0.0, 1.0)), f.x), mix(lkH(i + vec3(0.0, 1.0, 1.0)), lkH(i + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z); }
+float lkF(vec3 p){ return 0.62 * lkN(p) + 0.38 * lkN(p * 2.37 + 7.1); }
+// full: 1 for what the eye sees directly; 0 skips the wear, streaks and dirt (the path tracer's later bounces)
+vec3 lookAlb(vec3 alb, vec3 W, vec3 nrm, vec3 loc, vec3 len, vec3 hsh, float top, float full){
+  bool part = uWearOn > 0.5 && len.x > 0.0;
+  if (part) { // each part its own paint: a little lighter or darker, warmer or cooler
+    alb *= 1.0 + (hsh.x - 0.5) * uPaint * 0.8;
+    alb *= mix(vec3(1.0), vec3(1.0 + (hsh.y - 0.5) * 0.16, 1.0, 1.0 - (hsh.y - 0.5) * 0.16), uPaint);
+  }
+  if (uTexOn > 0.5) { // the image, projected from the three axes; with weathering each part takes its own spot of it
+    vec3 bw = pow(abs(nrm), vec3(4.0)); bw /= (bw.x + bw.y + bw.z + 1e-6);
+    vec3 q = W * uTexScale + (part ? hsh * 17.0 : vec3(0.0));
+    vec3 t = texture2D(uTex, q.zy).rgb * bw.x + texture2D(uTex, q.xz).rgb * bw.y + texture2D(uTex, q.xy).rgb * bw.z;
+    vec3 tl = pow(t, vec3(2.2));
+    if (uTexMode < 0.5) alb *= mix(vec3(1.0), tl / uTexAvg, uTexMix);                    // tint
+    else if (uTexMode < 1.5) alb = mix(alb, tl, uTexMix);                                // the image's colours
+    else alb *= mix(1.0, dot(tl, vec3(0.2126, 0.7152, 0.0722)) / uTexAvg, uTexMix);      // grime
+  }
+  if (!part || full < 0.5) return alb;
+  float w = uWearW;
+  // edge wear: the distance to the nearest edge is the middle one of the three distances to the part's faces
+  vec3 d = (0.5 - abs(loc)) * len;
+  float mn = min(d.x, min(d.y, d.z)), mx = max(d.x, max(d.y, d.z)), e = d.x + d.y + d.z - mn - mx;
+  float nz = lkF(W / w * 0.7);
+  float chip = smoothstep(w, 0.0, e - (nz - 0.5) * w * 1.6) * uWearEdge;
+  float rust = smoothstep(w * 3.5, w * 0.8, e - (nz - 0.5) * w * 2.5) * uWearEdge;
+  alb = mix(alb, uRustCol, clamp(rust * 0.65, 0.0, 1.0));
+  alb = mix(alb, uChipCol, clamp(chip, 0.0, 1.0));
+  // rust streaks down the sides from each part's top, in thin random columns
+  float side = 1.0 - smoothstep(0.45, 0.8, abs(nrm.y));
+  vec2 hz = vec2(-nrm.z, nrm.x); hz /= max(1e-6, length(hz));
+  float col = lkN(vec3(dot(W.xz, hz) / (w * 2.2), hsh.z * 31.0, 0.5));
+  float st = smoothstep(0.55, 0.85, col) * exp(-max(0.0, top - W.y) / max(1e-5, uStreakLen)) * (0.6 + 0.4 * nz);
+  alb = mix(alb, uRustCol * 0.55, clamp(st * side * uStreak, 0.0, 1.0));
+  // dirt: soft dark blotches
+  alb *= 1.0 - uDirt * 0.7 * smoothstep(0.42, 0.78, lkN(W / (w * 7.0) + hsh));
+  return alb;
+}`;
+
 // Shading happens in the original (unreflected) space; uRefl moves the geometry into the mirror.
 const SCENE_VS = `
 attribute vec3 aPos; attribute vec3 aNrm;
 attribute vec4 i0; attribute vec4 i1; attribute vec4 i2; attribute vec4 i3;
 uniform mat4 uVP; uniform mat4 uRefl; uniform float uShapeGlass; // per-shape class from the table: 0 solid, 1 glass, 2 glow
 varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR; varying float vGlass; varying float vGlow;
+varying vec3 vL; varying vec3 vLen; varying vec3 vH; varying float vTop; // for the look: part space, size, random, top
 void main(){
   float m = floor(i3.w + 0.5);  // material code: 5 = glass, 6 = glow, 0 = default (per-shape table)
   vGlass = (m > 4.5 && m < 5.5) || (m < 0.5 && uShapeGlass > 0.5 && uShapeGlass < 1.5) ? 1.0 : 0.0;
@@ -23,6 +72,9 @@ void main(){
   vN = (bc*aNrm.x + ca*aNrm.y + ab*aNrm.z) * (d<0.0 ? -1.0 : 1.0);
   vC = vec3(i0.w, i1.w, i2.w);
   vW = w;
+  vL = aPos; vLen = vec3(length(a), length(b), length(c));
+  vH = fract(sin(vec3(dot(i3.xyz, vec3(12.9898, 78.233, 37.719)), dot(i3.xyz, vec3(39.346, 11.135, 83.155)), dot(i3.xyz, vec3(73.156, 52.235, 9.151)))) * 43758.5453);
+  vTop = i3.y + 0.5 * (abs(a.y) + abs(b.y) + abs(c.y));
   vWR = (uRefl*vec4(w,1.0)).xyz;
   gl_Position = uVP*vec4(vWR,1.0);
 }`;
@@ -31,26 +83,18 @@ const SOLID_VS = `
 attribute vec3 aPos; attribute vec3 aNrm; attribute vec3 aCol;
 uniform mat4 uVP; uniform mat4 uRefl; uniform float uShapeGlass;
 varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR; varying float vGlass; varying float vGlow;
-void main(){ vGlass=uShapeGlass > 0.5 && uShapeGlass < 1.5 ? 1.0 : 0.0; vGlow=uShapeGlass > 1.5 ? 1.0 : 0.0; vN=aNrm; vC=aCol; vW=aPos; vWR=(uRefl*vec4(aPos,1.0)).xyz; gl_Position=uVP*vec4(vWR,1.0); }`;
+varying vec3 vL; varying vec3 vLen; varying vec3 vH; varying float vTop;
+void main(){ vL=vec3(0.0); vLen=vec3(0.0); vH=vec3(0.0); vTop=0.0; vGlass=uShapeGlass > 0.5 && uShapeGlass < 1.5 ? 1.0 : 0.0; vGlow=uShapeGlass > 1.5 ? 1.0 : 0.0; vN=aNrm; vC=aCol; vW=aPos; vWR=(uRefl*vec4(aPos,1.0)).xyz; gl_Position=uVP*vec4(vWR,1.0); }`;
 
 const SCENE_FS = `
 precision highp float;
 varying vec3 vN; varying vec3 vC; varying vec3 vW; varying vec3 vWR; varying float vGlass; varying float vGlow;
+varying vec3 vL; varying vec3 vLen; varying vec3 vH; varying float vTop;
 uniform vec3 uEye, uL, uL2, uSky, uGround, uFogCol;
 uniform float uAmb, uKey, uFill, uSpec, uShin, uFog, uFogStart, uFogScale, uPass, uGlowLift;
 uniform float uClipOn; uniform vec3 uClipN, uClipC, uClipU, uClipV, uEyeC; uniform vec2 uClipH;
 uniform float uLN; uniform vec3 uLP[4], uLC[4], uLR[4]; // placed lights: position, colour·power, (reach, size, bulb)
-// image texture on the structure: projected from the three axes (triplanar), blended by the surface normal
-uniform sampler2D uTex; uniform float uTexOn, uTexScale, uTexMix, uTexMode, uTexAvg;
-vec3 texAlb(vec3 alb, vec3 nrm) {
-  vec3 bw = pow(abs(nrm), vec3(4.0)); bw /= (bw.x + bw.y + bw.z + 1e-6);
-  vec3 q = vW * uTexScale;
-  vec3 t = texture2D(uTex, q.zy).rgb * bw.x + texture2D(uTex, q.xz).rgb * bw.y + texture2D(uTex, q.xy).rgb * bw.z;
-  vec3 tl = pow(t, vec3(2.2));
-  if (uTexMode < 0.5) return alb * mix(vec3(1.0), tl / uTexAvg, uTexMix);                        // tint: the parts' colour × the image
-  if (uTexMode < 1.5) return mix(alb, tl, uTexMix);                                            // the image's own colours
-  return alb * mix(1.0, dot(tl, vec3(0.2126, 0.7152, 0.0722)) / uTexAvg, uTexMix);             // grime: only its light and dark
-}
+${LOOK_GLSL}
 void main(){
   // pass 0 draws opaque parts, pass 1 draws glass translucently on top
   if (uPass < 0.5 ? vGlass > 0.5 : vGlass < 0.5) discard;
@@ -68,7 +112,7 @@ void main(){
   vec3 n = ln > 1e-20 ? vN/ln : V;
   if (dot(n,V) < 0.0) n = -n;
   vec3 alb = pow(clamp(vC,0.0,1.0), vec3(2.2));
-  if (uTexOn > 0.5 && vGlow < 0.5 && vGlass < 0.5) alb = texAlb(alb, n);
+  if ((uTexOn > 0.5 || uWearOn > 0.5) && vGlow < 0.5 && vGlass < 0.5) alb = lookAlb(alb, vW, n, vL, vLen, vH, vTop, 1.0);
   float ndl = max(dot(n,uL),0.0);
   vec3 H = normalize(uL+V);
   float sp = ndl > 0.0 ? pow(max(dot(n,H),0.0), uShin) * uSpec : 0.0;
@@ -256,6 +300,17 @@ export function program(gl, vs, fs, attribs) {
   return { p, u };
 }
 
+// weathering uniforms (both renderers): sizes relative to the structure's radius
+export function lookUniforms(gl, u, o, bounds) {
+  if (u.uWearOn === undefined) return;
+  const r = (bounds && bounds.radius) || 1, cl = x => Math.min(1, Math.max(0, +x || 0));
+  gl.uniform1f(u.uWearOn, o.wearOn ? 1 : 0);
+  gl.uniform1f(u.uWearEdge, cl(o.wearEdge ?? 0.6)); gl.uniform1f(u.uWearW, Math.max(1e-6, (+o.wearW || 0.5) * r * 0.012));
+  gl.uniform1f(u.uStreak, cl(o.wearStreak ?? 0.5)); gl.uniform1f(u.uStreakLen, Math.max(1e-6, (+o.wearStreakLen || 0.5) * r * 0.15));
+  gl.uniform1f(u.uPaint, cl(o.wearPaint ?? 0.5)); gl.uniform1f(u.uDirt, cl(o.wearDirt ?? 0.3));
+  const lin = h => hexToRgb(h).map(x => Math.pow(x, 2.2));
+  gl.uniform3fv(u.uChipCol, lin(o.wearChip || '#c9c4bb')); gl.uniform3fv(u.uRustCol, lin(o.wearRust || '#7a3b1c'));
+}
 const IDENT4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 // Reflection across the plane through c with unit normal n (column-major 4x4).
 function reflectM4(n, c) {
@@ -703,13 +758,14 @@ export class Renderer {
   // the structure's image texture (unit `unit`): on, tile size (× the structure's radius), mix, mode, image's mean light
   texUniforms(S, o, unit) {
     const gl = this.gl, on = !!(o.texOn && this.tex);
-    if (S.u.uTex === undefined) return;
+    if (S.u.uTex === undefined) { lookUniforms(gl, S.u, o, this.bounds); return; }
     gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, on ? this.tex.t : null); gl.uniform1i(S.u.uTex, unit); gl.activeTexture(gl.TEXTURE0);
     gl.uniform1f(S.u.uTexOn, on ? 1 : 0);
     gl.uniform1f(S.u.uTexScale, 1 / Math.max(1e-6, (+o.texScale || 0.25) * (this.bounds.radius || 1)));
     gl.uniform1f(S.u.uTexMix, Math.min(1, Math.max(0, o.texMix ?? 0.8)));
     gl.uniform1f(S.u.uTexMode, { tint: 0, image: 1, grime: 2 }[o.texMode] ?? 0);
     gl.uniform1f(S.u.uTexAvg, on ? this.tex.avg : 0.2);
+    lookUniforms(gl, S.u, o, this.bounds);
   }
 
   // opaque pass, then (if anything is glass) a translucent glass pass
