@@ -388,6 +388,18 @@ Load a picture with **Load image…**, drop it on the view, or send it from the 
 The image is kept in this browser (IndexedDB) until you remove it; it isn't saved in presets. A fresh start leaves it
 unused; ↺ Resume puts it back.
 
+### Texture (Scene → Texture)
+Wrap an image on the structure and its greebles: **Load texture…**, or **Use scene image**.
+- **Projection:** the image is projected from the three axes and blended by the surface direction (triplanar), so
+  every shape takes it with nothing to set up.
+- **Blend:** **Tint** multiplies the parts' colours by the image (kept about as bright as before); **Image colours**
+  paints with the image; **Grime** uses only its light and dark — good for rust and dirt over coloured parts.
+- **Tile size** (× the structure's size) and **Strength**. Glass and glow parts are left plain.
+- **In the path tracer (test):** off, the path tracer renders without the texture. On, it builds a second
+  path-tracer program with the texture lookup; the usual one is untouched. If your GPU rejects it, the texture is
+  skipped and a note says so; if it stalls or goes black, untick it.
+- Kept in this browser like the scene image; a fresh start leaves it unused and ↺ Resume puts it back.
+
 ## Animation & video (Export tab)
 - **Turntable**: the camera circles the structure (**Turns**, negative for the other way).
 - **Morph A → B**: **Set A**, change anything numeric (maps, colours, variation amounts, depth, the camera), **Set B**. Numbers blend,
@@ -626,6 +638,9 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.15.0**: **Texture** — wrap an image on the structure and greebles (Scene → Texture): triplanar projection, Tint /
+  Image colours / Grime, tile size and strength. Opt-in **In the path tracer (test)** builds a separate textured
+  path-tracer program, so the usual one stays exactly as it was.
 - **2.14.0**: **Machinery greebles** — portholes & round hatches, robot arms & masts, hanging cables, balconies,
   railings & ladders, fans & turbines, tanks & drums, signboards & hazard stripes, and **Machine mix** (each on plating).
   Machinery parts scale with the face. New **Accent paint** setting (rust red, cream, blue-grey, ochre). New

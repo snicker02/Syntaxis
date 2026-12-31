@@ -21,6 +21,19 @@ precision highp float;
 varying vec2 vUv;
 uniform sampler2D uNodes, uItems, uPrev;
 uniform sampler2D uImg; uniform float uImgBg, uImgEnv, uEnvStr, uEnvRot, uPlaneImg; uniform vec2 uBgScale; // the scene image
+#ifdef STRUCT_TEX
+// the structure's image texture (only in the program built with STRUCT_TEX: the plain one stays exactly as it was)
+uniform sampler2D uTex; uniform float uTexScale, uTexMix, uTexMode, uTexAvg;
+vec3 texAlb(vec3 alb, vec3 p, vec3 nrm) {
+  vec3 bw = pow(abs(nrm), vec3(4.0)); bw /= (bw.x + bw.y + bw.z + 1e-6);
+  vec3 q = p * uTexScale;
+  vec3 t = texture2D(uTex, q.zy).rgb * bw.x + texture2D(uTex, q.xz).rgb * bw.y + texture2D(uTex, q.xy).rgb * bw.z;
+  vec3 tl = pow(t, vec3(2.2));
+  if (uTexMode < 0.5) return alb * mix(vec3(1.0), tl / uTexAvg, uTexMix);
+  if (uTexMode < 1.5) return mix(alb, tl, uTexMix);
+  return alb * mix(1.0, dot(tl, vec3(0.2126, 0.7152, 0.0722)) / uTexAvg, uTexMix);
+}
+#endif
 uniform vec2 uNodeDim, uItemDim, uRes;
 uniform float uHasScene, uMaxIt, uEps;
 uniform vec3 uEye, uFwd, uRight, uUp;
@@ -473,7 +486,12 @@ void main(){
       else if (Mm.x > 2.5) c = uPlaneImg > 0.5 ? texture2D(uImg, vec2(g.x, -g.y)).rgb : c1;
       else if (Mm.x > 1.5) { vec2 f = abs(fract(g) - 0.5); c = 0.5 - max(f.x, f.y) < 0.04 ? c2 : c1; }
       alb = pow(c, vec3(2.2)); finish = Mm.y; rough = Mm.z; mstr = Mm.w;
-    } else { alb = pow(clamp(col, 0.0, 1.0), vec3(2.2)); finish = structFinish(mp); }
+    } else {
+      alb = pow(clamp(col, 0.0, 1.0), vec3(2.2)); finish = structFinish(mp);
+#ifdef STRUCT_TEX
+      if (finish < 3.5) alb = texAlb(alb, p, n); // not glass or glow
+#endif
+    }
     bool inside = dot(n, rd) > 0.0;
     vec3 nf = inside ? -n : n; // facing the incoming ray
     if (finish > 4.5 && kind < 1.5) { acc += thr * alb * uGlow; break; } // glow: an emitter (found by every path, so it lights the scene)
@@ -656,8 +674,19 @@ export class PathTracer {
   resetAll() { if (this.view) this.resetTarget(this.view, this.view.bands); }
 
   // Render one band into target T.
+  // the program for this render: the plain one, or (texture on, and "in the path tracer" ticked) the STRUCT_TEX one,
+  // built the first time it's asked for. If that fails, texFail says why and the plain one carries on.
+  wantsTex(o) { return !!(o.texOn && o.texPT && this.r.tex); }
+  progFor(o) {
+    if (!this.wantsTex(o) || this.texFail) return this.pt;
+    if (!this.ptTex) {
+      try { this.ptTex = program(this.gl, QUAD_VS, PT_FS.replace('precision highp float;', 'precision highp float;\n#define STRUCT_TEX'), ['aP']); }
+      catch (e) { this.texFail = e.message || 'could not build'; return this.pt; }
+    }
+    return this.ptTex;
+  }
   step(T, cam, o, bounds, planes) {
-    const gl = this.gl, P = this.pt, u = P.u;
+    const gl = this.gl, P = this.progFor(o), u = P.u;
     const bandH = Math.ceil(T.h / T.bands), b = T.band;
     gl.bindFramebuffer(gl.FRAMEBUFFER, T.b.f); gl.viewport(0, 0, T.w, T.h);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
@@ -675,6 +704,14 @@ export class PathTracer {
       gl.uniform1f(u.uPlaneImg, ok ? 1 : 0);
       if (ok) { const ia = img.w / img.h, va = T.w / T.h; gl.uniform2f(u.uBgScale, ia > va ? va / ia : 1, ia > va ? 1 : ia / va); }
       gl.activeTexture(gl.TEXTURE0);
+    }
+    if (P === this.ptTex) { // the structure's texture, unit 5
+      const tx = this.r.tex;
+      gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, tx.t); gl.uniform1i(u.uTex, 5); gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1f(u.uTexScale, 1 / Math.max(1e-6, (+o.texScale || 0.25) * ((bounds && bounds.radius) || 1)));
+      gl.uniform1f(u.uTexMix, Math.min(1, Math.max(0, o.texMix ?? 0.8)));
+      gl.uniform1f(u.uTexMode, { tint: 0, image: 1, grime: 2 }[o.texMode] ?? 0);
+      gl.uniform1f(u.uTexAvg, tx.avg);
     }
     gl.uniform2fv(u.uNodeDim, has ? this.nodesTex.dim : [1, 1]); gl.uniform2fv(u.uItemDim, has ? this.itemsTex.dim : [1, 1]);
     gl.uniform1f(u.uHasScene, has ? 1 : 0);

@@ -40,6 +40,17 @@ uniform vec3 uEye, uL, uL2, uSky, uGround, uFogCol;
 uniform float uAmb, uKey, uFill, uSpec, uShin, uFog, uFogStart, uFogScale, uPass, uGlowLift;
 uniform float uClipOn; uniform vec3 uClipN, uClipC, uClipU, uClipV, uEyeC; uniform vec2 uClipH;
 uniform float uLN; uniform vec3 uLP[4], uLC[4], uLR[4]; // placed lights: position, colour·power, (reach, size, bulb)
+// image texture on the structure: projected from the three axes (triplanar), blended by the surface normal
+uniform sampler2D uTex; uniform float uTexOn, uTexScale, uTexMix, uTexMode, uTexAvg;
+vec3 texAlb(vec3 alb, vec3 nrm) {
+  vec3 bw = pow(abs(nrm), vec3(4.0)); bw /= (bw.x + bw.y + bw.z + 1e-6);
+  vec3 q = vW * uTexScale;
+  vec3 t = texture2D(uTex, q.zy).rgb * bw.x + texture2D(uTex, q.xz).rgb * bw.y + texture2D(uTex, q.xy).rgb * bw.z;
+  vec3 tl = pow(t, vec3(2.2));
+  if (uTexMode < 0.5) return alb * mix(vec3(1.0), tl / uTexAvg, uTexMix);                        // tint: the parts' colour × the image
+  if (uTexMode < 1.5) return mix(alb, tl, uTexMix);                                            // the image's own colours
+  return alb * mix(1.0, dot(tl, vec3(0.2126, 0.7152, 0.0722)) / uTexAvg, uTexMix);             // grime: only its light and dark
+}
 void main(){
   // pass 0 draws opaque parts, pass 1 draws glass translucently on top
   if (uPass < 0.5 ? vGlass > 0.5 : vGlass < 0.5) discard;
@@ -57,6 +68,7 @@ void main(){
   vec3 n = ln > 1e-20 ? vN/ln : V;
   if (dot(n,V) < 0.0) n = -n;
   vec3 alb = pow(clamp(vC,0.0,1.0), vec3(2.2));
+  if (uTexOn > 0.5 && vGlow < 0.5 && vGlass < 0.5) alb = texAlb(alb, n);
   float ndl = max(dot(n,uL),0.0);
   vec3 H = normalize(uL+V);
   float sp = ndl > 0.0 ? pow(max(dot(n,H),0.0), uShin) * uSpec : 0.0;
@@ -634,6 +646,29 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
     this.img = { t, w: src.width, h: src.height };
   }
+  // the structure's texture image: like the scene image (power of two, mipmapped, repeating); keeps its mean light
+  // (linear) so Tint and Grime keep the parts about as bright as before
+  setTexture(src) {
+    const gl = this.gl;
+    if (this.tex) { gl.deleteTexture(this.tex.t); this.tex = null; }
+    if (!src) return;
+    const max = Math.min(2048, this.maxTex), p2 = v => Math.min(max, 2 ** Math.round(Math.log2(Math.max(2, v))));
+    const w = p2(src.width), h = p2(src.height), c = document.createElement('canvas'); c.width = w; c.height = h;
+    const cx = c.getContext('2d'); cx.drawImage(src, 0, 0, w, h);
+    let avg = 0.2;
+    try { // mean linear luminance from a 32 × 32 copy
+      const s = document.createElement('canvas'); s.width = s.height = 32; const sx = s.getContext('2d'); sx.drawImage(c, 0, 0, 32, 32);
+      const d = sx.getImageData(0, 0, 32, 32).data, lin = x => Math.pow(x / 255, 2.2); let t = 0;
+      for (let i = 0; i < d.length; i += 4) t += 0.2126 * lin(d[i]) + 0.7152 * lin(d[i + 1]) + 0.0722 * lin(d[i + 2]);
+      avg = Math.max(0.03, t / (d.length / 4));
+    } catch (e) {}
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, c);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    this.tex = { t, w: src.width, h: src.height, avg };
+  }
   bindImage(S, unit, on) {
     const gl = this.gl, ok = on && !!this.img;
     gl.activeTexture(gl.TEXTURE0 + unit);
@@ -663,6 +698,18 @@ export class Renderer {
     gl.uniform1f(S.u.uSpec, o.spec ?? 0.25); gl.uniform1f(S.u.uShin, o.shin ?? 40); gl.uniform1f(S.u.uGlowLift, Math.min(1, Math.max(0, ((o.glow ?? 3) - 1) / 6)));
     gl.uniform1f(S.u.uFog, ctx.fog || 0); gl.uniform1f(S.u.uFogStart, ctx.fogStart); gl.uniform1f(S.u.uFogScale, ctx.fogScale);
     gl.uniform3fv(S.u.uFogCol, ctx.fogCol || [0, 0, 0]);
+    this.texUniforms(S, o, 6);
+  }
+  // the structure's image texture (unit `unit`): on, tile size (× the structure's radius), mix, mode, image's mean light
+  texUniforms(S, o, unit) {
+    const gl = this.gl, on = !!(o.texOn && this.tex);
+    if (S.u.uTex === undefined) return;
+    gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, on ? this.tex.t : null); gl.uniform1i(S.u.uTex, unit); gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1f(S.u.uTexOn, on ? 1 : 0);
+    gl.uniform1f(S.u.uTexScale, 1 / Math.max(1e-6, (+o.texScale || 0.25) * (this.bounds.radius || 1)));
+    gl.uniform1f(S.u.uTexMix, Math.min(1, Math.max(0, o.texMix ?? 0.8)));
+    gl.uniform1f(S.u.uTexMode, { tint: 0, image: 1, grime: 2 }[o.texMode] ?? 0);
+    gl.uniform1f(S.u.uTexAvg, on ? this.tex.avg : 0.2);
   }
 
   // opaque pass, then (if anything is glass) a translucent glass pass
