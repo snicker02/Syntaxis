@@ -29,7 +29,7 @@ import { HOP_DEFAULT, HOP_PROFILES, HOP_COLOURS, hopStateParts } from './engine/
 import { ISO_DEFAULT, ISO_PATTERNS, ISO_MOTIFS, ISO_BASES, ISO_COLOURS, ISO_SHAPES, ISO_PROFILES, ISO_CORNERS, ISO_USES } from './engine/iso.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.13.0';
+const VERSION = '2.14.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -1783,6 +1783,8 @@ function buildGizmo(b) {
   const r1 = el('div', 'btns'); b.append(r1);
   check(r1, G, 'top', 'Tops', 'regen'); check(r1, G, 'sides', 'Sides', 'regen'); check(r1, G, 'bottom', 'Undersides', 'regen');
   slider(b, G, 'shade', 'Shade variation', 0, 0.8, 0.01, 'regen', { title: 'Parts take their block’s colour, each a little lighter or darker' });
+  if (G.accent == null) G.accent = GIZ_DEFAULT.accent;
+  slider(b, G, 'accent', 'Accent paint', 0, 1, 0.01, 'regen', { title: 'Machinery styles: the share of parts painted rust red, cream, blue-grey or ochre' });
   select(b, G, 'mat', 'Part material', [['inherit', 'Same as the block'], ['matte', 'Matte'], ['glossy', 'Glossy'], ['metal', 'Metal'], ['mirror', 'Mirror'], ['glass', 'Glass'], ['glow', 'Glow']], 'regen');
   slider(b, G, 'glow', 'Glow accents', 0, 1, 0.01, 'regen', { title: 'Chance of glowing lights, pins and bus lanes' });
   if (G.glow > 0) color(b, G, 'glowColor', 'Accent colour', 'regen');
@@ -1803,6 +1805,8 @@ function buildPlaneGizmo(b) {
   slider(b, G, 'size', 'Detail size', 0.03, 2, 0.01, 'live', { title: 'Relative to the structure, like the structure’s own detail' });
   slider(b, G, 'height', 'Relief', 0.1, 2, 0.01, 'live');
   slider(b, G, 'shade', 'Shade variation', 0, 0.8, 0.01, 'live');
+  if (g.accent == null) g.accent = GIZ_DEFAULT.accent;
+  slider(b, G, 'accent', 'Accent paint', 0, 1, 0.01, 'live', { title: 'Machinery styles: the share of parts painted rust red, cream, blue-grey or ochre' });
   select(b, G, 'mat', 'Part material', [['inherit', 'Same as the plane'], ['matte', 'Matte'], ['glossy', 'Glossy'], ['metal', 'Metal'], ['mirror', 'Mirror'], ['glass', 'Glass'], ['glow', 'Glow']], 'live');
   slider(b, G, 'glow', 'Glow accents', 0, 1, 0.01, 'live', { after: () => { if ((G().glow > 0) !== !!b.querySelector('.gizacc')) buildScene(); } });
   if (g.glow > 0) { color(b, G, 'glowColor', 'Accent colour', 'live'); b.lastChild.classList.add('gizacc'); }
