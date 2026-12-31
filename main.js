@@ -29,7 +29,7 @@ import { HOP_DEFAULT, HOP_PROFILES, HOP_COLOURS, hopStateParts } from './engine/
 import { ISO_DEFAULT, ISO_PATTERNS, ISO_MOTIFS, ISO_BASES, ISO_COLOURS, ISO_SHAPES, ISO_PROFILES, ISO_CORNERS, ISO_USES } from './engine/iso.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.14.0';
+const VERSION = '2.15.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -64,6 +64,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
 
 // ------------------------------------------------------------------ state
 const RENDER_DEFAULT = {
+  texOn: false, texMode: 'tint', texScale: 0.25, texMix: 0.8, texPT: false, // image texture on the structure (Scene → Texture)
   az: 35, el: 55, camLight: true, key: 1.15, amb: 0.42, fill: 0.22, spec: 0.22, shin: 40,
   sky: '#cfd9ff', ground: '#5d4c3d', ao: true, aoStr: 0.85, aoRad: 0.05, fog: 0, ptFog: 0, ptFogCol: '#ffffff', ptFogG: 0.6, ptFogExt: 2.5, ptFogTop: 1, bgTop: '#2b2f38', bgBot: '#0c0d11',
   ss: coarse ? 1 : 1.5, spin: false, showMaps: false, pngScale: 2, imgSize: 'view2', imgW: 1920, imgH: 1080, imgLock: true, showFrame: true, stlSize: 100,
@@ -770,6 +771,9 @@ async function resumeLast() {
   R = loadRender(L.render || {}); lsSet('render', R); renderer.setPlanes(R.planes); selPlane = 'floor';
   animA = animB = null;
   try { const ab = L.animAB; if (ab) { animA = ab.A ? { st: sanitize(ab.A.st), cam: ab.A.cam } : null; animB = ab.B ? { st: sanitize(ab.B.st), cam: ab.B.cam } : null; lsSet('animAB', ab); } } catch (e) { animA = animB = null; }
+  if (lastTexImage && !texImg) {
+    try { const bmp = await createImageBitmap(lastTexImage.blob); texImg = bmp; texImgName = lastTexImage.name || 'image'; renderer.setTexture(bmp); } catch (e) { /* unreadable: leave none */ }
+  }
   if (lastSceneImage && !sceneImg) {
     try { const bmp = await createImageBitmap(lastSceneImage.blob); sceneImg = bmp; sceneImgName = lastSceneImage.name || 'image'; renderer.setImage(bmp); } catch (e) { /* unreadable: leave none */ }
   }
@@ -1503,6 +1507,7 @@ function buildScene() {
   buildPlaneGizmo(b);
   buildLights(b);
   buildSceneImage(b);
+  buildTexture(b);
 }
 
 // ------------------------------------------------------------------ scene image (from the shelf, a file or a drop)
@@ -1546,6 +1551,52 @@ function buildSceneImage(b) {
     slider(b, R, 'envRot', 'Environment turn°', -180, 180, 1, 'live');
   }
   b.append(el('div', 'note', 'For a textured floor or wall pick it above and set its Pattern to “Image”; Cell size sets the tile size.'));
+}
+
+// ------------------------------------------------------------------ texture: an image wrapped on the structure
+// Its own image (Load, or Use scene image), projected onto every part from the three axes (triplanar), so no shape
+// needs texture coordinates; greebles get it too. Tint multiplies the parts' colours by it, Image colours paints
+// with it, Grime takes only its light and dark. Kept in this browser (IndexedDB) like the scene image; a fresh start
+// leaves it unused and ↺ Resume puts it back. The path tracer uses it only with "In the path tracer" ticked: that
+// builds a second path-tracer program, so the usual one is untouched (if the GPU rejects it, the texture is skipped).
+let texImg = null, texImgName = '', lastTexImage = null;
+async function setTextureImage(blob, name, persist = true) {
+  if (!blob) { texImg = null; texImgName = ''; renderer.setTexture(null); R.texOn = false; if (persist) idb('readwrite', st => st.delete('texImage')).catch(() => {}); }
+  else {
+    const bmp = await createImageBitmap(blob);
+    texImg = bmp; texImgName = name || 'image';
+    renderer.setTexture(bmp); R.texOn = true;
+    if (persist) idb('readwrite', st => st.put({ blob, name: texImgName }, 'texImage')).catch(() => {});
+  }
+  lsSet('render', R); ptReset = true; dirty = true; buildScene();
+}
+idb('readonly', st => st.get('texImage')).then(v => { if (v && v.blob) lastTexImage = v; }).catch(() => {});
+const texInput = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', hidden: true });
+document.body.append(texInput);
+texInput.addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  setTextureImage(f, f.name).catch(err => alert('Could not read that image: ' + err.message));
+  e.target.value = '';
+});
+function buildTexture(b) {
+  lvPart = 'tex.';
+  b.append(el('div', 'sub2', 'Texture'));
+  const row = el('div', 'btns'); b.append(row);
+  button(row, texImg ? 'Replace texture…' : 'Load texture…', () => texInput.click(), 'An image to wrap on the structure and its greebles (rust, grime, concrete, metal plates…)');
+  if (sceneImg) button(row, 'Use scene image', async () => { const v = await idb('readonly', st => st.get('sceneImage')).catch(() => null); if (v && v.blob) setTextureImage(v.blob, v.name); }, 'Wrap the scene image on the structure too');
+  if (texImg) button(row, 'Remove', () => setTextureImage(null));
+  if (!texImg) { b.append(el('div', 'note', 'Wrap an image on the structure: it is projected from the three axes, so every shape takes it without seams to set up. Greebles get it too; floors and walls use Scene image → Pattern “Image”.')); return; }
+  b.append(el('div', 'note', `${String(texImgName).replace(/</g, '&lt;')} · ${texImg.width} × ${texImg.height}`));
+  const r2 = el('div', 'btns'); b.append(r2);
+  check(r2, R, 'texOn', 'Texture the structure', 'live', () => buildScene());
+  if (!R.texOn) return;
+  select(b, R, 'texMode', 'Blend', [['tint', 'Tint (colours × image)'], ['image', 'Image colours'], ['grime', 'Grime (light & dark only)']], 'live', null, { title: 'Tint keeps the parts’ colours and darkens/tints them by the image; Image colours paints with the image; Grime uses only its light and dark' });
+  slider(b, R, 'texScale', 'Tile size', 0.02, 2, 0.01, 'live', { title: 'How big one copy of the image is, × the structure’s size' });
+  slider(b, R, 'texMix', 'Strength', 0, 1, 0.01, 'live');
+  const r3 = el('div', 'btns'); b.append(r3);
+  check(r3, R, 'texPT', 'In the path tracer (test)', 'live', () => buildScene(), 'Off: the path tracer renders without the texture. On: it builds a second path-tracer program with the texture lookup — try it once on your GPU');
+  if (R.texPT && pt && pt.texFail) b.append(el('div', 'note', 'Your GPU could not build the textured path tracer (' + String(pt.texFail).slice(0, 160).replace(/</g, '&lt;') + '); it renders without the texture.'));
+  else if (R.texPT) b.append(el('div', 'note', 'If the path tracer stalls or the view goes black with this on, untick it: the plain path tracer is unchanged.'));
 }
 
 // ------------------------------------------------------------------ placed lights (Scene tab)
