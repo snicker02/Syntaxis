@@ -7,7 +7,7 @@
 // • Thin-lens depth of field. Running-average accumulation in a float target, rendered in horizontal
 //   bands so one frame never asks the GPU for too much at once (avoids driver timeouts).
 
-import { compile, program, dirFrom } from './renderer.js';
+import { compile, program, dirFrom, LOOK_GLSL, lookUniforms } from './renderer.js';
 import { buildMesh, PLATE_T, PRIMS, PRIM_INDEX, SOLID_SLOT, convexPlanes, edgeOf, CAPSULE_R, WIRE_IDS, wireSegments, wireOf } from './meshes.js';
 const NS = SOLID_SLOT + 1; // per-shape table size: the primitives, then the solid mesh
 import { hexToRgb } from './math.js';
@@ -22,17 +22,10 @@ varying vec2 vUv;
 uniform sampler2D uNodes, uItems, uPrev;
 uniform sampler2D uImg; uniform float uImgBg, uImgEnv, uEnvStr, uEnvRot, uPlaneImg; uniform vec2 uBgScale; // the scene image
 #ifdef STRUCT_TEX
-// the structure's image texture (only in the program built with STRUCT_TEX: the plain one stays exactly as it was)
-uniform sampler2D uTex; uniform float uTexScale, uTexMix, uTexMode, uTexAvg;
-vec3 texAlb(vec3 alb, vec3 p, vec3 nrm) {
-  vec3 bw = pow(abs(nrm), vec3(4.0)); bw /= (bw.x + bw.y + bw.z + 1e-6);
-  vec3 q = p * uTexScale;
-  vec3 t = texture2D(uTex, q.zy).rgb * bw.x + texture2D(uTex, q.xz).rgb * bw.y + texture2D(uTex, q.xy).rgb * bw.z;
-  vec3 tl = pow(t, vec3(2.2));
-  if (uTexMode < 0.5) return alb * mix(vec3(1.0), tl / uTexAvg, uTexMix);
-  if (uTexMode < 1.5) return mix(alb, tl, uTexMix);
-  return alb * mix(1.0, dot(tl, vec3(0.2126, 0.7152, 0.0722)) / uTexAvg, uTexMix);
-}
+// the structure's look (texture, weathering): only in the program built with STRUCT_TEX — the plain one is unchanged.
+// trace() leaves the hit part's own-space point, size, random and top here.
+vec3 gLoc = vec3(0.0), gLen = vec3(0.0), gHsh = vec3(0.0); float gTop = 0.0;
+${LOOK_GLSL}
 #endif
 uniform vec2 uNodeDim, uItemDim, uRes;
 uniform float uHasScene, uMaxIt, uEps;
@@ -298,7 +291,11 @@ float trace(vec3 ro, vec3 rd, float tmax, bool anyHit, out vec3 nW, out vec3 col
               float tt = dot(e2, qv) * id2;
               if (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && tt > uEps) { t = tt; nl = cross(e1, e2); }
             }
-            if (t > 0.0 && t < best) { best = t; kind = 1.0; col = cc.rgb; nW = nl; mp = vec2(mcode, ${SOLID_SLOT}.0); if (anyHit) return t; }
+            if (t > 0.0 && t < best) { best = t; kind = 1.0; col = cc.rgb; nW = nl; mp = vec2(mcode, ${SOLID_SLOT}.0);
+#ifdef STRUCT_TEX
+              gLen = vec3(0.0); // the solid mesh: no parts to weather
+#endif
+              if (anyHit) return t; }
           } else {
             vec3 lo = vec3(dot(r0.xyz, ro) + r0.w, dot(r1.xyz, ro) + r1.w, dot(r2.xyz, ro) + r2.w);
             vec3 ld = vec3(dot(r0.xyz, rd), dot(r1.xyz, rd), dot(r2.xyz, rd));
@@ -307,6 +304,15 @@ float trace(vec3 ro, vec3 rd, float tmax, bool anyHit, out vec3 nW, out vec3 col
               best = t; kind = 1.0; col = cc.rgb; mp = vec2(mcode, prim);
               nW = nl.x * r0.xyz + nl.y * r1.xyz + nl.z * r2.xyz; // inverse-transpose
               if (anyHit) return t;
+#ifdef STRUCT_TEX
+              { // the part's own-space point, world size (1 / row length), centre and top (columns = rows / length²)
+                vec3 il = vec3(dot(r0.xyz, r0.xyz), dot(r1.xyz, r1.xyz), dot(r2.xyz, r2.xyz));
+                gLoc = lo + ld * t; gLen = inversesqrt(il);
+                vec3 T = -(r0.xyz * (r0.w / il.x) + r1.xyz * (r1.w / il.y) + r2.xyz * (r2.w / il.z));
+                gTop = T.y + 0.5 * (abs(r0.y) / il.x + abs(r1.y) / il.y + abs(r2.y) / il.z);
+                gHsh = fract(sin(vec3(dot(T, vec3(12.9898, 78.233, 37.719)), dot(T, vec3(39.346, 11.135, 83.155)), dot(T, vec3(73.156, 52.235, 9.151)))) * 43758.5453);
+              }
+#endif
             }
           }
           node = a.w;
@@ -489,7 +495,7 @@ void main(){
     } else {
       alb = pow(clamp(col, 0.0, 1.0), vec3(2.2)); finish = structFinish(mp);
 #ifdef STRUCT_TEX
-      if (finish < 3.5) alb = texAlb(alb, p, n); // not glass or glow
+      if (finish < 3.5) alb = lookAlb(alb, p, n, gLoc, gLen, gHsh, gTop, bnc == 0 ? 1.0 : 0.0); // not glass or glow; wear on first hits
 #endif
     }
     bool inside = dot(n, rd) > 0.0;
@@ -676,7 +682,7 @@ export class PathTracer {
   // Render one band into target T.
   // the program for this render: the plain one, or (texture on, and "in the path tracer" ticked) the STRUCT_TEX one,
   // built the first time it's asked for. If that fails, texFail says why and the plain one carries on.
-  wantsTex(o) { return !!(o.texOn && o.texPT && this.r.tex); }
+  wantsTex(o) { return !!(o.texPT && ((o.texOn && this.r.tex) || o.wearOn)); }
   progFor(o) {
     if (!this.wantsTex(o) || this.texFail) return this.pt;
     if (!this.ptTex) {
@@ -705,13 +711,15 @@ export class PathTracer {
       if (ok) { const ia = img.w / img.h, va = T.w / T.h; gl.uniform2f(u.uBgScale, ia > va ? va / ia : 1, ia > va ? 1 : ia / va); }
       gl.activeTexture(gl.TEXTURE0);
     }
-    if (P === this.ptTex) { // the structure's texture, unit 5
-      const tx = this.r.tex;
-      gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, tx.t); gl.uniform1i(u.uTex, 5); gl.activeTexture(gl.TEXTURE0);
+    if (P === this.ptTex) { // the structure's texture (unit 5) and weathering
+      const tx = this.r.tex, ton = !!(o.texOn && tx);
+      gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, ton ? tx.t : T.a.t); gl.uniform1i(u.uTex, 5); gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1f(u.uTexOn, ton ? 1 : 0);
+      lookUniforms(gl, u, o, bounds);
       gl.uniform1f(u.uTexScale, 1 / Math.max(1e-6, (+o.texScale || 0.25) * ((bounds && bounds.radius) || 1)));
       gl.uniform1f(u.uTexMix, Math.min(1, Math.max(0, o.texMix ?? 0.8)));
       gl.uniform1f(u.uTexMode, { tint: 0, image: 1, grime: 2 }[o.texMode] ?? 0);
-      gl.uniform1f(u.uTexAvg, tx.avg);
+      gl.uniform1f(u.uTexAvg, ton ? tx.avg : 0.2);
     }
     gl.uniform2fv(u.uNodeDim, has ? this.nodesTex.dim : [1, 1]); gl.uniform2fv(u.uItemDim, has ? this.itemsTex.dim : [1, 1]);
     gl.uniform1f(u.uHasScene, has ? 1 : 0);
