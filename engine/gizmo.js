@@ -18,7 +18,11 @@
 //   grille   — two layers of crossed bars in a frame
 //   bricks   — brick courses, half-bond, with some bricks proud or missing
 //   rivets   — riveted plates: seams and rows of rivets along the plate edges
-//   mixed    — each face (or each block) picks one; isomix picks among the box-only, on-axis styles
+//   portholes, arms, cables, railings, fans, tanks, signs — machinery: glass portholes and round hatches, jointed robot
+//              arms, sagging cables, balconies and ladders, fans and turbine discs, banded tanks, signboards with
+//              hazard stripes; Accent paints some of their parts red, cream, blue or ochre
+//   mixed    — each face (or each block) picks one; isomix picks among the box-only, on-axis styles; machine among
+//              the machinery and the plating it sits on
 // Sizes are absolute (relative to the whole structure), so detail keeps one scale across big and small blocks — the
 // sense of scale greebles exist for. A part budget stops the count running away; the biggest blocks are detailed first.
 // MIT © 2026 Brad Stefanov (snicker02)
@@ -29,11 +33,17 @@ import { PRIMS, PLATE_T, buildMesh, PRIM_INDEX, getEdge, CAPSULE_R } from './mes
 export const GIZ_STYLES = [['mixed', 'Mixed'], ['panels', 'Panels (grid plates)'], ['pipes', 'Pipes'], ['conduits', 'Conduits (wiring)'], ['chip', 'Chip (silicon die)'],
   ['hex', 'Hex pads'], ['radial', 'Radial (dishes & rings)'], ['rooftop', 'Rooftop (masts, dishes, tanks)'], ['ribs', 'Ribs & trusses'], ['scatter', 'Kitbash scatter'], ['branches', 'Branch circuits'],
   ['isomix', 'Isometric mix (on-axis boxes only)'], ['isoblocks', 'Isometric blocks (cubes & ziggurats)'], ['isostairs', 'Isometric stairs'], ['isocubes', 'Isometric cube & hexagon frames'],
-  ['meander', 'Greek key (meander)'], ['grille', 'Grille (crossed bars)'], ['bricks', 'Bricks'], ['rivets', 'Riveted plates']];
+  ['meander', 'Greek key (meander)'], ['grille', 'Grille (crossed bars)'], ['bricks', 'Bricks'], ['rivets', 'Riveted plates'],
+  ['machine', 'Machine mix (portholes, arms, cables…)'], ['portholes', 'Portholes & round hatches'], ['arms', 'Robot arms & masts'], ['cables', 'Hanging cables'],
+  ['railings', 'Balconies, railings & ladders'], ['fans', 'Fans & turbines'], ['tanks', 'Tanks & drums'], ['signs', 'Signboards & hazard stripes']];
+const MACHINE = new Set(['machine', 'portholes', 'arms', 'cables', 'railings', 'fans', 'tanks', 'signs']);
+// accent paints (machinery): rust red, cream, blue-grey, ochre
+const ACCENTS = [[0.62, 0.15, 0.11], [0.86, 0.81, 0.69], [0.22, 0.33, 0.42], [0.8, 0.58, 0.16]];
 export const GIZ_DEFAULT = {
   on: false, style: 'mixed', density: 0.6, size: 0.25, height: 0.5, top: true, sides: true, bottom: false,
   shade: 0.25, mat: 'inherit', glow: 0.12, glowColor: '#3ad8ff', budget: 150000, seed: 1, perBlock: false,
   barFit: false, // isometric sculptures: size the detail from the bar width instead of the whole structure
+  accent: 0.2,   // machinery: the share of parts painted in an accent colour
 };
 const MAT = { inherit: -1, matte: 1, glossy: 2, metal: 3, mirror: 4, glass: 5, glow: 6 };
 const BOX = 0, SPHERE = 1, CYL = 2, CONE = 3, TORUS = 4, TETRA = 5, OCTA = 6, ICOSA = 7, PLATE = 9; // PRIMS order (meshes.js)
@@ -83,7 +93,7 @@ export function addDetail(groups, buckets, g, bounds, rects = null) {
   // detail unit: relative to the whole structure, or (an isometric sculpture's bars, unitAbs) to the bar width
   const U0 = Math.max(1e-6, g.unitAbs > 0 ? g.unitAbs * (+g.size || 0.25) / 0.25 : (+g.size || 0.25) * 0.1 * bounds.radius);
   const inset = Math.max(0, +g.endInset || 0); // isometric bars: keep detail off the ends, where the corners are
-  const dens = Math.min(1, Math.max(0, +g.density));
+  let dens = Math.min(1, Math.max(0, +g.density)); // (Machine mix lowers it for the plating under the big parts)
   const budget = Math.max(0, +g.budget | 0);
   const glowRGB = hexToRgb(g.glowColor || '#3ad8ff');
   // biggest first, so a budget spends itself where detail shows
@@ -96,14 +106,18 @@ export function addDetail(groups, buckets, g, bounds, rects = null) {
   let parts = 0, full = false;
 
   // ---- the current face (set per face below)
-  let C, u, v, nn, hu, hv, U, H, rnd, col, mat;
+  let C, u, v, nn, hu, hv, U, H, rnd, col, mat, accOn = 0; // accOn: how much of the Accent share this face uses
   const put = (prim, ax, ay, az, bx, by, bz, cx, cy, cz, tx, ty, tz, rgb, m) => {
     if (parts >= budget) { full = true; return false; }
     buckets[prim].push([ax, ay, az, bx, by, bz, cx, cy, cz, tx, ty, tz], rgb[0], rgb[1], rgb[2], m);
     parts++; return true;
   };
   const at = (x, y, z) => [C[0] + u[0] * x + v[0] * y + nn[0] * z, C[1] + u[1] * x + v[1] * y + nn[1] * z, C[2] + u[2] * x + v[2] * y + nn[2] * z];
-  const shadeCol = () => { const f = Math.max(0.15, 1 + (rnd() * 2 - 1) * g.shade); return [col[0] * f, col[1] * f, col[2] * f]; };
+  const shadeCol = () => {
+    // machinery faces: now and then an accent paint (only there, so the other styles keep their exact looks)
+    if (accOn && rnd() < (+g.accent || 0) * accOn) { const a = ACCENTS[Math.floor(rnd() * ACCENTS.length)], f = 0.85 + 0.3 * rnd(); return [a[0] * f, a[1] * f, a[2] * f]; }
+    const f = Math.max(0.15, 1 + (rnd() * 2 - 1) * g.shade); return [col[0] * f, col[1] * f, col[2] * f];
+  };
   const glowPart = () => rnd() < g.glow;
   // a box w (along u) × d (along v) × h (along the normal), centred at x, y, sitting on z0
   const box = (x, y, w, d, z0, h, rgb = shadeCol(), m = mat) => {
@@ -546,11 +560,245 @@ export function addDetail(groups, buckets, g, bounds, rects = null) {
       for (let b = 1; b < ny && !full; b++) { const y = cy - d / 2 + e + b * (d - 2 * e) / ny; rivet(cx - w / 2 + e, y, ph + lift, rc); rivet(cx + w / 2 - e, y, ph + lift, rc); }
     });
   };
-  const STY = { panels, pipes, conduits, chip, hex, radial, rooftop, ribs, scatter, branches, isoblocks, isostairs, isocubes, meander, grille, bricks, rivets };
+  // ---- machinery. Parts in face coordinates [x, y, z] (z off the face); seg3 / ball3 / ring3 place them in any direction
+  const P3 = p => at(p[0], p[1], p[2]);
+  // a cylinder (or box, or cone) from a to b, radius r (a box: r is half its side; twist turns its cross-section)
+  const seg3 = (prim, a, b, r, rgb = shadeCol(), m = mat, r2 = r) => {
+    const A = P3(a), B = P3(b), D = sub(B, A), L = len(D);
+    if (!(L > 1e-9)) return true;
+    const e = D.map(x => x / L), t = Math.abs(dot(e, nn)) < 0.9 ? nn : u;
+    let p1 = cross(e, t); const l1 = len(p1); p1 = p1.map(x => x / l1);
+    const p2 = cross(e, p1), d = 2 * r, d2 = 2 * r2;
+    return put(prim, p1[0] * d, p1[1] * d, p1[2] * d, e[0] * L, e[1] * L, e[2] * L, p2[0] * d2, p2[1] * d2, p2[2] * d2, (A[0] + B[0]) / 2, (A[1] + B[1]) / 2, (A[2] + B[2]) / 2, rgb, m);
+  };
+  const ball3 = (p, r, rgb = shadeCol(), m = mat) => { const c = P3(p), d = 2 * r; return put(SPHERE, u[0] * d, u[1] * d, u[2] * d, v[0] * d, v[1] * d, v[2] * d, nn[0] * d, nn[1] * d, nn[2] * d, c[0], c[1], c[2], rgb, m); };
+  const add3 = (a, b, s = 1) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
+  const GLASS = [0.75, 0.85, 0.9], DARK = () => { const f = 0.18 + 0.1 * rnd(); return [col[0] * f + 0.03, col[1] * f + 0.03, col[2] * f + 0.03]; };
+  // world up seen in this face: in-face direction (x, y) and how much it points out of the face
+  const upIn = () => { const a = u[1], b = v[1], l = Math.hypot(a, b); return l > 0.35 ? [a / l, b / l] : null; };
+  // a spot for a part of radius r: [x, y] inside the face, or null
+  const spot = r => (hu > r && hv > r ? [(rnd() * 2 - 1) * (hu - r), (rnd() * 2 - 1) * (hv - r)] : null);
+  // a flat round rim of ns short wall pieces (outer radius R, wall wt, height h): a frame that leaves its middle open
+  const rim = (x, y, R, wt, h, z0, c, ns = 16) => {
+    for (let i = 0; i < ns && !full; i++) turned(x, y, i / ns * 2 * Math.PI, () => box(R - wt / 2, 0, wt, 2 * R * Math.tan(Math.PI / ns) + wt * 0.3, z0, h, c));
+  };
+  const count = (area, max) => Math.max(1, Math.min(max, Math.round((0.2 + dens) * area)));
+
+  const portholes = () => {
+    const N = count(hu * hv / (U * U) / 6, 10);
+    for (let k = 0; k < N && !full; k++) {
+      const R = U * (0.4 + 0.6 * rnd()), s = spot(R * 1.3); if (!s) continue;
+      const [x, y] = s, kind = rnd(), frame = shadeCol();
+      if (kind < 0.55) { // porthole: a base plate, a raised rim, a glass dome bulging through it, bolts round it
+        post(x, y, R * 1.08, H * 0.15, 0, frame);
+        rim(x, y, R, R * 0.24, H * 0.3, H * 0.15, frame);
+        dome(x, y, R * 0.8, R * 0.55, H * 0.15, GLASS, 5);
+        const nb = 6 + 2 * Math.floor(rnd() * 3), br = R * 0.07;
+        for (let i = 0; i < nb; i++) { const a = i / nb * 2 * Math.PI; post(x + Math.cos(a) * R * 1.25, y + Math.sin(a) * R * 1.25, br, H * 0.2, 0, frame); }
+      } else if (kind < 0.8) { // a lens housing: a deep barrel, rings, a big glass eye
+        const deep = H * (1 + rnd());
+        post(x, y, R, deep, 0, frame);
+        ring(x, y, R * 1.02, deep - R * 0.3, shadeCol());
+        ring(x, y, R * 1.02, deep * 0.35, frame);
+        dome(x, y, R * 0.8, R * 0.7, deep, GLASS, 5);
+        if (glowPart()) dome(x, y, R * 0.3, R * 0.2, deep + R * 0.2, glowRGB, 6);
+      } else { // a round hatch with a hand wheel
+        post(x, y, R, H * 0.25, 0, frame);
+        post(x, y, R * 0.82, H * 0.1, H * 0.25, shadeCol());
+        const w = R * 0.45, z = H * 0.55, wc = shadeCol();
+        ring(x, y, w, z, wc);
+        for (let i = 0; i < 3; i++) turned(x, y, i * Math.PI / 3, () => box(0, 0, w * 1.6, w * 0.12, z, w * 0.12, wc));
+        post(x, y, w * 0.25, z - H * 0.35 + w * 0.12, H * 0.35, wc);
+      }
+    }
+  };
+  const arms = () => {
+    const N = count(hu * hv / (U * U) / 10, 5);
+    for (let k = 0; k < N && !full; k++) {
+      const s = spot(U * 0.4); if (!s) continue;
+      const [x, y] = s, c = shadeCol(), cj = shadeCol(), r = U * (0.07 + 0.05 * rnd());
+      if (rnd() < 0.3) { // sensor mast / whip antenna, maybe with a small dish
+        const h = U * (1.5 + 2.5 * rnd());
+        post(x, y, U * 0.12, H * 0.4, 0, c);
+        seg3(CYL, [x, y, H * 0.4], [x, y, h], r * 0.35, cj);
+        if (rnd() < 0.5) { ball3([x, y, h], r * 0.8, glowPart() ? glowRGB : cj, glowPart() ? 6 : mat); }
+        else turned(x, y, rnd() * 6.28, () => { seg3(CYL, [0, 0, h * 0.7], [U * 0.4, 0, h * 0.75], r * 0.3, cj); dome(U * 0.4, 0, U * 0.35, U * 0.12, h * 0.75, c); });
+        continue;
+      }
+      // a jointed arm: turret, shoulder, upper arm, elbow, forearm (often with a piston), wrist, claw or tool
+      const phi = rnd() * 2 * Math.PI, dir = [Math.cos(phi), Math.sin(phi)], L1 = U * (0.8 + 1.4 * rnd()), L2 = U * (0.6 + 1.2 * rnd());
+      const e1 = 0.4 + 0.9 * rnd(), e2 = -0.3 - 0.9 * rnd();
+      post(x, y, r * 2.6, H * 0.5, 0, c); post(x, y, r * 1.9, r * 1.2, H * 0.5, cj);
+      const S = [x, y, H * 0.5 + r * 2.2];
+      ball3(S, r * 1.6, cj);
+      const E = add3(S, [dir[0] * Math.cos(e1), dir[1] * Math.cos(e1), Math.sin(e1)], L1);
+      seg3(BOX, S, E, r, c);
+      ball3(E, r * 1.35, cj);
+      const W = add3(E, [dir[0] * Math.cos(e2), dir[1] * Math.cos(e2), Math.sin(e2)], L2);
+      seg3(BOX, E, W, r * 0.8, c);
+      if (rnd() < 0.6) { // hydraulic piston beside the upper arm
+        const o = [-dir[1] * r * 1.8, dir[0] * r * 1.8, 0];
+        seg3(CYL, add3(S, o), add3(add3(S, E.map((q, i) => (q - S[i]) * 0.6)), o), r * 0.35, cj);
+      }
+      ball3(W, r, cj);
+      const T = add3(W, [dir[0] * Math.cos(e2), dir[1] * Math.cos(e2), Math.sin(e2)], r * 2.5);
+      if (rnd() < 0.5) { // claw: two fingers
+        const o = [-dir[1] * r * 0.9, dir[0] * r * 0.9, 0];
+        seg3(BOX, add3(W, o), add3(T, o, 1.6), r * 0.25, cj); seg3(BOX, add3(W, o, -1), add3(T, o, -1.6), r * 0.25, cj);
+      } else seg3(CONE, W, T, r * 0.7, glowPart() ? glowRGB : cj, glowPart() ? 6 : mat); // a tool tip
+    }
+  };
+  const cables = () => {
+    const N = count(Math.max(hu, hv) / U / 3, 6), up = upIn(), cr = U * (0.02 + 0.02 * rnd());
+    for (let k = 0; k < N && !full; k++) {
+      const a = spot(U * 0.1), b = spot(U * 0.1); if (!a || !b) continue;
+      if (Math.hypot(a[0] - b[0], a[1] - b[1]) < U * 0.6) continue;
+      const span = Math.hypot(a[0] - b[0], a[1] - b[1]), sag = span * (0.15 + 0.35 * rnd()), c = rnd() < 0.3 ? shadeCol() : DARK();
+      // a wall: hang along world down, standing a little off it; a top or underside: arc out of the face
+      const dn = up ? [-up[0] * sag, -up[1] * sag, sag * 0.25] : [0, 0, sag * 0.6];
+      const z0 = H * 0.3, n = 10;
+      let prev = [a[0], a[1], z0];
+      box(a[0], a[1], U * 0.18, U * 0.18, 0, z0 + cr, c); box(b[0], b[1], U * 0.18, U * 0.18, 0, z0 + cr, c);
+      for (let i = 1; i <= n && !full; i++) {
+        const t = i / n, f = 4 * t * (1 - t);
+        const p = [a[0] + (b[0] - a[0]) * t + dn[0] * f, a[1] + (b[1] - a[1]) * t + dn[1] * f, z0 + dn[2] * f];
+        seg3(CYL, prev, p, cr, c); if (i < n) ball3(p, cr, c);
+        prev = p;
+      }
+    }
+  };
+  const railings = () => {
+    // turn the frame (by a quarter turn or so) so +y is up the wall; tops and undersides keep theirs
+    const up = upIn(), th = up ? Math.round(Math.atan2(-up[0], up[1]) / (Math.PI / 2)) * Math.PI / 2 : 0, odd = Math.abs(Math.round(th / (Math.PI / 2))) % 2 === 1;
+    turned(0, 0, th, () => {
+      const ex = odd ? hv : hu, ey = odd ? hu : hv, pr = U * 0.035, c = shadeCol(), cr = shadeCol();
+      const N = count(ex * ey / (U * U) / 8, 4);
+      for (let k = 0; k < N && !full; k++) {
+        const kind = rnd();
+        if (kind < 0.5) { // balcony: a slab out from the wall, posts and two rails along its front
+          const w = U * (1 + 2 * rnd()), D = U * (0.5 + 0.5 * rnd()), hr = U * 0.6;
+          if (w > 2 * ex) continue;
+          const x = (rnd() * 2 - 1) * (ex - w / 2), y = (rnd() * 2 - 1) * Math.max(0, ey - hr) - hr / 2, t = U * 0.08;
+          box(x, y, w, t, 0, D, c);
+          const nP = Math.max(2, Math.round(w / (U * 0.4)));
+          for (let i = 0; i <= nP; i++) seg3(CYL, [x - w / 2 + i * w / nP, y + t / 2, D - pr], [x - w / 2 + i * w / nP, y + t / 2 + hr, D - pr], pr, cr);
+          for (const h of [hr * 0.5, hr]) seg3(CYL, [x - w / 2, y + t / 2 + h, D - pr], [x + w / 2, y + t / 2 + h, D - pr], pr * 1.2, cr);
+          for (const sx of [-1, 1]) seg3(CYL, [x + sx * w / 2, y + t / 2 + hr, 0], [x + sx * w / 2, y + t / 2 + hr, D - pr], pr * 1.2, cr);
+        } else if (kind < 0.8) { // ladder up the wall, on standoffs
+          const L = Math.min(2 * ey, U * (2 + 3 * rnd())), w = U * 0.4, x = (rnd() * 2 - 1) * Math.max(0, ex - w), y0 = (rnd() * 2 - 1) * Math.max(0, ey - L / 2) - L / 2, z = U * 0.18;
+          for (const sx of [-1, 1]) { seg3(CYL, [x + sx * w / 2, y0, z], [x + sx * w / 2, y0 + L, z], pr * 1.3, cr); for (const f of [0.1, 0.9]) box(x + sx * w / 2, y0 + L * f, pr * 3, pr * 3, 0, z, cr); }
+          for (let yy = y0 + U * 0.15; yy < y0 + L; yy += U * 0.22) seg3(CYL, [x - w / 2, yy, z], [x + w / 2, yy, z], pr, cr);
+          if (rnd() < 0.5 && L > U * 2) for (let yy = y0 + L * 0.35; yy < y0 + L; yy += U * 0.5) ring(x, yy, w * 0.75, z - w * 0.2, cr); // safety cage hoops
+        } else { // guard rail along an edge (a roof's parapet, a walkway's side)
+          const alongX = rnd() < 0.5, Lr = (alongX ? ex : ey) * 2 * (0.4 + 0.6 * rnd()), off = (alongX ? ey : ex) - U * 0.15, hr = U * 0.55;
+          const nP = Math.max(2, Math.round(Lr / (U * 0.45)));
+          for (let i = 0; i <= nP; i++) { const q = -Lr / 2 + i * Lr / nP; const p = alongX ? [q, off] : [off, q]; seg3(CYL, [p[0], p[1], 0], [p[0], p[1], hr], pr, cr); }
+          for (const h of [hr * 0.5, hr]) seg3(CYL, alongX ? [-Lr / 2, off, h] : [off, -Lr / 2, h], alongX ? [Lr / 2, off, h] : [off, Lr / 2, h], pr * 1.2, cr);
+        }
+      }
+    });
+  };
+  const fans = () => {
+    const N = count(hu * hv / (U * U) / 8, 6);
+    for (let k = 0; k < N && !full; k++) {
+      const R = U * (0.35 + 0.7 * rnd()), s = spot(R * 1.1); if (!s) continue;
+      const [x, y] = s, c = shadeCol(), cb = shadeCol(), kind = rnd(), z = H * 0.35;
+      if (kind < 0.6) { // ducted fan: a dark well, a shroud of short wall pieces, blades, hub, grille bars across
+        post(x, y, R, z * 0.5, 0, DARK());
+        const sh = z * 1.6;
+        rim(x, y, R, R * 0.1, sh, 0, c, 20);
+        const nb = 3 + Math.floor(rnd() * 5), tw = 0.35 + 0.3 * rnd();
+        for (let i = 0; i < nb && !full; i++) turned(x, y, i / nb * 2 * Math.PI + rnd() * 0.1, () => turned(R * 0.45, 0, tw, () => box(0, 0, R * 0.75, R * 0.22, z * 0.5, R * 0.05, cb)));
+        dome(x, y, R * 0.2, R * 0.2, z * 0.5, c);
+        if (rnd() < 0.5) for (const sg of [-1, 1]) box(x, y + sg * R * 0.35, R * 1.9, R * 0.05, sh - R * 0.05, R * 0.05, c);
+      } else { // turbine disc: a thick disc with a ring of dark ports, a hub, a ring of bolts
+        const t = H * (0.4 + 0.6 * rnd());
+        post(x, y, R, t, 0, c);
+        const np = 6 + Math.floor(rnd() * 6), dk = DARK();
+        for (let i = 0; i < np; i++) { const a = i / np * 2 * Math.PI; post(x + Math.cos(a) * R * 0.62, y + Math.sin(a) * R * 0.62, R * 0.13, t * 0.06, t, dk); }
+        post(x, y, R * 0.32, t * 0.4, t, cb);
+        ring(x, y, R * 0.98, t - R * 0.2, cb);
+        if (glowPart()) dome(x, y, R * 0.15, R * 0.1, t * 1.4, glowRGB, 6);
+      }
+    }
+  };
+  const tanks = () => {
+    const up = upIn(), N = count(hu * hv / (U * U) / 10, 5);
+    for (let k = 0; k < N && !full; k++) {
+      const c = shadeCol(), cb = shadeCol(), r = U * (0.25 + 0.45 * rnd());
+      if (!up && nn[1] > 0.5 && rnd() < 0.6) { // on a top: a standing tank with a domed cap and bands
+        const s = spot(r * 1.1); if (!s) continue;
+        const h = r * (1.5 + 2 * rnd());
+        post(s[0], s[1], r, h, 0, c); dome(s[0], s[1], r, r * 0.7, h - r * 0.35, c);
+        for (let i = 1; i <= 2; i++) post(s[0], s[1], r * 1.04, r * 0.1, h * i / 3, cb);
+        post(s[0] + r * 0.6, s[1], r * 0.08, r * 0.5, h + r * 0.1, cb); // a vent pipe
+        continue;
+      }
+      // a lying tank: barrel along x or y, ellipsoid ends, bands, saddles, a valve
+      const alongX = hu >= hv ? rnd() < 0.8 : rnd() < 0.2, L = Math.min(2 * (alongX ? hu : hv) - 2 * r, U * (1 + 2.5 * rnd()));
+      if (L < r) continue;
+      const x = (rnd() * 2 - 1) * Math.max(0, (alongX ? hu - L / 2 - r : hu - r)), y = (rnd() * 2 - 1) * Math.max(0, (alongX ? hv - r : hv - L / 2 - r)), z = r * 0.35;
+      const a = alongX ? [x - L / 2, y, z + r] : [x, y - L / 2, z + r], b = alongX ? [x + L / 2, y, z + r] : [x, y + L / 2, z + r], ax = alongX ? [1, 0, 0] : [0, 1, 0];
+      seg3(CYL, a, b, r, c);
+      seg3(SPHERE, add3(a, ax, -r * 0.35), add3(a, ax, r * 0.35), r, c); seg3(SPHERE, add3(b, ax, -r * 0.35), add3(b, ax, r * 0.35), r, c);
+      const nbd = 1 + Math.floor(rnd() * 3);
+      for (let i = 1; i <= nbd; i++) { const p = add3(a, ax, L * i / (nbd + 1)); seg3(CYL, add3(p, ax, -r * 0.06), add3(p, ax, r * 0.06), r * 1.05, cb); }
+      for (const f of [0.2, 0.8]) { const p = add3(a, ax, L * f); box(p[0], p[1], alongX ? r * 0.3 : r * 1.4, alongX ? r * 1.4 : r * 0.3, 0, z + r * 0.5, cb); }
+      if (rnd() < 0.6) { const p = add3(a, ax, L * 0.5); seg3(CYL, [p[0], p[1], z + r * 1.8], [p[0], p[1], z + r * 2.3], r * 0.12, cb); ring(p[0], p[1], r * 0.3, z + r * 2.2, glowPart() ? glowRGB : cb, glowPart() ? 6 : mat); }
+    }
+  };
+  const signs = () => {
+    const N = count(hu * hv / (U * U) / 14, 3);
+    for (let k = 0; k < N && !full; k++) {
+      const w = U * (0.8 + 1.8 * rnd()), d = U * (0.35 + 0.7 * rnd());
+      if (w > 2 * hu - U * 0.2 || d > 2 * hv - U * 0.2) continue;
+      const x = (rnd() * 2 - 1) * (hu - w / 2), y = (rnd() * 2 - 1) * (hv - d / 2), t = H * 0.12, kind = rnd();
+      if (kind < 0.55) { // signboard: a pale plate, "text" lines, a block of colour squares
+        const pale = ACCENTS[1].map(q => q * (0.85 + 0.2 * rnd())), ink = DARK();
+        box(x, y, w, d, 0, t, pale);
+        const lines = Math.max(1, Math.floor(d / (U * 0.16))), sq = Math.min(d * 0.7, w * 0.25);
+        for (let i = 0; i < lines; i++) {
+          const ly = y + d / 2 - (i + 0.7) * d / (lines + 0.4), lw = (w - sq - U * 0.3) * (i === 0 ? 0.9 : 0.4 + 0.5 * rnd());
+          box(x - w / 2 + U * 0.1 + lw / 2, ly, lw, d / (lines + 0.4) * 0.35, t, t * 0.2, ink);
+        }
+        const sx = x + w / 2 - sq / 2 - U * 0.08; // squares in red, blue, ochre and black, like a maker's badge
+        box(sx - sq / 4, y + sq / 4, sq / 2 * 0.9, sq / 2 * 0.9, t, t * 0.3, ACCENTS[0]); box(sx + sq / 4, y + sq / 4, sq / 2 * 0.9, sq / 2 * 0.9, t, t * 0.3, ink);
+        box(sx - sq / 4, y - sq / 4, sq / 2 * 0.9, sq / 2 * 0.9, t, t * 0.3, ACCENTS[3]); box(sx + sq / 4, y - sq / 4, sq / 2 * 0.9, sq / 2 * 0.9, t, t * 0.3, ACCENTS[2]);
+      } else if (kind < 0.85) { // hazard stripes: a band of alternating ochre and black slants
+        const ink = DARK(), n = Math.max(2, Math.round(w / (d * 0.8)));
+        box(x, y, w, d, 0, t, ink);
+        for (let i = 0; i < n; i++) turned(x - w / 2 + (i + 0.5) * w / n, y, 0.7, () => box(0, 0, w / n * 0.38, d * 1.1, t, t * 0.2, ACCENTS[3]));
+        box(x, y + d / 2, w, d * 0.12, 0, t * 1.4, ink); box(x, y - d / 2, w, d * 0.12, 0, t * 1.4, ink); // edges trim the slants
+      } else { // a warning lamp on a small plate
+        const c = shadeCol();
+        box(x, y, d, d, 0, t, c);
+        post(x, y, d * 0.28, t * 2, t, DARK());
+        dome(x, y, d * 0.24, d * 0.3, t * 3, glowPart() || rnd() < 0.5 ? glowRGB : ACCENTS[0], glowPart() ? 6 : 5);
+      }
+    }
+  };
+  const STY = { panels, pipes, conduits, chip, hex, radial, rooftop, ribs, scatter, branches, isoblocks, isostairs, isocubes, meander, grille, bricks, rivets,
+    portholes, arms, cables, railings, fans, tanks, signs };
   const MIX = g.style === 'isomix'
     ? [['isoblocks', 0.24], ['isostairs', 0.16], ['isocubes', 0.18], ['meander', 0.12], ['grille', 0.1], ['bricks', 0.1], ['conduits', 0.1]]
+    : g.style === 'machine'
+    ? [['panels', 0.18], ['portholes', 0.15], ['tanks', 0.12], ['arms', 0.1], ['cables', 0.09], ['railings', 0.1], ['fans', 0.1], ['signs', 0.04], ['pipes', 0.08], ['rivets', 0.04]]
     : [['panels', 0.2], ['pipes', 0.14], ['conduits', 0.09], ['chip', 0.07], ['hex', 0.08], ['radial', 0.08], ['rooftop', 0.1], ['ribs', 0.1], ['scatter', 0.07], ['branches', 0.07]];
   const pick = r => { let t = r(); for (const [s2, w] of MIX) { if ((t -= w) < 0) return s2; } return MIX[0][0]; };
+  // machinery faces may use accent paints (see shadeCol)
+  // machinery: hero parts scale with the face (up to 4× the detail unit), like the big portholes and arms of a kitbashed
+  // machine; in Machine mix they sit on a layer of plating at the normal size
+  const runStyle = style => {
+    accOn = MACHINE.has(style) ? 1 : g.style === 'machine' ? 0.3 : 0; // plating gets fewer accent paints
+    if (MACHINE.has(style)) {
+      const sU = U, sH = H, sD = dens;
+      if (g.style === 'machine') { accOn = 0.3; dens = sD * 0.5; panels(); dens = sD; accOn = 1; }
+      U = Math.max(U, Math.min(Math.min(hu, hv) * 0.7, U * 4)); H = (+g.height || 0.5) * U;
+      STY[style]();
+      U = sU; H = sH;
+    } else STY[style]();
+    accOn = 0;
+  };
 
   // one patch of a curved or slanted shape, given in unit-shape space (centre c, half-extents du and dv, outward normal),
   // mapped through the instance's matrix and detailed like a box face
@@ -571,7 +819,7 @@ export function addDetail(groups, buckets, g, bounds, rects = null) {
     let style = g.style;
     if (!STY[style]) style = g.perBlock ? blockStyle : pick(rnd);
     if (style === 'rooftop' && faceUp < 0.7) style = 'panels';
-    STY[style]();
+    runStyle(style);
   };
   // world size of a unit-shape direction
   const wlen = (A, o, x, y, z) => Math.hypot(A[o] * x + A[o + 4] * y + A[o + 8] * z, A[o + 1] * x + A[o + 5] * y + A[o + 9] * z, A[o + 2] * x + A[o + 6] * y + A[o + 10] * z);
@@ -684,7 +932,7 @@ export function addDetail(groups, buckets, g, bounds, rects = null) {
         let style = g.style;
         if (!STY[style]) style = g.perBlock ? blockStyle : pick(rnd);
         if (style === 'rooftop' && faceUp < 0.7) style = 'panels'; // masts and tanks stand on tops only
-        STY[style]();
+        runStyle(style);
       }
     }
   }
@@ -705,7 +953,7 @@ export function addDetail(groups, buckets, g, bounds, rects = null) {
       let style = g.style;
       if (!STY[style]) style = pick(rnd);
       if (style === 'rooftop' && nn[1] < 0.7) style = 'panels';
-      STY[style]();
+      runStyle(style);
     }
   }
   return { parts, full };

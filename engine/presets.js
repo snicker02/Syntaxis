@@ -424,6 +424,20 @@ export const PRESETS = [
   }
 }
 
+// Machine block: a cluster of modules (one depth: the core box and five offset boxes) under the machinery greebles —
+// portholes, robot arms, cables, balconies, fans, tanks and signboards, some parts in accent paints
+PRESETS.push({
+  name: 'Machine block', group: 'start', depth: 1, draw: 'all', prim: 'box', colorMode: 'hsv', base: '#bdb5a5',
+  maps: [
+    M({ tx: .78, ty: .1, tz: .05, sx: .5, sy: .72, sz: .8, bri: .92 }),
+    M({ tx: -.72, ty: .2, tz: -.1, sx: .44, sy: .56, sz: .66, bri: 1.05 }),
+    M({ ty: -.72, sx: .9, sy: .46, sz: .9, bri: .95 }),
+    M({ tx: -.1, ty: .7, sx: .62, sy: .4, sz: .58, bri: 1.02 }),
+    M({ tx: .16, ty: -.1, tz: .7, sx: .56, sy: .5, sz: .42, bri: .9 }),
+  ],
+  giz: Object.assign({}, GIZ_DEFAULT, { on: true, style: 'machine', density: 0.85, size: 0.45, height: 0.7, glow: 0.06, glowColor: '#ffb347', accent: 0.22, budget: 250000, seed: 5 }),
+});
+
 // Space groups: maps generated from a crystallographic group (engine/spacegroups.js) when the preset loads.
 const SGP = (name, sg, o) => Object.assign({ name, group: 'sg', sg, colorMode: 'index', blend: .35, maps: [] }, o);
 PRESETS.push(

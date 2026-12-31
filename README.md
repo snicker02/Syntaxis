@@ -106,6 +106,19 @@ go into the solid mesh and every export. The face layouts follow Brad's Greeb ma
 - **Isometric blocks / stairs / cube & hexagon frames**: everything is a box on the face's own three axes, on a cubic grid,
   with heights in whole steps — cubes, ziggurats, ring walls, stair flights (up, landing, down), cube frames, the cube's
   six-edge hexagon loop and 2×2×2 cube clusters with corners missing. In the isometric view they read like the sculptures.
+- **Machinery** — big kitbash parts that scale with the face (up to 4× the detail size):
+  - **Portholes & round hatches**: bolted portholes with glass domes, deep lens housings, round hatches with hand wheels
+  - **Robot arms & masts**: jointed arms (turret, shoulder, elbow, wrist, hydraulic piston, claw or tool tip), sensor
+    masts and whip antennas
+  - **Hanging cables**: cables that sag under gravity between two clamps (on tops they arc out instead)
+  - **Balconies, railings & ladders**: balconies with posts and rails, ladders on standoffs with safety hoops, guard
+    rails along edges — set upright by the world's up
+  - **Fans & turbines**: ducted fans with blades and grille bars, turbine discs with port rings
+  - **Tanks & drums**: lying banded tanks on saddles with a valve, standing tanks with domed caps on tops
+  - **Signboards & hazard stripes**: pale boards with "text" lines and a maker's badge of colour squares, hazard
+    stripes, warning lamps
+  - **Machine mix** picks among these, each on a layer of plating. **Accent paint** sets how many parts are rust red,
+    cream, blue-grey or ochre (machinery styles only). Try the **Machine block** preset (Start group).
 - **Mixed**: each face picks one — or, with **One style per block**, each block does. **Isometric mix** picks only among
   the on-axis box styles (the three isometric ones, Greek key, grille, bricks and wiring)
 
@@ -613,6 +626,10 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.14.0**: **Machinery greebles** — portholes & round hatches, robot arms & masts, hanging cables, balconies,
+  railings & ladders, fans & turbines, tanks & drums, signboards & hazard stripes, and **Machine mix** (each on plating).
+  Machinery parts scale with the face. New **Accent paint** setting (rust red, cream, blue-grey, ochre). New
+  **Machine block** preset. Existing styles and saved scenes are unchanged.
 - **2.13.0**: **Fresh start** — every visit starts from the defaults (structure, render, scene, materials, animation keys,
   scene image, tab). **↺ Resume** in the top bar (and in Structure) brings the last session back, as Campfire's
   Reopen last flame does; undo returns to the fresh start. Opening and closing the page without changing anything
