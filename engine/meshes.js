@@ -2,6 +2,8 @@
 // matching Structure Synth / BrowserSynth conventions (cylinder/cone along Y).
 // MIT © 2026 Brad Stefanov (snicker02)
 
+import { SHAPE_IDS, shapeMesh } from './shapes.js';
+
 export const PRIMS = [
   { id: 'box',      label: 'Box',          es: 'box' },
   { id: 'sphere',   label: 'Sphere',       es: 'sphere' },
@@ -34,9 +36,16 @@ export const PRIMS = [
   { id: 'hopper',   label: 'Hopper (bismuth steps)', es: 'box' },
   // the part of a cube where local y is the largest coordinate — Isometric sculptures build impossible joints from it
   { id: 'isocorner', label: 'Cube corner piece (isometric joints)', es: 'box' },
+  // four places for shapes of your own (engine/shapes.js); an empty one draws as a box
+  ...SHAPE_IDS.map((id, i) => ({ id, label: 'My shape ' + 'ABCD'[i], es: 'box' })),
 ];
 // the solid mesh's slot in per-shape tables (one past the primitives)
 export const SOLID_SLOT = PRIMS.length;
+
+// ---- shapes of your own: [{ key, pos, idx } or null] in the unit box. The key changes with the geometry
+let curShapes = [];
+export function setShapes(L) { curShapes = L || []; }
+export const getShape = id => curShapes[SHAPE_IDS.indexOf(id)] || null;
 
 // ---- hopper crystal primitive: R square rings; ring k is one step narrower, its top lower (bowl) or higher
 // (ziggurat), turned k·twist about Y. Fills x, z in [-½, ½]; y in [-H/2, H/2].
@@ -307,6 +316,7 @@ function polyhedron(V, F, scale) {
 }
 
 export function buildMesh(id, detail = 16, edge = curEdge) {
+  if (SHAPE_IDS.includes(id)) { const s = getShape(id); return s ? shapeMesh(s) : buildMesh('box'); }
   const seg = Math.max(4, Math.round(detail));
   const m = new MB(), e = edgeOf(edge), ae = Math.max(2, Math.round(seg / 4)); // arc steps for a rounded edge
   if (WIRE_IDS.includes(id)) { // round bars + a ball at every corner

@@ -117,7 +117,7 @@ export function mutate(st0, strength, rnd) {
     if (all.length) { const m = all[Math.floor(rnd() * all.length)]; m.rz += 10 * k; m.tx += 0.05 * k; }
   }
   if (chance(0.3 * k)) st.seed = 1 + Math.floor(rnd() * 9999);
-  if (st.mode === 'tree' && chance(0.06 * k)) st.prim = PRIMS[Math.floor(rnd() * 9)].id;
+  if (st.mode === 'tree' && !st.prim.startsWith('shape') && chance(0.06 * k)) st.prim = PRIMS[Math.floor(rnd() * 9)].id;
   if (chance(0.25 * k)) st.base = shiftHex(st.base, g() * 25 * k);
   st.name = (st0.name || 'Untitled').replace(/ \(variation\)$/, '') + ' (variation)';
   return st;

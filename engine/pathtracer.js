@@ -10,6 +10,8 @@
 import { compile, program, dirFrom, LOOK_GLSL, lookUniforms } from './renderer.js';
 import { buildMesh, PLATE_T, PRIMS, PRIM_INDEX, SOLID_SLOT, convexPlanes, edgeOf, CAPSULE_R, WIRE_IDS, wireSegments, wireOf } from './meshes.js';
 const NS = SOLID_SLOT + 1; // per-shape table size: the primitives, then the solid mesh
+import { SHAPE_IDS } from './shapes.js';
+const OWN = PRIM_INDEX[SHAPE_IDS[0]]; // from here on: shapes of your own
 import { hexToRgb } from './math.js';
 import { lightsWorld } from './lights.js';
 import { activePlanes, FINISH_ID, PATTERN_ID } from './planes.js';
@@ -37,6 +39,7 @@ uniform float uSunCos, uSunRad, uBgSky;
 uniform float uMatFinish, uMatRough, uMatIor, uShine, uGlow;
 uniform float uShapeMat[${NS}]; // per primitive id (${SOLID_SLOT} = solid-mesh triangles): finish id, or −1 = default
 uniform vec4 uPoly[72]; uniform vec2 uPR[${PRIMS.length}]; // convex shapes' planes, and each shape's range in them
+uniform vec4 uRoots; // where the tree of each shape of your own starts
 uniform float uEdge; // edge size of the rounded shapes
 uniform sampler2D uWire; uniform vec2 uWireDim; uniform vec2 uWR[${WIRE_IDS.length}]; uniform float uWireR; // wireframes: bar end points (2 texels each), each shape's range, bar radius
 uniform vec3 uPC[6], uPN[6], uPU[6], uPV[6], uPCol1[6], uPCol2[6];
@@ -246,6 +249,16 @@ float hitPrim(float id, vec3 ro, vec3 rd, out vec3 n){
   return hitBoxL(ro, rd, vec3(0.0), vec3(0.5, ${(PLATE_T / 2).toFixed(4)}, 0.5), n); // plate
 }
 
+#ifdef STRUCT_TEX
+// the part's own-space point, world size (1 / row length), centre and top (columns = rows / length²)
+void partLook(vec4 r0, vec4 r1, vec4 r2, vec3 p){
+  vec3 il = vec3(dot(r0.xyz, r0.xyz), dot(r1.xyz, r1.xyz), dot(r2.xyz, r2.xyz));
+  gLoc = p; gLen = inversesqrt(il);
+  vec3 T = -(r0.xyz * (r0.w / il.x) + r1.xyz * (r1.w / il.y) + r2.xyz * (r2.w / il.z));
+  gTop = T.y + 0.5 * (abs(r0.y) / il.x + abs(r1.y) / il.y + abs(r2.y) / il.z);
+  gHsh = fract(sin(vec3(dot(T, vec3(12.9898, 78.233, 37.719)), dot(T, vec3(39.346, 11.135, 83.155)), dot(T, vec3(73.156, 52.235, 9.151)))) * 43758.5453);
+}
+#endif
 // Scene hit. kind: 0 none, 1 structure, 2 plane. mp = (material code, primitive id). Returns t.
 float structFinish(vec2 mp);
 bool gSkipGlass = false; // set once a path has used up its glass budget: it then goes straight through any more glass
@@ -265,10 +278,13 @@ float trace(vec3 ro, vec3 rd, float tmax, bool anyHit, out vec3 nW, out vec3 col
   if (uHasScene > 0.5) {
     vec3 inv = safeInv(rd);
     float node = 0.0;
+    // inside a shape of your own: the same walk goes on in its tree, with the ray in its space (t stays the same)
+    bool own = false; float back = -1.0, oprim = 0.0, ocode = 0.0; vec3 o = ro, d = rd, ocol = vec3(1.0); vec4 w0 = vec4(0.0), w1 = w0, w2 = w0;
     for (int it = 0; it < 8192; it++) {
-      if (node < 0.0 || float(it) >= uMaxIt) break;
+      if (float(it) >= uMaxIt) break;
+      if (node < 0.0) { if (!own) break; own = false; node = back; o = ro; d = rd; inv = safeInv(rd); if (node < 0.0) break; }
       vec4 a = tx(uNodes, uNodeDim, node * 2.0), b = tx(uNodes, uNodeDim, node * 2.0 + 1.0);
-      vec3 t0 = (a.xyz - ro) * inv, t1 = (b.xyz - ro) * inv;
+      vec3 t0 = (a.xyz - o) * inv, t1 = (b.xyz - o) * inv;
       vec3 mn = min(t0, t1), mx = max(t0, t1);
       float tn = max(max(mn.x, mn.y), mn.z), tf = min(min(mx.x, mx.y), mx.z);
       if (tn <= tf && tf > 0.0 && tn < best) {
@@ -278,20 +294,27 @@ float trace(vec3 ro, vec3 rd, float tmax, bool anyHit, out vec3 nW, out vec3 col
           float t = -1.0; vec3 nl;
           float mcode = floor(cc.w / 1000.0 + 0.0005), prim = cc.w - mcode * 1000.0;
           bool skipIt = false;
-          if (gSkipGlass) skipIt = abs(structFinish(vec2(mcode, prim > 99.0 ? ${SOLID_SLOT}.0 : prim)) - 4.0) < 0.5; // glass: passed through
+          if (gSkipGlass && !own) skipIt = abs(structFinish(vec2(mcode, prim > 99.0 ? ${SOLID_SLOT}.0 : prim)) - 4.0) < 0.5; // glass: passed through
           if (skipIt) {}
-          else if (prim > 99.0) { // triangle (world space)
-            vec3 e1 = r1.xyz - r0.xyz, e2 = r2.xyz - r0.xyz, pv = cross(rd, e2);
+          else if (prim > 99.0) { // triangle (world space, or the space of the shape we are in)
+            vec3 e1 = r1.xyz - r0.xyz, e2 = r2.xyz - r0.xyz, pv = cross(d, e2);
             float det = dot(e1, pv);
             if (abs(det) > 1e-20) {
-              float id2 = 1.0 / det; vec3 tv = ro - r0.xyz;
+              float id2 = 1.0 / det; vec3 tv = o - r0.xyz;
               float u = dot(tv, pv) * id2;
               vec3 qv = cross(tv, e1);
-              float v = dot(rd, qv) * id2;
+              float v = dot(d, qv) * id2;
               float tt = dot(e2, qv) * id2;
               if (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && tt > uEps) { t = tt; nl = cross(e1, e2); }
             }
-            if (t > 0.0 && t < best) { best = t; kind = 1.0; col = cc.rgb; nW = nl; mp = vec2(mcode, ${SOLID_SLOT}.0);
+            if (t > 0.0 && t < best && own) {
+              best = t; kind = 1.0; col = ocol; mp = vec2(ocode, oprim);
+              nW = nl.x * w0.xyz + nl.y * w1.xyz + nl.z * w2.xyz;
+              if (anyHit) return t;
+#ifdef STRUCT_TEX
+              partLook(w0, w1, w2, o + d * t);
+#endif
+            } else if (t > 0.0 && t < best) { best = t; kind = 1.0; col = cc.rgb; nW = nl; mp = vec2(mcode, ${SOLID_SLOT}.0);
 #ifdef STRUCT_TEX
               gLen = vec3(0.0); // the solid mesh: no parts to weather
 #endif
@@ -299,19 +322,18 @@ float trace(vec3 ro, vec3 rd, float tmax, bool anyHit, out vec3 nW, out vec3 col
           } else {
             vec3 lo = vec3(dot(r0.xyz, ro) + r0.w, dot(r1.xyz, ro) + r1.w, dot(r2.xyz, ro) + r2.w);
             vec3 ld = vec3(dot(r0.xyz, rd), dot(r1.xyz, rd), dot(r2.xyz, rd));
+            if (prim > ${OWN}.0 - 0.5) { // a shape of your own: on into its tree
+              float k = prim - ${OWN}.0; node = k < 0.5 ? uRoots.x : k < 1.5 ? uRoots.y : k < 2.5 ? uRoots.z : uRoots.w;
+              own = true; back = a.w; oprim = prim; ocode = mcode; ocol = cc.rgb; w0 = r0; w1 = r1; w2 = r2; o = lo; d = ld; inv = safeInv(ld);
+              continue;
+            }
             t = hitPrim(prim, lo, ld, nl);
             if (t > 0.0 && t < best) {
               best = t; kind = 1.0; col = cc.rgb; mp = vec2(mcode, prim);
               nW = nl.x * r0.xyz + nl.y * r1.xyz + nl.z * r2.xyz; // inverse-transpose
               if (anyHit) return t;
 #ifdef STRUCT_TEX
-              { // the part's own-space point, world size (1 / row length), centre and top (columns = rows / length²)
-                vec3 il = vec3(dot(r0.xyz, r0.xyz), dot(r1.xyz, r1.xyz), dot(r2.xyz, r2.xyz));
-                gLoc = lo + ld * t; gLen = inversesqrt(il);
-                vec3 T = -(r0.xyz * (r0.w / il.x) + r1.xyz * (r1.w / il.y) + r2.xyz * (r2.w / il.z));
-                gTop = T.y + 0.5 * (abs(r0.y) / il.x + abs(r1.y) / il.y + abs(r2.y) / il.z);
-                gHsh = fract(sin(vec3(dot(T, vec3(12.9898, 78.233, 37.719)), dot(T, vec3(39.346, 11.135, 83.155)), dot(T, vec3(73.156, 52.235, 9.151)))) * 43758.5453);
-              }
+              partLook(r0, r1, r2, lo + ld * t);
 #endif
             }
           }
@@ -643,7 +665,7 @@ export class PathTracer {
     if (rows > this.r.maxTex) throw new Error('Scene too large for this GPU’s textures.');
     this.nodesTex = this.dataTex(d.nodes, Math.max(1, d.nNodes) * 2);
     this.itemsTex = this.dataTex(d.items, Math.max(1, d.nItems) * 4);
-    this.nNodes = d.nNodes; this.nItems = d.nItems;
+    this.nNodes = d.nNodes; this.nItems = d.nItems; this.roots = d.roots || [-1, -1, -1, -1];
     this.resetAll();
   }
 
@@ -724,7 +746,8 @@ export class PathTracer {
     gl.uniform2fv(u.uNodeDim, has ? this.nodesTex.dim : [1, 1]); gl.uniform2fv(u.uItemDim, has ? this.itemsTex.dim : [1, 1]);
     gl.uniform1f(u.uHasScene, has ? 1 : 0);
     gl.uniform2f(u.uRes, T.w, T.h);
-    gl.uniform1f(u.uMaxIt, o.ptMaxIt || 4000);
+    gl.uniform4fv(u.uRoots, this.roots || [-1, -1, -1, -1]);
+    gl.uniform1f(u.uMaxIt, this.roots && this.roots.some(r => r >= 0) ? 8192 : o.ptMaxIt || 4000);
     gl.uniform1f(u.uEps, bounds.radius * 2e-5);
     gl.uniform3fv(u.uEye, cam.eye); gl.uniform3fv(u.uFwd, cam.fwd); gl.uniform3fv(u.uRight, cam.right); gl.uniform3fv(u.uUp, cam.up);
     gl.uniform1f(u.uTanH, cam.tanH); gl.uniform1f(u.uAspect, cam.aspect); gl.uniform1f(u.uOrtho, cam.ortho ? 1 : 0); gl.uniform1f(u.uOH, cam.halfH || 1);

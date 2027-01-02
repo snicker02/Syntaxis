@@ -2,7 +2,7 @@
 import { Renderer } from './engine/renderer.js';
 import { loadCampfire, cfReady, usesCampfire, cfMenuItems, cfParams, isCf, importFlame, cfTreeReason, cfTreeOk, cfTreeCount, flameVars, flameVarParams, cfName, CF_PREFIX } from './engine/campfire.js';
 import { generate, VARIATIONS, VARS, VAR_BY_ID, VAR_GROUPS, VAR_MENU, makeChaosIterator, usesInversion, MATERIALS, MAT_CODE, gradLut, COLOR_POOLS } from './engine/ifs.js';
-import { PRIMS, SOLID_SLOT, setEdge, EDGE_DEFAULT, setWire, WIRE_DEFAULT, setHopShape, hopFromState, hopShapeOf, expandHoppers, expandIsoCorners, PRIM_INDEX } from './engine/meshes.js';
+import { setShapes, PRIMS, SOLID_SLOT, setEdge, EDGE_DEFAULT, setWire, WIRE_DEFAULT, setHopShape, hopFromState, hopShapeOf, expandHoppers, expandIsoCorners, PRIM_INDEX } from './engine/meshes.js';
 import { PRESETS, presetState, M, MAP_DEFAULT, RULE, RULE_DEFAULT, STATE_DEFAULT, randomMaps, sgStateParts } from './engine/presets.js';
 import { exportOBJ, exportSTL, exportEisen, countTris, exportMeshSTL, exportMeshOBJ } from './engine/export.js';
 import { mulberry32, hexToRgb, affFromMap, decomposeLinear, placeAff } from './engine/math.js';
@@ -25,11 +25,12 @@ import { PathTracer } from './engine/pathtracer.js';
 import { encodeVideos, canRecord } from './engine/video.js';
 import { morphProblem, lerpState, lerpCam, smooth, growState } from './engine/anim.js';
 import { SPACE_GROUPS, SG_DEFAULT, SG_CELL_KEYS, findSpaceGroup, sgLabel, sgSymbol, sgCell } from './engine/spacegroups.js';
+import { SHAPE_IDS, TURNS, MAX_TRIS, DEFAULT_TRIS, readShape, isShapeName, simplify, fitShape, isFlat } from './engine/shapes.js';
 import { HOP_DEFAULT, HOP_PROFILES, HOP_COLOURS, hopStateParts } from './engine/hopper.js';
 import { ISO_DEFAULT, ISO_PATTERNS, ISO_MOTIFS, ISO_BASES, ISO_COLOURS, ISO_SHAPES, ISO_PROFILES, ISO_CORNERS, ISO_USES } from './engine/iso.js';
 import { planeDefaults, PLANE_NAMES, FINISHES, PATTERNS, activePlanes, planeGeom } from './engine/planes.js';
 
-const VERSION = '2.17.0';
+const VERSION = '2.18.0';
 const $ = id => document.getElementById(id);
 const K = k => 'syntaxis.' + k;
 const lsGet = (k, d) => { try { const v = localStorage.getItem(K(k)); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -246,21 +247,21 @@ function startPtBuild(k) {
   const mesh = k[0] === 'm';
   const msg = mesh
     ? { kind: 'mesh', id: k, mesh: { pos: solidMesh.pos.slice(), idx: solidMesh.idx.slice(), col: solidMesh.col.slice() } }
-    : { kind: 'inst', id: k, groups: expandIsoCorners(expandHoppers(withPlaneDetail(result.groups), hopFromState(applied || st), MAT_CODE[R.shapeMat[PRIM_INDEX.hopper]] || 0), MAT_CODE[R.shapeMat[PRIM_INDEX.isocorner]] || 0) };
+    : { kind: 'inst', id: k, groups: expandIsoCorners(expandHoppers(withPlaneDetail(result.groups), hopFromState(applied || st), MAT_CODE[R.shapeMat[PRIM_INDEX.hopper]] || 0), MAT_CODE[R.shapeMat[PRIM_INDEX.isocorner]] || 0), shapes: ownMeshes() };
   const done = d => {
     ptBuild.busy = false;
     if (d.ok) {
       ptSceneData = d; // picking (focus, light placement) uses it even when the path tracer can't run
       try {
         pt.setScene(d); ptKeyReady = d.id;
-        ptInfo = `${fmtN(d.nItems)} ${d.id[0] === 'm' ? 'triangles' : 'objects'} · BVH ${d.ms} ms${d.skipped ? ` · ${d.skipped} flat parts skipped` : ''}`;
+        ptInfo = `${fmtN(d.nInst || d.nItems)} ${d.id[0] === 'm' ? 'triangles' : 'objects'} · BVH ${d.ms} ms${d.skipped ? ` · ${d.skipped} flat parts skipped` : ''}`;
       } catch (e) { ptInfo = e.message; }
     } else ptInfo = 'BVH failed: ' + d.error;
     ptReset = true; dirty = true; updateStats();
   };
   const fallback = async () => {
     const B = await import('./engine/bvh.js'); const t0 = Date.now();
-    const r = mesh ? B.bvhFromMesh(msg.mesh) : B.bvhFromInstances(msg.groups);
+    const r = mesh ? B.bvhFromMesh(msg.mesh) : B.bvhFromInstances(msg.groups, msg.shapes);
     done(Object.assign(r, { ok: true, id: k, ms: Date.now() - t0 }));
   };
   try {
@@ -495,6 +496,7 @@ function genFrom(s) {
     loadCampfire().then(() => { regen(!!s.flame); buildMaps(); }, err => alert('Could not load Campfire’s flame engine: ' + err.message));
   }
   result = generate(s);
+  ownLod(result.groups, true);
   resultSerial++;
   renderer.setInstances(result.groups, result.bounds);
   updatePlaneDetail();
@@ -525,7 +527,7 @@ function updateStats() {
     if (applied && applied.mode !== 'chaos') s += ` · depth ${result.levels}`;
     if (applied && usesInversion(applied)) s += ' · Möbius order';
   }
-  $('stats').innerHTML = s + (result.truncated ? ' · <span class="warn">capped by Max objects</span>' : '') + (result.note ? ` · <span class="warn">${result.note}</span>` : '') + (result.info ? ` · ${result.info}` : '');
+  $('stats').innerHTML = s + (result.truncated ? ' · <span class="warn">capped by Max objects</span>' : '') + (result.note ? ` · <span class="warn">${result.note}</span>` : '') + (result.info ? ` · ${result.info}` : '') + (ownNote && !ptWanted() && !flameActive() ? ` · ${esc(ownNote)}` : '');
 }
 
 // ------------------------------------------------------------------ undo
@@ -740,7 +742,7 @@ function buildFlameBox(b) {
 }
 function button(parent, label, fn, title) { const b = el('button', null, label); if (title) b.title = title; b.addEventListener('click', fn); parent.append(b); return b; }
 function body(id) { const b = $(id).querySelector('.body'); b.innerHTML = ''; lvSec = id.slice(4); lvPart = ''; return b; }
-const primOpts = (inherit) => [...(inherit ? [['inherit', 'Inherit']] : []), ...PRIMS.map(p => [p.id, p.label])];
+const primOpts = (inherit) => [...(inherit ? [['inherit', 'Inherit']] : []), ...PRIMS.filter(p => !SHAPE_IDS.includes(p.id) || ownSlot(p.id) || primUsed(p.id)).map(p => [p.id, p.label])];
 const randColor = () => '#' + Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0');
 
 function loadState(s, fit = true) { st = sanitize(s); sel = 0; selRule = 0; scriptDirty = false; scriptHold = false; if (fit && st.iso && st.iso.on) isoView(false);
@@ -1273,7 +1275,8 @@ function usedShapes() { const u = result ? result.groups.map((g, i) => (g.length
 function refreshShapeIfUsedChanged() { const k = usedShapes().join(','); if (k !== usedShapesKey) buildShape(); }
 function buildShape() {
   const b = body('sec-shape');
-  select(b, st, 'prim', 'Primitive', primOpts(false), 'regen');
+  select(b, st, 'prim', 'Primitive', primOpts(false), 'regen', () => { const i = SHAPE_IDS.indexOf(st.prim); if (i >= 0) { selOwn = i; buildShape(); } });
+  buildOwn(b);
   slider(b, st, 'primScale', 'Shape scale', 0.05, 1.5, 0.005, 'regen', { title: 'Size of the primitive inside its frame (1 = fills the unit box)' });
   slider(b, st, 'primAspect', 'Shape stretch Y', 0.05, 6, 0.01, 'regen', { title: 'Lengthen or flatten the primitive along its own Y axis (cylinders → branches, boxes → plates)' });
   slider(b, st, 'detail', 'Round detail', 4, 48, 1, 'regen', { int: true, title: 'Segments for spheres, cylinders, cones and tori' });
@@ -1554,6 +1557,81 @@ function buildSceneImage(b) {
   b.append(el('div', 'note', 'For a textured floor or wall pick it above and set its Pattern to “Image”; Cell size sets the tile size.'));
 }
 
+// ------------------------------------------------------------------ shapes of your own (engine/shapes.js)
+// Four places, A to D, each a primitive ("My shape A") like any other. They are kept in this browser (IndexedDB) and stay
+// between visits; a structure only says which place it uses. own[i] = { name, mesh (as read), turn, full, tris, fit (as used) }
+const own = [null, null, null, null];
+let selOwn = 0, ownInto = -1, ownKey = 0;
+const ownSlot = id => own[SHAPE_IDS.indexOf(id)];
+const ownMeshes = () => own.map(o => o && { key: o.fit.key, pos: o.fit.pos, idx: o.fit.idx });
+const primUsed = id => st.prim === id || st.maps.some(m => m.prim === id) || st.rules.some(r => r.prim === id || r.maps.some(m => m.prim === id));
+const cleanName = n => String(n || '').replace(/\.(obj|stl)$/i, '').replace(/^Landitory[ -]+(?=\S)/i, '').slice(0, 60) || 'Shape';
+function fitOwn(i) {
+  const o = own[i]; if (o) {
+    if (!o.thin || o.thinAt !== o.tris) { o.thin = simplify(o.mesh, o.tris); o.thinAt = o.tris; }
+    o.fit = Object.assign(fitShape(o.thin, o.turn, o.full), { key: ++ownKey });
+  }
+  PRIMS[PRIM_INDEX[SHAPE_IDS[i]]].label = 'My shape ' + 'ABCD'[i] + (o ? ': ' + o.name : ' (empty)');
+  if (result) ownLod(result.groups, true); else setShapes(ownMeshes());
+}
+// how finely to draw it: all the copies together stay within what a graphics card does quickly. The path tracer and the
+// solid mesh don't mind, and use it as it is. Past the last step it is a box
+const OWN_TRIS = coarse ? 4e6 : 12e6; let ownNote = '';
+function ownLod(groups, keep) {
+  let note = '';
+  setShapes(own.map((o, i) => {
+    if (!o) return null; const n = groups[PRIM_INDEX[SHAPE_IDS[i]]].length / 16, all = o.fit.idx.length / 3; if (n * all <= OWN_TRIS) return o.fit;
+    const want = 2 ** Math.floor(Math.log2(OWN_TRIS / n)); o.lod = o.lod && o.lod.key === o.fit.key ? o.lod : { key: o.fit.key };
+    let m = want < 24 ? null : o.lod[want]; if (m === undefined) { m = Object.assign(simplify(o.fit, want, true), { key: o.fit.key + '/' + want }); if (m.idx.length / 3 * n > OWN_TRIS * 4) m = null; o.lod[want] = m; }
+    note = m ? `${o.name} drawn with ${m.idx.length / 3} triangles a copy for speed` : `too many copies to draw ${o.name}: boxes stand in (the path tracer shows it)`; return m;
+  }));
+  if (keep) ownNote = note;
+}
+const saveOwn = i => idb('readwrite', s => { const o = own[i]; return o ? s.put({ name: o.name, mesh: o.mesh, turn: o.turn, full: o.full, tris: o.tris }, SHAPE_IDS[i]) : s.delete(SHAPE_IDS[i]); }).catch(() => flash('This browser did not keep the shape; it is here until you close the page'));
+// after a place has changed: the lists, and the structure if it uses it
+function ownChanged(i) { fitOwn(i); saveOwn(i); renderer.meshes && (ptReset = true); buildRules(); buildMaps(); buildShape(); if (primUsed(SHAPE_IDS[i])) { resultSerial++; if (solidMesh) { solidStale = true; updateSolidStatus(); } } updateStats(); dirty = true; }
+async function addShape(file, name, into = -1) {
+  flash('Reading the shape…'); await new Promise(r => setTimeout(r, 40));
+  try {
+    const { mesh, turn } = await readShape(file, file.name || name);
+    let i = into >= 0 ? into : own.findIndex(o => !o); if (i < 0) i = selOwn;
+    const was = own[i];
+    own[i] = { name: cleanName(name), mesh, turn, full: isFlat(mesh, turn), tris: Math.min(DEFAULT_TRIS, MAX_TRIS) };
+    selOwn = i; ownChanged(i); useOwn(i);
+    flash(`${own[i].name} is My shape ${'ABCD'[i]}${was && into < 0 ? ' (it took the place of ' + was.name + ')' : ''} — see Shape in Full`);
+  } catch (err) { alert('Could not read that shape: ' + err.message); }
+}
+// a Look picked while a shape of your own is in use is built with that shape
+let keepOwn = lsGet('keepOwn', true);
+const withOwn = s => (keepOwn && ownSlot(st.prim) ? Object.assign(s, { prim: st.prim }) : s);
+// build the structure from it. A crystal, a sculpture or a flame isn't made of primitives, so those start over from one map
+function useOwn(i) {
+  const id = SHAPE_IDS[i];
+  if ((st.hop && st.hop.on) || (st.iso && st.iso.on) || (st.mode === 'chaos' && st.chaosRender === 'flame')) { adoptLook(Object.assign(presetState(PRESETS[0]), { prim: id }), true); return; }
+  st.prim = id; buildAll(); regen(false);
+}
+function buildOwn(b) {
+  const o = own[selOwn], L = 'ABCD'[selOwn]; lvPart = 'own.';
+  b.append(el('div', 'sub2', 'Shapes of your own'));
+  const P = { slot: String(selOwn) };
+  select(b, P, 'slot', 'Place', own.map((q, i) => [String(i), 'ABCD'[i] + ': ' + (q ? q.name : 'empty')]), 'none', () => { selOwn = +P.slot; buildShape(); }, { title: 'Four places for shapes of your own. Each is a primitive: pick it above, for a rule, or for a single map' });
+  const row = el('div', 'btns'); b.append(row);
+  button(row, o ? 'Replace…' : 'Load OBJ or STL…', () => { ownInto = selOwn; $('loadshape').click(); }, 'A 3D model from your device. Or drop one on the view');
+  if (window.SnickerShelf) button(row, 'From shelf…', () => $('shelfbtn').click(), 'A 3D model another app put on the Shelf: a city or state from Landitory, for example');
+  if (own.some(Boolean)) check(b, () => ({ get v() { return keepOwn; }, set v(x) { keepOwn = x; lsSet('keepOwn', x); } }), 'v', 'Keep my shape when I pick a Look', 'none').title = 'Looks and Surprise me are built with your shape while it is the Primitive. Crystals, isometric sculptures, flames and rules with a primitive of their own stay as they are';
+  if (o) { button(row, 'Use it', () => useOwn(selOwn), 'Build the structure from this shape'); button(row, 'Remove', () => { const i = selOwn; own[i] = null; ownChanged(i); }); }
+  if (!o) { b.append(el('div', 'note', 'Build with any 3D model: send a city, a county or a state from <a href="https://snicker02.github.io/Landitory/" target="_blank" rel="noopener">Landitory</a> with its Shelf button, or load an OBJ or STL file.')); lvPart = ''; return; }
+  const n = o.mesh.idx.length / 3, again = () => ownChanged(selOwn);
+  select(b, o, 'turn', 'Turned', TURNS, 'none', again);
+  check(b, o, 'full', 'Height fills the box', 'none', again).title = 'On: its height is stretched to the whole unit box, so copies stack without gaps. Off: it keeps its own proportions';
+  if (n > 200) {
+    const top = Math.min(MAX_TRIS, Math.ceil(n / 100) * 100); if (o.tris > top) o.tris = top; let t = 0;
+    slider(b, o, 'tris', 'Triangles', 100, top, 100, 'none', { int: true, title: 'How finely the shape is kept. Every copy has this many, so lower it for structures with thousands of parts', after: () => { clearTimeout(t); t = setTimeout(again, 350); } });
+  }
+  b.append(el('div', 'note', `My shape ${L}: ${(o.fit.idx.length / 3).toLocaleString()} of its ${n.toLocaleString()} triangles in use. Kept in this browser, so a share link or a saved .json carries the structure but not the shape.`)); lvPart = '';
+}
+Promise.all(SHAPE_IDS.map((id, i) => idb('readonly', s => s.get(id)).then(v => { if (v && v.mesh && !own[i]) { own[i] = v; fitOwn(i); return true; } }))).then(r => { if (r.some(Boolean)) { buildRules(); buildMaps(); buildShape(); if (SHAPE_IDS.some(primUsed)) regen(false); } }).catch(() => {});
+
 // ------------------------------------------------------------------ texture: an image wrapped on the structure
 // Its own image (Load, or Use scene image), projected onto every part from the three axes (triplanar), so no shape
 // needs texture coordinates; greebles get it too. Tint multiplies the parts' colours by it, Image colours paints
@@ -1710,7 +1788,7 @@ function solidDone(mesh) {
 async function buildSolidMesh() {
   if (!result || !result.count || solidBusy) return;
   solidBusy = true; updateSolidStatus();
-  const msg = { edge: applied.edge, wire: applied.wire, hop: hopFromState(applied), groups: result.groups.map(g => g.slice()), bounds: result.bounds, res: R.solidRes, dilate: R.solidDilate, smooth: R.solidSmooth, keepTiny: R.solidTiny, maxCells: coarse ? 16e6 : 48e6 };
+  const msg = { edge: applied.edge, wire: applied.wire, hop: hopFromState(applied), shapes: ownMeshes(), groups: result.groups.map(g => g.slice()), bounds: result.bounds, res: R.solidRes, dilate: R.solidDilate, smooth: R.solidSmooth, keepTiny: R.solidTiny, maxCells: coarse ? 16e6 : 48e6 };
   const fallback = async () => {
     try { const { buildSolid } = await import('./engine/solid.js'); solidDone(buildSolid(msg)); }
     catch (e) { solidBusy = false; updateSolidStatus(); alert('Solid build failed: ' + e.message); }
@@ -2260,7 +2338,12 @@ $('loadimg').addEventListener('change', e => {
   setSceneImage(f, f.name).catch(err => alert('Could not read that image: ' + err.message));
   e.target.value = '';
 });
-// drop on the view: an image becomes the scene image, .es is imported, .json loads as a preset
+$('loadshape').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  addShape(f, f.name, ownInto); ownInto = -1;
+  e.target.value = '';
+});
+// drop on the view: an image becomes the scene image, an .obj or .stl a shape of your own, .es is imported, .json loads as a preset
 {
   const vw = $('viewwrap');
   vw.addEventListener('dragover', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { e.preventDefault(); vw.classList.add('dropping'); } });
@@ -2271,6 +2354,7 @@ $('loadimg').addEventListener('change', e => {
     e.preventDefault();
     if (/^image\//.test(f.type)) setSceneImage(f, f.name).then(() => flash('Scene image loaded — see Scene → Scene image')).catch(err => alert('Could not read that image: ' + err.message));
     else if (/\.es$|\.txt$/i.test(f.name)) f.text().then(t => { try { doImport(t); } catch (err) { alert('Could not import: ' + err.message); } });
+    else if (isShapeName(f.name)) addShape(f, f.name);
     else if (/\.(flame|xml)$/i.test(f.name)) f.text().then(t => openFlame(t, f.name.replace(/\.(flame|xml)$/i, '')));
     else if (/\.json$/i.test(f.name)) { const dt = new DataTransfer(); dt.items.add(f); $('loadfile').files = dt.files; $('loadfile').dispatchEvent(new Event('change')); }
   });
@@ -2695,7 +2779,7 @@ async function drawLook(look, w, h) {
   const c = renderer.cam, cam = camCopy(c), was = [applied, appliedHasGlass, appliedHasGlow], ow = canvas.width, oh = canvas.height, det = renderer.planeDet, rel = look.fresh ? null : camRel();
   try {
     applied = s; findMaterials(s); shapesFrom(s); renderer.planeDet = {};
-    const res = generate(s); renderer.setInstances(res.groups, res.bounds);
+    const res = generate(s); ownLod(res.groups); renderer.setInstances(res.groups, res.bounds);
     if (look.fresh) Object.assign(c, s.iso && s.iso.on ? ISO_CAM : START_CAM);
     renderer.fit(w / h); placeCam(rel);
     const it = s.mode === 'chaos' && s.chaosRender === 'flame' ? makeChaosIterator(s, { center: res.bounds.center, radius: res.bounds.radius }) : null;
@@ -2710,7 +2794,7 @@ async function drawLook(look, w, h) {
   } finally {
     [applied, appliedHasGlass, appliedHasGlow] = was; Object.assign(c, cam); renderer.planeDet = det;
     if (canvas.width !== ow || canvas.height !== oh) { canvas.width = ow; canvas.height = oh; }
-    shapesFrom(applied); renderer.setInstances(result.groups, result.bounds); dirty = true;
+    shapesFrom(applied); ownLod(result.groups); renderer.setInstances(result.groups, result.bounds); dirty = true;
     if (!pic.open()) renderNow();   // nothing covers the view: no empty frame
   }
   return out;
@@ -2719,9 +2803,9 @@ let spun = false;   // the Pause button only comes up when the structure turns b
 const pic = new OnPicture({
   version: VERSION, stage: $('viewwrap'), aspect: viewAspect, toast: m => (window.__kit ? window.__kit.toast(m) : flash(m)), ready: () => !!result && !glLost && !recBusy && !ptJob && !animPrev,
   looks: () => LOOK_GROUPS.map(([g, test]) => [g, PRESETS.filter(test).map(p => ({ key: p.name, name: lookName(p.name) }))]),
-  pick: k => adoptLook(presetState(PRESETS.find(p => p.name === k)), true),
+  pick: k => adoptLook(withOwn(presetState(PRESETS.find(p => p.name === k))), true),
   state: () => ({ st: clone(st) }), adopt: l => adoptLook(l.st, l.fresh), draw: drawLook,
-  breed: (l, k) => ({ st: mutate(l.st, Math.max(.35, k * 1.7), rnd) }), surprise: () => ({ st: surprise(rnd), fresh: true }),
+  breed: (l, k) => ({ st: mutate(l.st, Math.max(.35, k * 1.7), rnd) }), surprise: () => ({ st: withOwn(surprise(rnd)), fresh: true }),
   moved: camMoved, resetView: () => { if (home) setCam(home); },
   playing: () => R.spin, canPlay: () => R.spin || spun || (!!window.__kit && window.__kit.level === 'my'), toggle: () => { spun = true; R.spin = !R.spin; onChange('live'); syncers.forEach(f => f()); }
 });
@@ -2742,6 +2826,7 @@ if (window.SnickerShelf) {
     getMeta: () => ({ name: slug() + '.png' }),
     onImage: async (file, item) => { await setSceneImage(file, (item && item.name) || file.name || 'shelf image'); flash('Scene image loaded — see Scene → Scene image'); },
     onFlame: (xml, item) => openFlame(xml, item && item.name),
+    onModel: (file, item) => addShape(file, (item && item.name) || file.name || 'Shelf shape'),
   });
 }
 
