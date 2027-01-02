@@ -1,7 +1,7 @@
 // Syntaxis — WebGL1 raster renderer: instanced primitives, solid mesh, scene planes with planar
 // mirror reflections, screen-space ambient occlusion, flame-image path. MIT © 2026 Brad Stefanov (snicker02)
 
-import { PRIMS, buildMesh, EDGE_PRIMS, getEdge, SOLID_SLOT, WIRE_IDS, getWire, hopKey } from './meshes.js';
+import { PRIMS, buildMesh, EDGE_PRIMS, getEdge, SOLID_SLOT, WIRE_IDS, getWire, hopKey, getShape } from './meshes.js';
 import { m4Perspective, m4Ortho, m4LookAt, m4Mul, hexToRgb, affFromMap } from './math.js';
 import { activePlanes, PATTERN_ID, PLANE_NAMES } from './planes.js';
 import { lightsWorld } from './lights.js';
@@ -369,14 +369,23 @@ export class Renderer {
   }
 
   mesh(id) {
+    const own = getShape(id);
+    if (own) { // a shape of your own: one buffer at a time
+      const k = 'own:' + id, had = this.meshes[k]; if (had && had.key === own.key) return had;
+      if (had) { this.gl.deleteBuffer(had.vb); this.gl.deleteBuffer(had.ib); }
+      return (this.meshes[k] = Object.assign(this.upload(buildMesh(id)), { key: own.key }));
+    }
     const key = id + ':' + this.detail + (EDGE_PRIMS.has(id) ? ':' + getEdge() : '') + (id === 'frame' || WIRE_IDS.includes(id) ? ':w' + getWire() : '') + (id === 'hopper' ? ':h' + hopKey() : '');
     if (this.meshes[key]) return this.meshes[key];
-    const gl = this.gl, m = buildMesh(id, this.detail);
+    return (this.meshes[key] = this.upload(buildMesh(id, this.detail)));
+  }
+  upload(m) {
+    const gl = this.gl;
     const inter = new Float32Array(m.verts * 6);
     for (let i = 0; i < m.verts; i++) inter.set([m.pos[i * 3], m.pos[i * 3 + 1], m.pos[i * 3 + 2], m.nrm[i * 3], m.nrm[i * 3 + 1], m.nrm[i * 3 + 2]], i * 6);
     const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, inter, gl.STATIC_DRAW);
     const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, m.idx, gl.STATIC_DRAW);
-    return (this.meshes[key] = { vb, ib, n: m.idx.length, tris: m.tris, data: m });
+    return { vb, ib, n: m.idx.length, tris: m.tris, data: m };
   }
 
   setDetail(d) { this.detail = d; }

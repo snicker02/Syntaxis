@@ -7,7 +7,8 @@
 //   instance: inverse affine rows r0, r1, r2 (xyz = linear, w = translation), then (r, g, b, primId)
 //   triangle: v0, v1, v2 (xyz), then (r, g, b, 100)
 
-import { PRIMS } from './meshes.js';
+import { PRIMS, PRIM_INDEX } from './meshes.js';
+import { SHAPE_IDS } from './shapes.js';
 
 export const TRI_ID = 100;
 
@@ -115,12 +116,31 @@ function build(bmin, bmax, n) {
   return { nodes: out, nNodes: count };
 }
 
+// Shapes of your own ([{ pos, idx } or null], unit box) get a tree each, once, behind the scene's: an instance only says
+// which one, and the shader carries on in that tree with the ray turned into the shape's own space.
+// roots[i] = where shape i's tree starts, −1 = none.
+function addShapes(R, groups, shapes) {
+  const roots = SHAPE_IDS.map(() => -1), N = [R.nodes.subarray(0, R.nNodes * 8)], T = [R.items.subarray(0, R.nItems * 16)]; let nn = R.nNodes, ni = R.nItems;
+  R.nInst = R.nItems;
+  if (R.nItems) SHAPE_IDS.forEach((id, i) => {
+    const s = shapes && shapes[i], g = groups[PRIM_INDEX[id]]; if (!s || !g || !g.length) return;
+    const b = bvhFromMesh({ pos: s.pos, idx: s.idx, col: new Float32Array(s.pos.length) }), a = b.nodes.slice(0, b.nNodes * 8);
+    for (let k = 0; k < a.length; k += 8) { if (a[k + 3] >= 0) a[k + 3] += nn; if (a[k + 7] >= 0) a[k + 7] += ni; }
+    roots[i] = nn; N.push(a); T.push(b.items); nn += b.nNodes; ni += b.nItems;
+  });
+  const join = (L, n) => { const o = new Float32Array(n); let k = 0; for (const a of L) { o.set(a, k); k += a.length; } return o; };
+  if (N.length > 1) { R.nodes = join(N, nn * 8); R.items = join(T, ni * 16); R.nNodes = nn; R.nItems = ni; }
+  R.roots = roots; return R;
+}
+
 // Instances (renderer groups) → items + BVH.
-export function bvhFromInstances(groups) {
+export function bvhFromInstances(groups, shapes) { return addShapes(instances(groups, shapes), groups, shapes); }
+function instances(groups, shapes) {
   let n = 0; for (const g of groups) n += g.length / 16;
   const items = new Float32Array(Math.max(1, n) * 16), bmin = new Float32Array(Math.max(1, n) * 3), bmax = new Float32Array(Math.max(1, n) * 3);
   let k = 0, skipped = 0;
-  groups.forEach((g, gi) => {
+  groups.forEach((g, gi0) => {
+    const slot = SHAPE_IDS.indexOf(PRIMS[gi0].id), gi = slot >= 0 && !(shapes && shapes[slot]) ? 0 : gi0; // an empty place: a box
     for (let o = 0; o < g.length; o += 16) {
       const ax = g[o], ay = g[o + 1], az = g[o + 2], bx = g[o + 4], by = g[o + 5], bz = g[o + 6], cx = g[o + 8], cy = g[o + 9], cz = g[o + 10];
       const tx = g[o + 12], ty = g[o + 13], tz = g[o + 14];

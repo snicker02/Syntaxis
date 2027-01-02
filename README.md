@@ -85,6 +85,23 @@ and the EisenScript export write them as `color random` and `set colorpool`.
 Each transform block is composed in order and decomposed exactly into `{ x y z rx ry rz s }`.
 Anything that can't be mapped is listed in a note on the Structure tab.
 
+## Shapes of your own
+Build with any 3D model instead of boxes and spheres. **Shape → Shapes of your own** has four places, **A** to **D**; each
+one filled is a **Primitive** like the others, for the whole structure, a rule (Rules tab) or a single map.
+- **From the Shelf**: in [Landitory](https://snicker02.github.io/Landitory/) pick a city, a county or a state, open its Shelf and
+  send the 3D model to Syntaxis. Any other app that puts 3D models on the Shelf works the same way.
+- **From a file**: **Load OBJ or STL…**, or drop the file on the view.
+- **Turned** lays it down, stands it up or turns it over. **Height fills the box** stretches its height so that copies stack
+  without gaps (on by itself for flat shapes, like land); off keeps its own proportions.
+- **Triangles** sets how finely it is kept (3,000 to start with, 20,000 at most). With very many copies the fast preview
+  draws a thinner version by itself, or boxes if even that is too much; the path tracer always shows the shape as set.
+  Exports take what the preview shows.
+- **Keep my shape when I pick a Look** builds Looks and Surprise me with your shape while it is the Primitive.
+
+They go into the path tracer, the solid mesh, and the OBJ, STL and GLB exports. The solid mesh needs a closed shape. Greebles
+don't go on them. Your shapes stay in this browser between visits; share links and saved files carry the structure, not
+the shape (a place that is empty draws as a box).
+
 ## Detail / greebles (Shape tab)
 **Add detail (greebles)** covers the shapes with small parts — "greebles", or artistic gizmology — that make a structure read
 as huge and machined. They are real geometry made of the ordinary shapes, so they shadow, reflect and glow in the path tracer and
@@ -381,7 +398,8 @@ shared snicker02 gradient library (your saved gradients plus its community colle
 **⇄ Shelf** (header) puts the current view on the shared snicker02 image shelf: the raster, path-traced or flame image, whichever is
 showing. From there it can go to any other shelf app. Images stay in your browser.
 
-Syntaxis also **takes images** from the shelf: one sent here becomes the scene image (below).
+Syntaxis also **takes images** from the shelf: one sent here becomes the scene image (below). A **3D model** becomes a shape to
+build with (Shapes of your own).
 
 ## Scene image (Scene tab)
 Load a picture with **Load image…**, drop it on the view, or send it from the shelf. One image, three uses (each a switch):
@@ -657,6 +675,7 @@ snicker-ui.js      shared themes + export naming
 No dependencies, no build step. Serve the folder over HTTP, because ES modules don't load from `file://`.
 
 ## Changelog
+- **2.18.0** — **Shapes of your own**: build structures out of any 3D model. Send a city, a county or a state over from Landitory with the Shelf, or load an OBJ or STL file, and use it like any other shape, in the path tracer and the exports too.
 - **2.17.0**: **My mix (checklist)** greeble style — tick any styles and each face picks among them; Tick all / Clear /
   Random pick, Plating under machinery; on the structure, floor and walls, and isometric sculptures; in the script.
 - **2.16.0**: **Weathering** (Scene → Weathering) — per-part paint, chipped edges with a rust halo, rust streaks down
